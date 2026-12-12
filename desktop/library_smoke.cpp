@@ -1,0 +1,294 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "window.hpp"
+#include "src/devices/factory_bank.hpp"
+#include "browser.hpp"
+#include "library.hpp"
+#include "smoke_input.hpp"
+#include <QDialog>
+#include <QThreadPool>
+#include <QAction>
+#include <QMenu>
+#include <QDoubleSpinBox>
+#include <QDialogButtonBox>
+#include <algorithm>
+#include <QTabBar>
+#include <QListView>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QListWidget>
+#include <QPushButton>
+#include <QTabWidget>
+#include <QTemporaryDir>
+
+namespace ui {
+namespace {
+// A self-contained musical regression fixture; no installed banks or samples.
+Song copperStudy(){
+    auto s=demo();
+    auto& bass=s.rack.instruments[1];
+    auto& lead=s.rack.instruments[2];
+    bass.enabled=lead.enabled=true; bass.levelDb10=0;lead.levelDb10=-15;
+    bass.kinu=devices::KinuPresets[1].patch;
+    lead.kinu=devices::KinuPresets[2].patch;
+    s.tracks[0].gain=63;s.tracks[1].gain=95;s.tracks[2].gain=86;
+    auto& line=s.tracks[2].clips[1].notes;
+    for(size_t i=0;i<line.size();++i)line[i].pan=i%2?14:-14;
+    line[3].slides.push_back({2*Step,2*Step,72,5,21,81});
+    line[13].slides.push_back({2*Step,Step,63,-7,-24,87});
+    line.back().length=2*Step;
+    s.automation.push_back({s.nextId++,{Param::Cutoff,2},
+        {{0,180,false},{8*PPQ,580,false},{ClipTicks,320,false},{22*PPQ,1440,false},{SongTicks,215,false}}});
+    s.automation.push_back({s.nextId++,{Param::MorphA,3},
+        {{0,10,false},{ClipTicks,29,false},{24*PPQ,53,false},{SongTicks,13,false}}});
+    s.automation.push_back({s.nextId++,{Param::Blend,3},
+        {{0,25,false},{10*PPQ,44,false},{ClipTicks,22,false},{26*PPQ,56,false},{SongTicks,24,false}}});
+    s.rack.bus[2].append(devices::Delay{true,true,true,375,720,92,25,32});
+    s.rack.bus[2].append(devices::Reverb{true,12,1350,58,18});
+    s.rack.bus[3].append(devices::Limiter{true,25,-25,120});
+    return s;
+}
+}
+int librarySmoke(const QString& dir){
+    CHECK(!dir.isEmpty()&&QDir().mkpath(dir));
+    QTemporaryDir tmp;CHECK(tmp.isValid());
+    QDir root(tmp.path());CHECK(root.mkpath("Instruments")&&root.mkpath("Drum kits"));
+    const QString plugs=tmp.filePath("Instruments"),samples=tmp.filePath("Drum kits");
+    QFile external(plugs+"/Orbit.vst3");
+    CHECK(external.open(QIODevice::WriteOnly)&&external.write("not a module")==12);external.close();
+    Window w(true,tmp.filePath("preferences.json"),tmp.path());
+    w.resize(1440,900);w.show();w.activateWindow();QApplication::processEvents();
+    const auto initial=w.song;const auto builtin=w.library->rowCount();
+    auto wait=[](auto condition){
+        QElapsedTimer timer;timer.start();
+        while(!condition()&&timer.elapsed()<5000)QApplication::processEvents(QEventLoop::AllEvents,20);
+        return condition();
+    };
+    auto configure=[&](int op){
+        bool passed=false;
+        QTimer::singleShot(0,&w,[&]{
+            auto* d=qobject_cast<QDialog*>(QApplication::activeModalWidget());if(!d)return;
+            auto* page=d->findChild<QWidget*>("librarySettings");
+            d->findChild<QTabWidget*>()->setCurrentWidget(page);
+            auto* lines=page->findChild<QListWidget*>("libraryRoots");
+            auto* type=page->findChild<QComboBox*>("sourceType");
+            auto* input=page->findChild<QLineEdit*>("rootPath");
+            auto click=[&](QString id){page->findChild<QPushButton*>(id)->click();};
+            if(op<=1){
+                input->setText(plugs);key(*input,Qt::Key_Return);
+                input->setText(plugs+"/.");click("addRoot");
+                passed=lines->count()==1;
+                type->setCurrentIndex(1);
+                input->setText(samples);click("addRoot");
+                passed=passed&&lines->count()==1;
+                if(op==1)passed=passed&&d->grab().save(dir+"/library-settings.png");
+            }else if(op==2){
+                click("removeRoot");passed=lines->count()==0;
+            }else passed=lines->count()==1;
+            if(!op)d->reject();else click("scanRoots");
+        });
+        key(w,Qt::Key_Comma,Qt::ControlModifier);w.activateWindow();QApplication::processEvents();
+        return passed&&wait([&]{return !w.library->scanning();});
+    };
+    CHECK(configure(0)&&w.prefs.folders==Folders()&&w.library->revision()==0);
+    CHECK(configure(1)&&w.library->revision()==1);
+    CHECK(w.library->rowCount()==builtin+1&&w.library->entry(builtin)->name=="Orbit");
+    CHECK(w.browser->locations->findData(samples)>=0&&w.prefs==readPreferences(w.settingsPath));
+    auto* tabs=w.browser->findChild<QTabBar*>("browserPages");
+    CHECK(tabs&&tabs->isVisible());tap(tabs,tabs->tabRect(1).center());
+    auto* query=w.browser->findChild<QLineEdit*>("catalogSearch");
+    auto* kind=w.browser->findChild<QComboBox*>("catalogFilter");
+    auto* results=w.browser->findChild<QListView*>("catalogResults");
+    auto* choose=w.browser->findChild<QPushButton*>("catalogApply");
+    CHECK(query&&query->isVisible()&&results&&kind&&choose&&results->model()->rowCount()==builtin+1);
+    CHECK(w.grab().save(dir+"/library-side.png"));
+    auto scope=[&](QString name){kind->setCurrentIndex(kind->findText(name));};
+    scope("Unavailable");CHECK(results->model()->rowCount()==1&&!choose->isEnabled());
+    CHECK(results->currentIndex().data(Qt::ToolTipRole).toString().contains("VST3 host unavailable"));
+    CHECK(results->currentIndex().data(Qt::AccessibleTextRole).toString().contains("VST3 host unavailable"));
+    CHECK(!w.browser->findChild<QLabel*>("catalogReason")&&results->sizeHintForRow(0)==29);
+    key(*query,Qt::Key_Return);CHECK(w.song==initial);
+    scope("Instruments");CHECK(results->model()->rowCount()>=2);
+    scope("Effects");CHECK(results->model()->rowCount()==int(devices::FxCatalog.size()));
+    query->setText("DeLAy ping");CHECK(results->model()->rowCount()==1&&choose->isEnabled());
+    key(*query,Qt::Key_Down);CHECK(results->hasFocus());
+    key(*results,Qt::Key_Return);CHECK(w.song.rack.bus[2].first(devices::Fx::Delay));
+    w.undo();CHECK(w.song==initial);
+    query->setText("nothing that exists");CHECK(!results->model()->rowCount()&&!choose->isEnabled());
+    query->clear();scope("All devices");
+    CHECK(external.remove()&&configure(3)&&w.library->revision()==2&&w.library->rowCount()==builtin);
+    CHECK(configure(2)&&w.library->revision()==3);
+    CHECK(w.prefs.folders.paths(Source::Plugins).isEmpty()&&w.prefs==readPreferences(w.settingsPath));
+    CHECK(w.song==initial&&!w.history.canUndo());
+    auto kit=Song{};
+    kit.tracks[0].clips[0].notes={{kit.nextId++,0,PPQ,36,110}};
+    auto hit=compile(kit);hit.frames=Rate/4;
+    writeWav(hit,pathOf(samples+"/Hollow.wav"));
+    auto bytes=devices::factoryBank();
+    QFile sf2(samples+"/Kite.sf2");CHECK(sf2.open(QIODevice::WriteOnly));
+    CHECK(sf2.write(reinterpret_cast<const char*>(bytes.data()),qint64(bytes.size()))==qint64(bytes.size()));
+    sf2.close();
+    auto* refresh=w.browser->findChild<QToolButton*>("refreshCatalog");
+    refresh->click();
+    CHECK(wait([&]{return !w.library->scanning();})&&w.library->rowCount()==builtin+2);
+    key(w,Qt::Key_F9);CHECK(w.mode==View::Mixer);
+    auto click=[&](QString id){
+        auto* button=w.mixer->findChild<QWidget*>(id);
+        if(!button||!button->isVisible()||!button->isEnabled())return false;
+        tap(button,button->rect().center());return true;
+    };
+    CHECK(click("bus1")&&click("tab_instrument"));
+    auto pick=[&](QString name,bool capture=false){
+        if(!click("addInstrument"))return false;
+        auto d=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if(!d||d->objectName()!="instrumentCatalog")return false;
+        auto* input=d->findChild<QLineEdit*>("catalogSearch");
+        auto* list=d->findChild<QListView*>("catalogResults");
+        auto* apply=d->findChild<QPushButton*>("catalogApply");
+        if(!input||!list||!apply)return false;
+        if(capture&&!d->grab().save(dir+"/library-instruments.png"))return false;
+        input->setText("Stereo delay");
+        if(list->model()->rowCount()||apply->isEnabled())return false;
+        input->setText(name);
+        if(list->model()->rowCount()!=1||!apply->isEnabled())return false;
+        apply->click();
+        w.window()->activateWindow();w.setFocus();QApplication::processEvents();
+        return !QApplication::activeModalWidget();
+    };
+    auto& inst=w.song.rack.instruments[1];
+    auto& sample=w.song.tracks[1].sample;
+    CHECK(pick("Kite",true)&&wait([&]{return inst.enabled&&inst.font;}));
+    CHECK(inst.font->digest()==devices::SoundFont::parse(bytes)->digest());
+    CHECK(pick("Hollow")&&wait([&]{return sample.data&&!inst.enabled;}));
+    CHECK(sample.rootKey==41&&sample.data->frames()==Rate/4&&inst.font);
+    const auto loaded=w.song;
+    key(w,Qt::Key_Z,Qt::ControlModifier);CHECK(inst.enabled&&!sample.data);
+    key(w,Qt::Key_Y,Qt::ControlModifier);CHECK(w.song==loaded);
+    CHECK(pick("Thread Studies")&&wait([&]{return inst.enabled&&inst.font;}));
+    CHECK(sample.data&&pick("Track source")&&!inst.enabled&&!sample.data&&!inst.font);
+    CHECK(w.song==initial);
+    // Independent pending decodes on different tracks must both finish.
+    auto waveRow=w.library->entry(builtin),bankRow=w.library->entry(builtin+1);
+    CHECK(waveRow&&bankRow);
+    w.install(*waveRow,0);w.install(*bankRow,2);
+    auto ready=[&](int ch){return bool(w.song.tracks[ch].sample.data)||bool(w.song.rack.instruments[ch].font);};
+    CHECK(wait([&]{return ready(0)&&ready(2);}));
+    w.undo();w.undo();CHECK(w.song==initial);
+    w.install(*waveRow,1);w.load(initial);
+    QThreadPool::globalInstance()->waitForDone(5000);QApplication::processEvents();
+    CHECK(w.song==initial&&!w.history.canUndo());
+    CHECK(click("bus1")&&click("tab_instrument"));
+    // An audio file may disappear between discovery and the deliberate load.
+    CHECK(sf2.remove()&&pick("Kite")&&wait([&]{return w.status->text().startsWith("Cannot load");}));
+    CHECK(w.song==initial);
+    CHECK(w.saveAs(dir+"/library-test.ayaori"));
+    CHECK(pick("Kinu")&&inst.kinu&&inst.enabled);
+    auto* editor=w.findChild<QDialog*>("kinuEditor");
+    CHECK(editor&&editor->isVisible());
+    editor->resize(976,646);editor->activateWindow();QApplication::processEvents();
+    auto* next=editor->findChild<QToolButton*>("kinuNext");
+    auto* morph=editor->findChild<QWidget*>("kinuMorphA");
+    auto* keyboard=editor->findChild<QWidget*>("kinuKeys");
+    CHECK(next&&morph&&keyboard);
+    next->click();CHECK(inst.kinu==devices::KinuPresets[1].patch);
+    CHECK(editor->grab().save(dir+"/Kinu.png"));
+    auto before=w.song;
+    auto c=morph->rect().center();drag(morph,c,c-QPoint(0,37));
+    CHECK(inst.kinu->morphA>before.rack.instruments[1].kinu->morphA);
+    auto modified=w.song;
+    key(*editor,Qt::Key_Z,Qt::ControlModifier);CHECK(w.song==before);
+    key(*editor,Qt::Key_Y,Qt::ControlModifier);CHECK(w.song==modified);
+    tap(morph,c,Qt::RightButton);
+    auto* box=morph->findChild<QDoubleSpinBox*>("typeValue");
+    CHECK(box&&box->isVisible());box->setValue(39);key(*box,Qt::Key_Return);
+    CHECK(inst.kinu->morphA==39);
+    tap(keyboard,keyboard->rect().center());
+    float audio[4096]{};w.sound.pull(audio,2048);
+    CHECK(*std::max_element(std::begin(audio),std::end(audio))>.001f);
+    editor->resize(788,530);QApplication::processEvents();
+    CHECK(editor->grab().save(dir+"/Kinu-compact.png"));
+    editor->close();w.activateWindow();w.setFocus();QApplication::processEvents();
+    CHECK(w.grab().save(dir+"/Kinu-rack.png"));
+    CHECK(click("editKinu")&&editor->isVisible()&&inst.kinu->morphA==39);
+    editor->close();w.activateWindow();w.setFocus();QApplication::processEvents();
+    CHECK(w.saveAs(dir+"/Kinu.ayaori")&&readSong(pathOf(w.file))==w.song);
+    CHECK(click("editKinu")&&editor->isVisible());
+    auto* selectParam=editor->findChild<QComboBox*>("kinuTarget");
+    auto* add=editor->findChild<QToolButton*>("kinuAutomate");
+    CHECK(selectParam&&add);
+    const int mids[]={92,11,69,10500};
+    for(int i=0;i<4;++i){
+        selectParam->setCurrentIndex(i);
+        QTimer::singleShot(0,&w,[&,i]{
+            auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if(!dialog)return;
+            dialog->findChild<QSpinBox*>("bar")->setValue(i+2);
+            dialog->findChild<QSpinBox*>("value")->setValue(mids[i]);
+            dialog->findChild<QPushButton*>("add")->click();
+            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
+        add->click();w.activateWindow();w.setFocus();QApplication::processEvents();
+        CHECK(w.mode==View::Automation&&w.lanes->group==2&&w.lanes->rows()==4);
+        CHECK(w.song.value({KinuTargets[i],2},(i+1)*4*PPQ)==mids[i]);
+        if(i==3)CHECK(w.grab().save(dir+"/Kinu-automation.png"));
+        w.changeView(View::Mixer);QApplication::processEvents();
+        CHECK(click("bus1")&&click("editKinu")&&editor->isVisible());
+    }
+    CHECK(!editor->findChild<QWidget*>("kinuCutoff")->isEnabled());
+    CHECK(editor->findChild<QWidget*>("kinuRelease")->isEnabled());
+    auto automated=w.song;
+    auto* erase=editor->findChild<QToolButton*>("kinuRemoveLane");
+    CHECK(erase&&erase->isEnabled());erase->click();
+    CHECK(!w.song.find({Param::Cutoff,2})&&editor->findChild<QWidget*>("kinuCutoff")->isEnabled());
+    w.undo();CHECK(w.song==automated);
+    editor->close();w.activateWindow();w.setFocus();QApplication::processEvents();
+    CHECK(w.saveAs(dir+"/Kinu-automation.ayaori"));auto project=w.file;
+    w.load(Song{});w.openFile(project);CHECK(w.song==automated);
+    const auto study=copperStudy();CHECK(study.valid());
+    w.load(study);CHECK(w.saveAs(dir+"/Kinu-Studio.ayaori"));
+    auto saved=w.file;w.load(Song{});w.openFile(saved);CHECK(w.song==study);
+    w.sound.stop();w.sound.collect();w.sound.pull(audio,512);w.sound.collect();
+    w.seek(0);
+    if(w.sound.looping())w.loop->click();
+    CHECK(w.play->isVisible());tap(w.play,w.play->rect().center());
+    CHECK(w.sound.playing()&&!w.sound.looping());
+    const int frames=compile(w.song).frames;
+    QByteArray received;
+    while(received.size()<frames*4){
+        auto part=w.sound.read(std::min<qsizetype>(2173,frames*4-received.size()));
+        CHECK(!part.isEmpty());received+=part;
+        if(received.size()%5==0)w.refresh();
+    }
+    CHECK(!w.sound.playing()&&w.sound.position()==frames);w.stop();
+    auto* exporter=w.findChild<QAction*>("fileExport");
+    CHECK(exporter&&w.fileMenu->actions().contains(exporter));
+    QTimer watchdog;watchdog.setSingleShot(true);
+    QObject::connect(&watchdog,&QTimer::timeout,&w,[&]{
+        if(auto* d=qobject_cast<QDialog*>(QApplication::activeModalWidget()))d->reject();
+    });
+    const auto path=tmp.filePath("Kinu.wav");
+    QTimer::singleShot(0,&w,[&]{
+        auto* d=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if(!d)return;
+        d->findChild<QComboBox*>("format")->setCurrentIndex(0);
+        d->findChild<QLineEdit*>("destination")->setText(path);
+        d->findChild<QPushButton*>("render")->click();
+    });
+    watchdog.start(20000);exporter->trigger();watchdog.stop();
+    CHECK(w.status->text().startsWith("Exported ")&&w.song==study);
+    QFile file(path);CHECK(file.open(QIODevice::ReadOnly));
+    const auto wave=file.readAll();
+    CHECK(wave.size()==44+4*frames&&wave.mid(44)==received);
+    int peak=0;auto read=readWav(pathOf(path));
+    for(auto pcm:read->pcm)peak=std::max(peak,std::abs(int(pcm)));
+    CHECK(peak>2000&&peak<32767&&read->rate==48000);
+    QFile out(dir+"/Kinu-Studio.wav");CHECK(out.open(QIODevice::WriteOnly)&&out.write(wave)==wave.size());
+    std::printf("Kinu: two patches, slides, three curves and wet rack. Play = File Export: %d PCM samples; peak %d/32767.\n",2*frames,peak);
+    auto touch=w.prefs;touch.touch=true;w.applyPreferences(touch);
+    w.resize(1136,710);w.changeView(View::Arrange);QApplication::processEvents();
+    if(!w.browser->isVisible())w.toggleBrowser();
+    CHECK(w.browser->isVisible());tap(tabs,tabs->tabRect(1).center());
+    CHECK(results->isVisible()&&results->sizeHintForRow(0)==44);
+    CHECK(w.grab().save(dir+"/library-touch.png"));
+    return 0;
+}
+} // namespace ui

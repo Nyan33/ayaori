@@ -17,6 +17,7 @@ Player::Player(const Plan& plan) {
 
     for (int t = 0; t < Master; ++t) {
         sampler[t].prepare(plan, t);
+        kinu[t].prepare(plan,t);
         dryTracks &= !plan.rack.instruments[t].enabled && !chain[t].audible();
     }
 }
@@ -55,7 +56,8 @@ void Player::process(const Plan& plan, int position, int frames, float* out,
                      std::array<float*,Master> taps) noexcept {
     for (int t = 0; t < Master; ++t) {
         if (plan.rack.instruments[t].enabled) {
-            sampler[t].render(plan.gains[t], position, frames, scratch.data());
+            if(plan.rack.instruments[t].kinu)kinu[t].render(plan.gains[t],plan.controls[t],position,frames,scratch.data());
+            else sampler[t].render(plan.gains[t], position, frames, scratch.data());
             if (plan.balance[t]!=50) {
                 const float l=std::min(1.f,(100-plan.balance[t])/50.f);
                 const float r=std::min(1.f,plan.balance[t]/50.f);

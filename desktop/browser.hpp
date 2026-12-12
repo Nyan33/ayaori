@@ -10,8 +10,10 @@
 
 namespace ui {
 struct Window;
+class CatalogView;
 struct Browser final : QWidget {
     Window& w;
+    CatalogView* catalog;
     QFileSystemModel* fs;
     QSortFilterProxyModel* filtered;
     QTreeView* view;

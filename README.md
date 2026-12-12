@@ -3,7 +3,7 @@
 The cross-platform workspace and Win32 reference host in this branch share
 a C++20 audio engine, offline renderer, Undo history and project format.
 Use **AyaoriStudio** for the file browser, expanded editors, meter markers,
-WAV samples, SoundFonts, serial effect slots and current export options. **Ayaori.exe** is the smaller Win32
+the shared device catalog, Kinu, short WAVs, SoundFonts and serial effects. **Ayaori.exe** is the smaller Win32
 reference, not the new interface.
 
 ### Build the Studio
@@ -24,6 +24,14 @@ or deploy the runtime with `windeployqt`. Neither requires Blender at runtime.
 - **Ctrl+B**: show or hide the browser. Search in the current folder, star
   locations, preview a WAV, drop it on a track or use the plus button.
   A project embeds short samples. See [format and limits](desktop/FORMAT.md).
+- In **Edit → Preferences → Library**, add plug-in and sample folders. In
+  **Plug-ins**, search for Kinu and press Enter. The same browser is in
+  **F9 → Instrument → + Instrument** and **Add FX**. Dim external entries
+  are inventory only; this Studio build never runs them.
+- [Kinu](desktop/LIBRARY.md) has two morphing oscillators, seven original
+  patches and an audition keyboard. Use the automation selector for Morph A,
+  Morph B, Blend or Cutoff. **Kinu songs require schema 7**: older builds
+  cannot read them. Try `Examples/Kinu-Studio.ayaori` in the test ZIP.
 - Double-click a pattern or use **F7** for the piano roll. Choose **B** draw,
   **V** pointer or **E** erase; drag velocity handles, Ctrl-drag copies.
   Set the source endpoint on the roll ruler, then drag a placement's right
@@ -57,7 +65,9 @@ The headless Qt test uses the real Studio executable and temporary settings;
 it drives editor widgets and renders to memory/files, not a physical audio
 device. Run the same executable with --smoke-fx DIR to exercise ten Delay
 inserts, reopen the project and compare the playback stream to the stereo
-WAV from File → Export. The Android app and external plug-in hosting are
+WAV from File → Export. Run `--smoke-library DIR` in a fresh output folder
+for discovery, a Kinu project, screenshots and a verified 16-second bounce.
+The Android app and external plug-in hosting are
 not part of this branch. See [interaction references](desktop/INTERACTION.md) and
 [the original app icon](branding/README.md).
 

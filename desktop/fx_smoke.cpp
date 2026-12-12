@@ -7,7 +7,7 @@
 #include <QDoubleSpinBox>
 #include <QFile>
 #include <QLineEdit>
-#include <QMenu>
+#include <QListView>
 #include <QPushButton>
 #include <QSlider>
 #include <QScrollArea>
@@ -58,22 +58,20 @@ int fxSmoke(const QString& dir){
     auto& fx=w.song.rack.bus[1];
     for(int i=1;i<=10;++i){
         CHECK(click("addFx"));
-        auto* menu=qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        auto* menu=qobject_cast<QDialog*>(QApplication::activeModalWidget());
         CHECK(menu && menu->objectName()=="fxCatalog");
-        QAction* delay=nullptr; int count=0;
-        for(auto* a:menu->actions()){
-            if(a->isEnabled() && !a->isSeparator())++count;
-            if(a->objectName()=="add_delay")delay=a;
-        }
-        CHECK(count==int(devices::FxCatalog.size()) && delay);
+        auto* query=menu->findChild<QLineEdit*>("catalogSearch");
+        auto* results=menu->findChild<QListView*>("catalogResults");
+        CHECK(query && results && results->model()->rowCount()==int(devices::FxCatalog.size()));
         if(i==1)CHECK(menu->grab().save(dir+"/catalog.png"));
-        // Follow the same keyboard route supported by the native menu.
-        for(int k=0;k<16 && menu->activeAction()!=delay;++k)key(*menu,Qt::Key_Down);
-        CHECK(menu->activeAction()==delay);
-        key(*menu,Qt::Key_Return);pump();
+        query->setText("delay");
+        CHECK(results->model()->rowCount()==1&&results->currentIndex().data(Qt::UserRole).toString()=="delay");
+        key(*query,Qt::Key_Return);pump();
+        CHECK(!QApplication::activeModalWidget());
+        w.window()->activateWindow();w.setFocus();pump();
         CHECK(fx.count==i && rack->selectedInsert()==i && rack->selectedPage()==devices::Page::Delay);
     }
-    std::puts("Studio: F9, Bass, ten native Add FX -> Delay menus");
+    std::puts("Studio: F9, Bass, ten Add FX -> Delay catalog selections");
     auto* list=dynamic_cast<InsertList*>(rack->findChild<QWidget*>("insertList"));
     CHECK(list && list->isVisible());
     auto point=[&](int id,InsertList::Part part){return list->bounds(id,part).center();};

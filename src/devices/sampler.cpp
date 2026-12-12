@@ -16,7 +16,7 @@ void Sampler::prepare(const Plan& plan, int track) {
     lanes.clear();
     const auto& instrument = plan.rack.instruments[track];
     font = instrument.font;
-    if (!instrument.enabled) return;
+    if (!instrument.enabled || instrument.kinu) return;
     const auto& patch = *font->find(instrument.bank, instrument.program);
     std::vector<Tone> notes;
     for (const auto& n : plan.tones)

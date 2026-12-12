@@ -18,6 +18,12 @@ sink, not physical speakers or a touchscreen.
   a stray note, and one-finger creation via synthetic Qt touch events.
 - [x] Render aligned stems and MIDI with the same range and tempo clock.
 - [x] Test fragmented PCM16 and float playback reads against a reference render.
+- [x] Set separate folders, scan without loading plug-ins, use the same
+  catalog in the browser, Add Instrument and Add FX. Exercise invalid
+  files, simultaneous reads into different tracks and project changes.
+- [x] Play two edited Kinu instances, slides and automation. Reopen the
+  project; compare 768,000 stereo PCM16 frames from the live byte stream
+  and File → Export with `--smoke-library DIR`. No physical audio device.
 - [x] Add ten independent delays in F9; edit two, bypass one, set another to
   30% Mix, change their order, undo/redo and reopen. Check both device-only
   and mixed projects, full and compact layouts and playback versus PCM16 export

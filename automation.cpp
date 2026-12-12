@@ -44,11 +44,20 @@ int Song::value(Target t,int tick) const {
     if (!describe(t)) throw std::invalid_argument("Unsupported automation target");
     if (auto* a=find(t)) return int(std::lround(a->at(tick)));
     if (t==Tempo) return bpm;
+    if(isKinu(t.param)){
+        auto& preset=rack.instruments[t.owner-1].kinu;
+        if(!preset)throw std::invalid_argument("No synthesizer on this track");
+        if(t.param==Param::MorphA)return preset->morphA;
+        if(t.param==Param::MorphB)return preset->morphB;
+        if(t.param==Param::Cutoff)return preset->cutoff;
+        return preset->blend;
+    }
     return t.param==Param::Gain ? tracks[t.owner-1].gain : int(tracks[t.owner-1].mute);
 }
 bool Song::create(Target t) {
     const auto* d=describe(t);
     if (!d || find(t) || nextId>=1000000000) return false;
+    if(isKinu(t.param)&&!rack.instruments[t.owner-1].kinu)return false;
     const int v=value(t,0);
     automation.push_back({nextId++,t,{{0,v,d->stepped},{SongTicks,v,d->stepped}}});
     return true;
@@ -83,6 +92,22 @@ ClockMap timeline(const Song& s,int rate) {
             result.boundaries[tick]=int(std::lround(frames));
         }
         origin=frames;
+    }
+    return result;
+}
+KinuControls controls(const Song& s,int track,const ClockMap& clock){
+    KinuControls result{};
+    for(size_t n=0;n<KinuTargets.size();++n){
+        auto* clip=s.find({KinuTargets[n],track+1});
+        if(!clip)continue;
+        auto& out=result[n];out.reserve(SongTicks+1);
+        for(int tick=0;tick<SongTicks;++tick){
+            const int first=clock.frame(tick);
+            const double value=clip->at(tick);
+            const double delta=keyAt(*clip,tick).hold?0.:clip->at(tick+1)-value;
+            out.push_back({first,value,delta/(clock.frame(tick+1)-first)});
+        }
+        out.push_back({clock.frame(SongTicks),clip->at(SongTicks),0.});
     }
     return result;
 }

@@ -71,6 +71,8 @@ struct DeviceRack::Private {
     History* session{};
     std::function<void()> changed, preview;
     std::function<void(int,int,int)> hit;
+    std::function<void(bool,int,int,bool)> hostCatalog;
+    std::function<void(int)> editKinu;
     View view;
     Page page = Page::Instrument;
     std::optional<Song> before;
@@ -180,6 +182,7 @@ struct DeviceRack::Private {
     }
     void catalog(QPoint pt,int anchor=0,bool replace=false) {
         if (!session || (!replace && bus().full())) return;
+        if(hostCatalog){hostCatalog(true,view.bus,anchor,replace);return;}
         auto* menu=popup("fxCatalog");
         const int channel=view.bus;
         std::string_view previous;
@@ -313,12 +316,12 @@ struct DeviceRack::Private {
         change([&]{ instrument() = {true,font,0,0}; });
     }
     void setPower() {
-        if (page == Page::Instrument && !instrument().font) { factory(); return; }
+        if (page == Page::Instrument && !instrument().font && !instrument().kinu) { factory(); return; }
         if (page == Page::Instrument && view.bus == 0 && instrument().enabled && !song().tracks[0].sample.data) {
             for (auto& c : song().tracks[0].clips)
                 for (auto& n : c.notes) if (!n.slides.empty() || n.fine || n.pan) {
                     QMessageBox::information(owner,"Slide notes",
-                        "The drum generator cannot play these slides or note settings. Reset them before bypassing SoundFont.");
+                        "The drum generator cannot play these slides or note settings. Reset them before bypassing the instrument.");
                     return;
                 }
         }
@@ -453,6 +456,9 @@ struct DeviceRack::Private {
         auto* title=caption(current()?qstr(describeFx(current()->type())->name):"SoundFont",text,15);
         title->setSizePolicy(QSizePolicy::Preferred,QSizePolicy::Preferred);
         top->addWidget(title);
+        if(page==Page::Instrument)bindings.emplace_back([this,title]{
+            title->setText(instrument().kinu?"Kinu":instrument().font?"SoundFont":"Instrument");
+        });
         status = caption("",busColors[view.bus],12);
         top->addWidget(status);
         top->addStretch();
@@ -496,11 +502,21 @@ void DeviceRack::Private::makeInstrument() {
     bankName->setMinimumWidth(55);
     bankName->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
     files->addWidget(bankName,1);
-    auto* factoryKey = button("Factory",Button::Key,"loadFactory",[this]{factory();});
-    factoryKey->setToolTip("Use the original Thread Studies bank");
-    factoryKey->setFixedWidth(78);
-    files->addWidget(factoryKey);
-    files->addWidget(button("Open SoundFont",Button::Open,"openSoundFont",[this] {
+    if(hostCatalog){
+        auto* choose=button("+ Instrument",Button::Key,"addInstrument",[this]{hostCatalog(false,view.bus,0,false);});
+        choose->setToolTip("Choose an instrument or sample");choose->setFixedWidth(116);
+        files->addWidget(choose);
+    }else{
+        auto* factoryKey = button("Factory",Button::Key,"loadFactory",[this]{factory();});
+        factoryKey->setToolTip("Use the original Thread Studies bank");
+        factoryKey->setFixedWidth(78);
+        files->addWidget(factoryKey);
+    }
+    auto* edit=button("Edit Kinu",Button::Key,"editKinu",[this]{
+        if(editKinu)editKinu(view.bus);
+    });
+    edit->setFixedWidth(92);files->addWidget(edit);
+    auto* open=button("Open SoundFont",Button::Open,"openSoundFont",[this] {
         auto path = QFileDialog::getOpenFileName(owner,"Load SoundFont",{},"SoundFont 2 (*.sf2 *.SF2)");
         if (path.isEmpty()) return;
         try {
@@ -510,7 +526,13 @@ void DeviceRack::Private::makeInstrument() {
         } catch (const std::exception& e) {
             QMessageBox::warning(owner,"Cannot load SoundFont",QString::fromUtf8(e.what()));
         }
-    }));
+    });
+    files->addWidget(open);
+    bindings.emplace_back([this,edit,open,&inst]{
+        const bool active=inst.kinu && bool(editKinu);
+        edit->setVisible(active);
+        open->setVisible(!active);
+    });
     body->addLayout(files);
     auto* pick = row();
     auto* patches = selector("preset");
@@ -526,11 +548,15 @@ void DeviceRack::Private::makeInstrument() {
     });
     pick->addWidget(next);
     bindings.emplace_back([previous,next,&inst] {
-        const bool multiple = inst.font && inst.font->presets().size()>1;
+        const bool multiple = inst.kinu || (inst.font && inst.font->presets().size()>1);
         previous->setEnabled(multiple);
         next->setEnabled(multiple);
     });
     QObject::connect(patches,&QComboBox::currentIndexChanged,owner,[this,&inst](int i) {
+        if(inst.kinu){
+            if(i>=0&&size_t(i)<KinuPresets.size())change([&]{inst.kinu=KinuPresets[i].patch;});
+            return;
+        }
         if (!inst.font || i < 0 || size_t(i) >= inst.font->presets().size()) return;
         const auto& p = inst.font->presets()[i];
         change([&]{ inst.bank = p.bank; inst.program = p.program; });
@@ -560,8 +586,19 @@ void DeviceRack::Private::makeInstrument() {
     bindings.emplace_back([bankName,patches,volume,&inst,cache=std::string{}]() mutable {
         const auto& f = inst.font;
         const QSignalBlocker guard(patches);
-        volume->setEnabled(bool(f));
-        patches->setEnabled(bool(f));
+        volume->setEnabled(bool(f)||inst.kinu.has_value());
+        patches->setEnabled(bool(f)||inst.kinu.has_value());
+        if(inst.kinu){
+            bankName->setText("Wavetable");
+            if(cache!="Kinu"){
+                patches->clear();cache="Kinu";
+                for(auto& tone:KinuPresets)patches->addItem(qstr(tone.name));
+            }
+            patches->setPlaceholderText("Edited sound");
+            int index=-1;
+            for(int i=0;i<int(KinuPresets.size());++i)if(KinuPresets[i].patch==*inst.kinu)index=i;
+            patches->setCurrentIndex(index);return;
+        }
         if (!f) {
             bankName->setText("Native source");
             cache.clear();
@@ -748,6 +785,13 @@ bool DeviceRack::cancelGesture() {
     for (auto* dial:d->dials) if (dial->cancelGesture()) return true;
     d->finish(false);
     return true;
+}
+void DeviceRack::setSynthEditor(std::function<void(int)> edit) {
+    d->editKinu=std::move(edit);refresh();
+}
+void DeviceRack::setCatalog(std::function<void(bool,int,int,bool)> open) {
+    d->hostCatalog=std::move(open);
+    if(d->session)d->rebuild();
 }
 void DeviceRack::setPreview(std::function<void()> preview) { d->preview = std::move(preview); }
 void DeviceRack::setAudition(std::function<void(int,int,int)> hit) {

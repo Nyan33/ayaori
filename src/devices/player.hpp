@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "sampler.hpp"
+#include "kinu_player.hpp"
 #include "fx_dsp.hpp"
 
 namespace ayaori::devices {
@@ -28,6 +29,7 @@ private:
                  std::array<float*,Master> taps) noexcept;
     std::array<float, 2 * Block> scratch{};
     std::array<Sampler, Master> sampler;
+    std::array<KinuPlayer, Master> kinu;
     std::array<FxChain, Master + 1> chain;
     void resetChains() noexcept;
     bool dryTracks = true;

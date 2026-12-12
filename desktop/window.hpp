@@ -17,6 +17,9 @@ using namespace ayaori;
 enum class View {Arrange,Piano,Automation,Mixer};
 struct Window;
 struct Browser;
+struct Entry;
+class Library;
+class KinuEditor;
 
 struct Pane:QWidget {
     Window& w;
@@ -101,7 +104,13 @@ struct Roll:Pane {
 #endif
 };
 struct Lanes:Pane {
-    using Pane::Pane;
+    explicit Lanes(Window&);
+    QComboBox* groups;
+    int group=0,available=-1;
+    void sync() override;
+    void switchGroup(int owner);
+    int rows() const;
+    Target targetAt(int i) const;
     std::optional<Automation> draft;
     int lane=-1,point=-1;
     QPointF keyPoint(int lane,Key key) const;
@@ -119,6 +128,7 @@ struct Mixer:Pane {
     void reset();
     bool cancelGesture();
     int selectedBus() const;
+    void inspect(int bus,int insert=0);
     float peak(int bus,int channel) const;
     void resizeEvent(QResizeEvent*) override;
     void hideEvent(QHideEvent*) override;
@@ -156,6 +166,13 @@ struct Window final:QWidget {
     QComboBox *clips,*gridSnap;
     QLabel *time,*elapsed,*status=nullptr,*values;
     Browser* browser;
+    Library* library;
+    std::array<quint64,3> libraryTicket{};
+    KinuEditor* instrumentEditor=nullptr;
+    void editKinu(int target);
+    void syncKinu(bool close=false);
+    void install(const Entry&,int target,int anchor=0,bool replace=false);
+    void picker(bool effects,int target,int anchor=0,bool replace=false);
     Button *browseButton,*touchMenu;
     bool browserOpen[4]={true,false,false,false};
     QTimer pulse;
@@ -166,7 +183,7 @@ struct Window final:QWidget {
     void applyPreferences(const Preferences&);
     void applyDensity();
     void arrangeTransport();
-    void settings();
+    void settings(bool openLibrary=false);
     void signature(int tick);
     void buildMenus();
     void buildTransport(QBoxLayout*);
@@ -205,6 +222,7 @@ void ruler(QPainter&,QRect,int first,int length,const Meter&);
 void cursorLine(QPainter&,QRect,int first,int length,int tick);
 int smoke(const QString& dir);
 int fxSmoke(const QString& dir);
+int librarySmoke(const QString& dir);
 #ifdef AYAORI_HAS_NOTE_SLIDES
 int slidesSmoke(const QString& dir);
 #endif

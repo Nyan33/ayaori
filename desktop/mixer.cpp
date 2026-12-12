@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "window.hpp"
+#include "browser.hpp"
+#include "catalog_view.hpp"
 #include "console.hpp"
 #include "analyzer.hpp"
 #include "src/devices/ui/device_rack.hpp"
@@ -168,6 +170,10 @@ struct Mixer::Surface final:QWidget{
         auto stack=column(right);
         rack=new devices::DeviceRack;
         stack->addWidget(rack,1);
+        rack->setSynthEditor([this](int target){w.editKinu(target);});
+        rack->setCatalog([this](bool effects,int bus,int anchor,bool replace){
+            w.picker(effects,bus,anchor,replace);
+        });
         rack->setSession(&w.history,[this]{w.publish();});
         rack->setSampleRate(Rate);
         rack->selectBus(focus);
@@ -220,7 +226,8 @@ struct Mixer::Surface final:QWidget{
         focus=i;detail=true;choice->setCurrentIndex(i);
         rack->selectBus(i);
         analyzer->select(i);hold->setChecked(analyzer->hold);
-        w.sound.monitor.focus.store(i);sync();fit();
+        w.sound.monitor.focus.store(isVisible()?i:-1);sync();fit();
+        w.browser->catalog->sync();
     }
     void fit(){
         bool small=width()<965;
@@ -251,6 +258,13 @@ Mixer::Mixer(Window& w):Pane(w){
     surface=new Surface(w);
     column(this)->addWidget(surface);
     setMinimumWidth(548);setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Expanding);
+}
+void Mixer::inspect(int bus,int insert){
+    surface->showSpectrum=false;
+    surface->select(bus);
+    if(insert)surface->rack->selectInsert(insert);
+    else surface->rack->showDevice(devices::Page::Instrument);
+    surface->fit();surface->sync();
 }
 void Mixer::sync(){surface->sync();}
 void Mixer::reset(){

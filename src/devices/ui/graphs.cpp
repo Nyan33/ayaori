@@ -200,9 +200,34 @@ void Plot::room(QPainter& p) {
 
 void Plot::waveform(QPainter& p) {
     auto& inst = song.rack.instruments[view.bus];
+    if (inst.kinu) {
+        KinuSignal signal;signal.prepare(*inst.kinu,view.rate);
+        KinuFrame frame(*inst.kinu);
+        auto r=QRectF(rect()).adjusted(12,30,-12,-12);
+        p.setPen(gridLine);
+        for(int i=0;i<=10;++i){
+            auto x=r.left()+r.width()*i/10.;
+            p.drawLine(QPointF(x,r.top()),QPointF(x,r.bottom()));
+        }
+        for(int i=0;i<=4;++i){
+            auto y=r.top()+r.height()*i/4.;
+            p.drawLine(QPointF(r.left(),y),QPointF(r.right(),y));
+        }
+        for(int ch=1;ch>=0;--ch){
+            QPainterPath line;
+            for(int i=0;i<=512;++i){
+                auto sample=signal.oscillators(i/128.,220.,frame);
+                QPointF q(r.left()+r.width()*i/512.,r.center().y()-.4*r.height()*(ch?sample.right:sample.left));
+                if(i)line.lineTo(q);else line.moveTo(q);
+            }
+            p.strokePath(line,QPen(ch?lilac:teal,1.65));
+        }
+        label(p,{12,5,r.width(),20},"Stereo wave",muted,12,leftAlign);
+        label(p,{12,5,r.width(),20},"A3",teal,12,rightAlign);return;
+    }
     if (!inst.font) {
-        label(p,QRectF(rect()).translated(0,-13),"Choose an SF2 bank",text,16,Qt::AlignCenter,QFont::Medium);
-        label(p,QRectF(rect()).translated(0,15),"Or load Thread Studies",muted,13);
+        label(p,QRectF(rect()).translated(0,-13),song.tracks[view.bus].sample.data?"WAV sampler":"Track source",text,16,Qt::AlignCenter,QFont::Medium);
+        label(p,QRectF(rect()).translated(0,15),"Choose an instrument above",muted,13);
         return;
     }
     auto* patch = inst.font->find(inst.bank,inst.program);

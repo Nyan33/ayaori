@@ -8,10 +8,11 @@
 | 4 | Fixed built-in rack. Import enabled and customized processors in their original order, including disabled customizations. Ignore only untouched bypass placeholders. Migrate to 6 on save. |
 | 5 | Combination: the complete schema 3 payload, then the schema 6 rack and optional note-expression rows. |
 | 6 | Device-only extension of 2. Three instruments, four ordered chains and optional note expression. |
+| 7 | Kinu: the Studio payload, ordered rack with patch rows, and optional note expression. |
 
 Numbers identify layouts; a larger number does not imply a superset. The writer
 uses 2 if neither extension is needed, 3 for Studio-only state, 6 for rack or
-note expression alone, and 5 for their combination. A note with nonzero initial
+note expression alone, and 5 for their combination. A Kinu patch, even when bypassed, selects 7. A note with nonzero initial
 pitch trim or pan is a device extension even without a slide. A session must
 pass full validation before it can replace the open one. Unknown layouts,
 unsupported catalog keys and missing bank files do not silently become dry
@@ -52,3 +53,19 @@ and embedded samples. Previewing a file is not an edit. Loading a WAV is one
 edit and turns off SF2 on that track, preserving the previous bank. Enabling
 SF2 restores the bank with the embedded sample retained as a fallback.
 The older Win32 front end does not play device projects; use AyaoriStudio.
+
+## Kinu extension
+
+After its bus array the rack adds `kinu`: three entries, in track order.
+Each is null or a row of bounded integers. At least one row is required.
+The row order is Morph A (%), Tune A (semitones), Morph B (%), Tune B
+(semitones), Fine B (cents), Blend (%), Attack (ms), Decay (ms), Sustain
+(%), Release (ms), Cutoff (Hz), Edge (%), Sweep (semitones), LFO rate
+(hundredths of Hz), Depth (%) and Spread (%). Instrument gain and power
+remain on the instrument; Kinu and a SoundFont cannot occupy the same slot.
+
+Automation parameters 101–104 address Morph A, Morph B, Blend and Cutoff
+respectively. Owner IDs are 1–3. Each target requires a Kinu patch on that
+track. Older layouts cannot contain these IDs. Refuse invalid rows before
+replacing the current project; never fall back to a silent instrument.
+Presets are copied by value; no factory list index or search path is saved.

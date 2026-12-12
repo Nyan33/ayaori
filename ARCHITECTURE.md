@@ -22,6 +22,22 @@ one processor; host Mix blends that slot's input with its processed output.
 A latency-reporting effect cannot be registered without delay compensation.
 Per-machine options, pinned folders and gesture state stay out of the song.
 
+Studio's sidebar, Add Instrument, Add FX and Replace share a catalog and
+role-filtered views. Discovery is a cancellable worker that inspects names,
+RIFF headers and bounded manifests. The UI applies only the latest request.
+No native module is imported, linked or executed. Availability comes from
+the built-in registry or an explicit decoder, never an extension match.
+Decode tickets are independent per track; a project switch cancels every
+ticket. Actual sound data, unlike search paths, belongs to the project.
+
+Kinu stores its validated patch on the instrument. Plan construction makes
+a bounded 24-lane schedule per enabled instance and primes the common
+harmonic tables before audio runs. Notes use integrated phase for slides;
+filter, envelopes and oscillator morph are evaluated from note age and
+the project clock. Four sparse per-track automation targets compile into
+per-tick segments only when used. Neither live rendering nor offline export
+depends on Qt widgets or a library worker.
+
 Playback pulls an immutable plan with an audio-thread-owned Player through a
 single-producer/single-consumer mailbox. Both are prepared off the callback.
 Compatible live revisions transfer effect memories by bus, ID and type before

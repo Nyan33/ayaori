@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "window.hpp"
+#include "library.hpp"
+#include "catalog_view.hpp"
 #include "browser.hpp"
 #include <QApplication>
 #include <QCloseEvent>
@@ -52,6 +54,7 @@ Window::Window(bool test,QString settingsFile,QString folder):testing(test),sett
         folder=test?QFileInfo(settingsFile).absolutePath():QStandardPaths::writableLocation(QStandardPaths::MusicLocation);
         if(!QFileInfo(folder).isDir())folder=test?QDir::tempPath():QDir::homePath();
     }
+    library=new Library(this);
     browser=new Browser(*this,folder);
     body->addWidget(browser);body->addWidget(workspace);
     body->setStretchFactor(0,0);body->setStretchFactor(1,1);
@@ -74,6 +77,7 @@ Window::Window(bool test,QString settingsFile,QString folder):testing(test),sett
     mixer=new Mixer(*this);mixer->setObjectName("mixer");
     stack->addWidget(mixer,1);
     status=label(top,"",dim,11);
+    status->setTextFormat(Qt::PlainText);
     status->setFixedHeight(21);status->setIndent(11);
     status->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
     status->setStyleSheet("background:#191c20");
@@ -90,7 +94,7 @@ Window::Window(bool test,QString settingsFile,QString folder):testing(test),sett
 Window::~Window(){
     // QWidget would hide the children after this object's sound member was
     // destroyed. Browser and mixer hide handlers must run while it is alive.
-    pulse.stop();
+    pulse.stop();syncKinu(true);
     hide();sound.stop();
     delete body;
 }
@@ -356,6 +360,9 @@ void Window::refresh() {
     if(mixer->isVisible())mixer->sync();
 }
 void Window::sync(){
+    browser->catalog->sync();
+    lanes->sync();
+    syncKinu();
     setWindowTitle((file.isEmpty()?QString("Untitled"):QFileInfo(file).fileName())+
                    (saved==song?"":" *")+"  ·  Ayaori");
     undoAction->setEnabled(history.canUndo());undoButton->setEnabled(history.canUndo());
@@ -445,6 +452,8 @@ bool Window::discard(){
     return result==QMessageBox::Discard || (result==QMessageBox::Save && save());
 }
 void Window::load(Song content,QString path){
+    for(auto& ticket:libraryTicket)++ticket;
+    syncKinu(true);
     mixer->cancelGesture();
     roll->cancel();sound.stop();history=History{};saved=song=std::move(content);file=path;
     mixer->reset();

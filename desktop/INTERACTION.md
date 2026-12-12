@@ -6,7 +6,7 @@ The reference is the task, not the skin. No external icons, samples or UI assets
 | --- | --- |
 | [FL Studio: Playlist](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/playlist.htm) and [Piano roll](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/pianoroll.htm) | Keep a split view for context; F7 expands just the roll. A meter marker changes counting, never the positions of notes. |
 | [FL Studio: Automation clips](https://www.image-line.com/fl-studio-learning-content/fl-studio-online-manual/html/playlist_automationclip.htm) | Tempo, gain and mute use one clip and detail editor per parameter. Make the automated state visible at the control. No competing tempo window. |
-| [Bitwig: Common Browser Elements](https://www.bitwig.com/userguide/latest/common_browser_elements/) | Browsing, previewing and committing must be distinct operations. A preview must not change playback position, dirty the project or consume Undo. |
+| [Bitwig: Common Browser Elements](https://www.bitwig.com/userguide/latest/common_browser_elements/) | Use one searchable list for the sidebar and insertion flows. Down Arrow from search and Up Arrow from the first row move focus. Browsing and preview do not insert a device or consume Undo. |
 | [Live: Managing files and sets](https://www.ableton.com/en/manual/managing-files-and-sets/) | Separate application preferences from song state. Put render range and source in File → Export. |
 | [Cubase: Audio mixdown](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/export_audio_mixdown/export_audio_mixdown_to_audio_files_mixing_down_t.html) | Make aligned stems a single operation, not a series of manual solos and bounces. |
 
@@ -41,4 +41,4 @@ inherit, not zero. Volume is a level along the held voice; the velocity lane
 still describes its original attack. Only a vertical drag enables pitch for
 a parameters-only target. Neither slides nor channel-bend fallbacks are
 offered for unsupported instruments. The stand-alone interface branch does
-not bundle the device DSP; run `--smoke-slides DIR` with that API enabled.
+not bundle the device DSP; this integrated Studio runs `--smoke-slides DIR` as a regression check.

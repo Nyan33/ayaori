@@ -15,14 +15,38 @@ constexpr int head=32,left=188;
 constexpr Target targets[]={Tempo,{Param::Gain,1},{Param::Mute,1},{Param::Gain,2},{Param::Mute,2},
                             {Param::Gain,3},{Param::Mute,3}};
 QString title(Target t){
+    if(isKinu(t.param))return QString::fromWCharArray(describe(t)->name);
     return t==Tempo?"Tempo":trackName[t.owner-1]+(t.param==Param::Gain?" · Gain":" · Mute");
 }
 QColor color(Target t){return t==Tempo?amber:trackColor[t.owner-1];}
 QString valueText(Target t,int value){
     if(t==Tempo)return QString::number(value)+" BPM";
+    if(t.param==Param::Cutoff)return QString::number(value)+" Hz";
     if(t.param==Param::Mute)return value?"Muted":"Audible";
     return QString::number(value)+"%";
 }
+}
+Lanes::Lanes(Window& w):Pane(w){
+    groups=new QComboBox(this);groups->setGeometry(5,1,left-11,head-2);
+    groups->setObjectName("laneGroup");groups->setAccessibleName("Automation view");
+    connect(groups,&QComboBox::activated,this,[this](int i){switchGroup(groups->itemData(i).toInt());});
+    sync();
+}
+int Lanes::rows() const{return group?int(KinuTargets.size()):int(std::size(targets));}
+Target Lanes::targetAt(int i)const{return group?Target{KinuTargets[i],group}:targets[i];}
+void Lanes::sync(){
+    int mask=0;
+    for(int i=0;i<3;++i)if(w.song.rack.instruments[i].kinu)mask|=1<<i;
+    if(mask==available)return;
+    available=mask;
+    groups->clear();groups->addItem("Mix and tempo",0);
+    for(int i=0;i<3;++i)if(mask&(1<<i))groups->addItem("Kinu  ·  "+trackName[i],i+1);
+    groups->setVisible(mask!=0);switchGroup(group);
+}
+void Lanes::switchGroup(int owner){
+    draft.reset();lane=point=-1;
+    int i=groups->findData(owner);
+    group=i<0?0:owner;groups->setCurrentIndex(std::max(i,0));update();
 }
 void Window::automationMenu(QWidget* widget,Target target){
     widget->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -56,7 +80,7 @@ void Window::automation(Target t){
     auto beat=positionField("beat",1,32);label(h,":",dim);
     auto ticks=positionField("tick",0,4*PPQ-1);gap(h,2);
     auto value=new QSpinBox;value->setRange(def->min,def->max);value->setObjectName("value");h->addWidget(value,1);
-    value->setSuffix(t==Tempo?" BPM":def->stepped?"":" %");value->setAccessibleName(title(t));
+    value->setSuffix(t==Tempo?" BPM":def->stepped?"":t.param==Param::Cutoff?" Hz":" %");value->setAccessibleName(title(t));
     auto mode=new QComboBox;mode->addItems({"Linear","Hold"});mode->setEnabled(!def->stepped);
     mode->setAccessibleName("Curve to next point");mode->setObjectName("curve");h->addWidget(mode);
     auto actions=row(bar(v,34),0,7);
@@ -118,17 +142,17 @@ void Window::automation(Target t){
     connect(buttons,&QDialogButtonBox::accepted,&d,[&]{if(!dirty||put(false))d.accept();});
     rebuild(0);
     if(d.exec()!=QDialog::Accepted)return;
-    song=std::move(after);commit(before);changeView(View::Automation);
+    song=std::move(after);commit(before);lanes->switchGroup(isKinu(t.param)?t.owner:0);changeView(View::Automation);
 }
 void Lanes::paintEvent(QPaintEvent*){
     QPainter p(this);p.fillRect(rect(),seam);
     p.fillRect(0,0,left,head-1,deck);
-    glyph(p,G::Automation,QRectF(11,7,18,18),amber);text(p,QRect(36,0,left-40,head),"Automation",ink,12,true);
+    if(!available){glyph(p,G::Automation,QRectF(11,7,18,18),amber);text(p,QRect(36,0,left-40,head),"Automation",ink,12,true); }
     ruler(p,QRect(left,0,width()-left,head),0,SongTicks,w.song.meter);
-    for(int i=0;i<7;i++){
-        int y=head+(height()-head)*i/7;
-        int h=head+(height()-head)*(i+1)/7-y-1;
-        auto t=targets[i];auto c=color(t);
+    for(int i=0;i<rows();i++){
+        int y=head+(height()-head)*i/rows();
+        int h=head+(height()-head)*(i+1)/rows()-y-1;
+        auto t=targetAt(i);auto c=color(t);
         p.fillRect(0,y,left-1,h,deck);p.fillRect(0,y,3,h,c);
         p.fillRect(left,y,width()-left,h,bed);
         text(p,QRect(14,y+3,left-56,h/2),title(t),ink,13,true);
@@ -159,9 +183,9 @@ void Lanes::paintEvent(QPaintEvent*){
     cursorLine(p,QRect(left,0,width()-left,height()),0,SongTicks,w.tick());
 }
 QPointF Lanes::keyPoint(int i,Key k) const {
-    auto def=describe(targets[i]);
-    int y=head+(height()-head)*i/7;
-    int h=head+(height()-head)*(i+1)/7-y-1;
+    auto def=describe(targetAt(i));
+    int y=head+(height()-head)*i/rows();
+    int h=head+(height()-head)*(i+1)/rows()-y-1;
     return {left+5.+(width()-left-11.)*k.tick/SongTicks,
             y+h-12.-(h-24.)*(k.value-def->min)/(def->max-def->min)};
 }
@@ -199,9 +223,19 @@ void Lanes::mouseReleaseEvent(QMouseEvent*) {
 void Lanes::mousePressEvent(QMouseEvent* e) {
     auto p=e->position().toPoint();
     if(p.y()<head){if(p.x()>=left)w.seek((p.x()-left)*SongTicks/(width()-left));return;}
-    lane=std::clamp((p.y()-head)*7/(height()-head),0,6);
-    if(p.x()<left){w.automation(targets[lane]);return;}
-    if(auto a=w.song.find(targets[lane]))for(int j=0;j<int(a->keys.size());++j){
+    lane=std::clamp((p.y()-head)*rows()/(height()-head),0,rows()-1);
+    auto target=targetAt(lane);
+    if(e->button()==Qt::RightButton&&w.song.find(target)){
+        QMenu menu;
+        menu.addAction("Edit automation clip…",this,[this,target]{w.automation(target);});
+        menu.addAction("Remove automation clip",this,[this,target]{
+            w.edit([&]{std::erase_if(w.song.automation,[&](auto& a){return a.target==target;});});
+        });
+        menu.exec(e->globalPosition().toPoint());return;
+    }
+    if(e->button()!=Qt::LeftButton)return;
+    if(p.x()<left){w.automation(target);return;}
+    if(auto a=w.song.find(target))for(int j=0;j<int(a->keys.size());++j){
         if(QLineF(p,keyPoint(lane,a->keys[j])).length()<10){
             draft=*a;point=j;return;
         }
@@ -209,6 +243,6 @@ void Lanes::mousePressEvent(QMouseEvent* e) {
 }
 void Lanes::mouseDoubleClickEvent(QMouseEvent* e){
     int y=int(e->position().y());
-    if(e->position().x()>=left && y>=head)w.automation(targets[std::clamp((y-head)*7/(height()-head),0,6)]);
+    if(e->position().x()>=left && y>=head)w.automation(targetAt(std::clamp((y-head)*rows()/(height()-head),0,rows()-1)));
 }
 }

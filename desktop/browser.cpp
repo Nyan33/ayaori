@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "browser.hpp"
+#include "catalog_view.hpp"
+#include <QStackedWidget>
+#include <QTabBar>
 #include "window.hpp"
 #include <QFileDialog>
 #include <QDrag>
@@ -101,6 +104,8 @@ public:
 }
 void Browser::applyDensity(){
     bool touch=w.prefs.touch;
+    catalog->applyDensity();
+    findChild<QTabBar*>("browserPages")->setFixedHeight(touch?44:32);
     setMinimumWidth(touch?222:192);
     back->parentWidget()->setFixedHeight(touch?44:32);
     favorite->parentWidget()->setFixedHeight(touch?52:40);
@@ -118,11 +123,28 @@ void Browser::applyDensity(){
     view->doItemsLayout();
 }
 Browser::Browser(Window& owner,const QString& path):w(owner) {
-    setObjectName("browser");setAccessibleName("File browser");setMinimumWidth(192);setMaximumWidth(440);
+    setObjectName("browser");setAccessibleName("Files and plug-ins");setMinimumWidth(192);setMaximumWidth(440);
     setStyleSheet("#browser{background:#1f2227;}");
-    box=column(this);
+    auto outer=column(this);
+    auto tabs=new QTabBar;
+    tabs->setObjectName("browserPages");tabs->setAccessibleName("Browse library");
+    tabs->setDrawBase(false);tabs->setFixedHeight(32);tabs->setExpanding(true);
+    tabs->setStyleSheet("QTabBar::tab{color:#aab1bb;background:#191c20;padding:7px 8px;border-bottom:2px solid #191c20;}"
+                        "QTabBar::tab:selected{color:#eef0f3;border-color:#ffb85a;background:#1f2227;}"
+                        "QTabBar::tab:hover{color:#ffcb88;}");
+    tabs->addTab("Files");tabs->addTab("Plug-ins");outer->addWidget(tabs);
+    auto stack=new QStackedWidget;outer->addWidget(stack,1);
+    auto files=new QWidget;stack->addWidget(files);
+    catalog=new CatalogView(w,CatalogUse::Sidebar);stack->addWidget(catalog);
+    catalog->choose=[this](Entry e,int target){w.install(e,target);};
+    connect(tabs,&QTabBar::currentChanged,this,[this,stack](int index){
+        stack->setCurrentIndex(index);
+        if(index){w.sound.stopPreview();catalog->focusSearch();catalog->sync();}
+        else search->setFocus();
+    });
+    box=column(files);
     auto top=row(bar(box,32),0);
-    top->addSpacing(12);label(top,"Browser",ink,13,true);top->addStretch();
+    top->addSpacing(12);label(top,"Folder",ink,13,true);top->addStretch();
     back=button(top,G::Back,"Previous folder",[this]{
         while(!recent.isEmpty()){
             auto dest=recent.takeLast();
@@ -227,6 +249,7 @@ void Browser::refreshLocations(){
     };
     add(current);
     for(auto& dir:stars)if(dir!=current)add(dir);
+    for(const auto& dir:w.prefs.folders.paths(Source::Samples))if(locations->findData(dir)<0)add(dir);
     if(!w.testing)for(auto type:{QStandardPaths::MusicLocation,QStandardPaths::DocumentsLocation,QStandardPaths::HomeLocation}){
         auto dir=QStandardPaths::writableLocation(type);
         if(QFileInfo(dir).isDir()&&locations->findData(dir)<0)add(dir);
@@ -273,8 +296,9 @@ void Browser::choose(const QModelIndex& idx){
     }
     audition->show();listen->setEnabled(false);assign->setEnabled(false);wave->hide();
     auto name=QFileInfo(path).fileName();
+    sampleName->setTextFormat(Qt::PlainText);
     sampleName->setText(QFontMetrics(sampleName->font()).elidedText(name,Qt::ElideMiddle,width()-56));
-    sampleName->setToolTip(name);info->setText("Reading WAV…");
+    sampleName->setToolTip(name.toHtmlEscaped());info->setText("Reading WAV…");
     auto result=new QFutureWatcher<DecodeResult>(this);
     connect(result,&QFutureWatcher<DecodeResult>::finished,this,[this,result,request]{
         result->deleteLater();
@@ -285,7 +309,7 @@ void Browser::choose(const QModelIndex& idx){
         info->setText(QString("%1 s   %2 kHz").arg(double(sample->frames())/sample->rate,0,'f',2)
                       .arg(sample->rate/1000.,0,'g',4));
         syncPreview();
-        if(isVisible() && autoListen->isChecked())play();
+        if(view->isVisible() && autoListen->isChecked())play();
     });
     result->setFuture(QtConcurrent::run([path]{
         try{return DecodeResult{readWav(pathOf(path)),{}};}
@@ -294,12 +318,9 @@ void Browser::choose(const QModelIndex& idx){
 }
 void Browser::attach(int track){
     if(!sample || track<0 || track>=3)return;
-#ifdef AYAORI_HAS_NOTE_SLIDES
-    for(auto& c:w.song.tracks[track].clips)for(auto& n:c.notes)if(!n.slides.empty()){
-        w.status->setText("This instrument contains per-note slides. Remove those before loading a WAV.");
-        return;
-    }
-#endif
+    // The Studio sampler uses the same per-note position curve as Kinu
+    // and SF2. Let History validate the edit instead of rejecting slides.
+    ++w.libraryTicket[track];
     w.sound.stopPreview();
     constexpr int roots[]={36,41,60};
     w.edit([&]{

@@ -154,7 +154,7 @@ void migrate4(Reader& io, State& state) {
 }
 
 template<class IO, class Config>
-void visit6(IO& io, Config& state) {
+void orderedRack(IO& io, Config& state,bool synth) {
     instruments(io,state);
     io.token("],\"chains\":[");
     for (int i=0;i<=Master;++i) {
@@ -180,6 +180,22 @@ void visit6(IO& io, Config& state) {
         io.token("]");
         require(bus.valid());
     }
+    if(synth){
+        io.token("],\"kinu\":[");
+        for(int i=0;i<Master;++i){
+            if(i)io.token(",");
+            auto& opt=state.instruments[i].kinu;
+            if constexpr(std::is_same_v<IO,Reader>){
+                io.space();
+                if(!io.in.starts_with("null"))opt.emplace();
+            }
+            if(!opt){io.token("null");continue;}
+            auto& p=*opt;
+            row(io,p.morphA,p.tuneA,p.morphB,p.tuneB,p.fineB,p.blend,p.attack,p.decay,
+                p.sustain,p.release,p.cutoff,p.edge,p.sweep,p.rate100,p.depth,p.spread);
+        }
+        require(state.hasKinu());
+    }
     io.token("]}");
 }
 } // namespace
@@ -187,7 +203,7 @@ void visit6(IO& io, Config& state) {
 std::string encodeRack(const State& state) {
     Writer writer;
     require(state.valid());
-    visit6(writer,state);
+    orderedRack(writer,state,state.hasKinu());
     return std::move(writer.out);
 }
 
@@ -195,7 +211,7 @@ State decodeRack(std::string_view& in, const fs::path* project, int schema) {
     State state;
     Reader reader{in,project,{}};
     if (schema==4) migrate4(reader,state);
-    else { require(schema==6); visit6(reader,state); }
+    else { require(schema==6||schema==7); orderedRack(reader,state,schema==7); }
     require(state.valid());
     return state;
 }

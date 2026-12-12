@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include "folders.hpp"
 #include <QByteArray>
 #include <QString>
 
 namespace ui {
 struct Preferences {
+    Folders folders;
+    static constexpr int frameChoices[]={128,256,512,1024,2048,4096};
     QByteArray outputId;
     int bufferFrames=1024;
     int snap=0,velocity=96,initialBpm=120;

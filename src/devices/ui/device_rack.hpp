@@ -19,6 +19,10 @@ public:
     // Optional host navigation (e.g. Studio's spectrum toggle). Takes ownership.
     void addHeaderControl(QWidget*);
     bool cancelGesture();
+    // A standalone rack keeps its native catalog. A host may provide a common
+    // browser instead, including insert-before and replace by stable slot ID.
+    void setSynthEditor(std::function<void(int bus)>);
+    void setCatalog(std::function<void(bool effects,int bus,int anchor,bool replace)>);
     void setPreview(std::function<void()> preview);
     void setAudition(std::function<void(int track, int pitch, int velocity)> hit);
     void selectBus(int bus);

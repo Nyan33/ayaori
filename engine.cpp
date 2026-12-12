@@ -35,9 +35,10 @@ bool Song::valid() const {
     if (!meter.valid() || master<0 || master>100 || !rack.valid() || bpm < 60 || bpm > 200 || nextId < 1 || nextId > 1000000000) return false;
     std::set<int> ids;
     auto fresh = [&](int id) { return id > 0 && id < nextId && ids.insert(id).second; };
-    if (automation.size() > 7) return false;
+    if (automation.size() > MaxAutomation) return false;
     for (auto& clip : automation) {
         if (!fresh(clip.id) || !clip.valid() || find(clip.target) != &clip) return false;
+        if (isKinu(clip.target.param)&&!rack.instruments[clip.target.owner-1].kinu)return false;
     }
     for (int t = 0; t < int(tracks.size()); ++t) {
         const auto& track = tracks[t];
@@ -226,6 +227,7 @@ Plan compile(const Song& s, int rate) {
         plan.balance[t] = track.balance;
         if (track.mute && !s.find({Param::Mute,t+1})) continue;
         plan.gains[t] = levels(s,t,plan.clock);
+        if(plan.rack.instruments[t].kinu)plan.controls[t]=controls(s,t,plan.clock);
         forEachPlacedNote(s,t,[&](const Note& n,int tick,int length){
             int first=plan.clock.frame(tick),end=plan.clock.frame(tick+length);
             plan.events.push_back({first,t,n.pitch,n.id,true});

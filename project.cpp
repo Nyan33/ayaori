@@ -41,7 +41,9 @@ std::string encode(const Song& s) {
     const bool devicesPresent = hasInitialMix || hasSlides || s.rack != devices::State{};
     // v5 is the explicit combination. Never reinterpret v3 or v6 or
     // force projects using only one extension into the combined format.
-    const int version = devicesPresent ? (extended ? 5 : 6) : (extended ? 3 : 2);
+    // Kinu rows extend the combined payload. Do not bump unrelated files.
+    extended|=s.rack.hasKinu();
+    const int version = s.rack.hasKinu() ? 7 : devicesPresent ? (extended ? 5 : 6) : (extended ? 3 : 2);
     auto first=s.meter.points.front();
     o << "{\"schema\":" << version << ",\"ppq\":960,\"meter\":[" << first.numerator
       << ',' << first.denominator << "],\"bpm\":" << s.bpm
@@ -163,9 +165,9 @@ static Song parseSong(std::string_view in, int* schema, const fs::path* path) {
         return {};
     };
     Song s;
-    token("{\"schema\":"); int version=number(); check(version>=1 && version<=6);
-    const bool studio=version==3 || version==5;
-    const bool rack=version==4 || version==5 || version==6;
+    token("{\"schema\":"); int version=number(); check(version>=1 && version<=7);
+    const bool studio=version==3 || version==5 || version==7;
+    const bool rack=version==4 || version==5 || version==6 || version==7;
     check(studio || in.size()<=(rack?512:256)*1024);
     token(",\"ppq\":960,\"meter\":[");
     auto& first=s.meter.points.front();first.numerator=number();token(",");first.denominator=number();
@@ -206,8 +208,9 @@ static Song parseSong(std::string_view in, int* schema, const fs::path* path) {
         token("],\"automation\":["); space();
         while (!in.starts_with("]")) {
             if (!s.automation.empty()) token(",");
-            check(s.automation.size()<7);
+            check(s.automation.size()<(version==7?MaxAutomation:7));
             token("["); int id=number(); token(","); int param=number(); token(","); int owner=number();
+            check(version==7||!isKinu(Param(param)));
             Automation a{id,{Param(param),owner},{}};
             token(",["); space();
             while (!in.starts_with("]")) {

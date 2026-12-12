@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "preferences.hpp"
+#include <QFileInfo>
+#include <QDir>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSaveFile>
+#include <algorithm>
+#include <iterator>
+
+namespace ui {
+static constexpr int limitBytes=512*1024;
+static bool supported(const QJsonObject& o){
+    auto version=o.value("version").toInt();
+    return version==1 || version==2;
+}
+static QJsonObject preferencesObject(const QString& path) {
+    QFile f(path);
+    if(!f.open(QIODevice::ReadOnly)||f.size()>limitBytes)return {};
+    return QJsonDocument::fromJson(f.read(limitBytes)).object();
+}
+Preferences readPreferences(const QString& path){
+    Preferences defaults,p;
+    if(path.isEmpty())return defaults;
+    auto o=preferencesObject(path);
+    if(!supported(o))return defaults;
+    auto buffer=o.value("bufferFrames").toInt();
+    if(std::find(std::begin(Preferences::frameChoices),std::end(Preferences::frameChoices),buffer)!=std::end(Preferences::frameChoices))
+        p.bufferFrames=buffer;
+    auto bounded=[&](QString key,int lo,int hi,int fallback){
+        int n=o.value(key).toInt(fallback);
+        return n>=lo&&n<=hi?n:fallback;
+    };
+    p.velocity=bounded("velocity",1,127,defaults.velocity);
+    p.snap=bounded("snap",0,3,defaults.snap);
+    p.initialBpm=bounded("newBpm",60,200,defaults.initialBpm);
+    p.ghosts=o.value("ghosts").toBool(defaults.ghosts);
+    p.audition=o.value("audition").toBool(defaults.audition);
+    p.hints=o.value("hints").toBool(defaults.hints);
+    p.touch=o.value("touch").toBool(defaults.touch);
+    auto id=o.value("outputId").toString().toLatin1();
+    if(id.size()<=2048)p.outputId=QByteArray::fromBase64(id,QByteArray::AbortOnBase64DecodingErrors);
+    if(o.value("version").toInt()==2){
+        for(const auto& item:o.value("plugins").toArray())p.folders.add(Source::Plugins,item.toString());
+        for(const auto& item:o.value("samples").toArray())p.folders.add(Source::Samples,item.toString());
+    }
+    return p;
+}
+bool writePreferences(const QString& path,const Preferences& p) {
+    if(path.isEmpty())return false;
+    if(QFileInfo::exists(path) && !supported(preferencesObject(path)))return false;
+    if(!QDir().mkpath(QFileInfo(path).absolutePath()))return false;
+    QSaveFile f(path);
+    if(!f.open(QIODevice::WriteOnly))return false;
+    QJsonObject o{{"version",2},
+                  {"plugins",QJsonArray::fromStringList(p.folders.paths(Source::Plugins))},
+                  {"samples",QJsonArray::fromStringList(p.folders.paths(Source::Samples))},
+                  {"outputId",QString::fromLatin1(p.outputId.toBase64())},
+                  {"bufferFrames",p.bufferFrames},{"velocity",p.velocity},{"snap",p.snap},
+                  {"newBpm",p.initialBpm},{"ghosts",p.ghosts},{"audition",p.audition},{"hints",p.hints},{"touch",p.touch}};
+    auto data=QJsonDocument(o).toJson();
+    return data.size()<=limitBytes && f.write(data)==data.size()&&f.commit();
+}
+} // namespace ui

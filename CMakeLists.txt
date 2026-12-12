@@ -16,6 +16,8 @@ target_sources(ayaori_core PRIVATE
     src/devices/equalizer.cpp
     src/devices/factory_bank.cpp
     src/devices/fx_dsp.cpp
+    src/devices/kinu.cpp
+    src/devices/kinu_player.cpp
     src/devices/player.cpp
     src/devices/room.cpp
     src/devices/sampler.cpp
@@ -33,6 +35,13 @@ add_executable(ayaori_test tests.cpp)
 target_link_libraries(ayaori_test PRIVATE ayaori_core)
 enable_testing()
 add_test(NAME session_and_render COMMAND ayaori_test)
+add_executable(kinu_test src/devices/tests/kinu_test.cpp)
+target_link_libraries(kinu_test PRIVATE ayaori_core)
+add_test(NAME kinu_automation COMMAND kinu_test automation)
+add_test(NAME kinu_format COMMAND kinu_test format)
+add_test(NAME kinu_voices COMMAND kinu_test voices)
+add_test(NAME kinu_spectra COMMAND kinu_test oscillators)
+add_test(NAME kinu_modulation COMMAND kinu_test modulation)
 add_executable(automation_test automation_test.cpp)
 target_link_libraries(automation_test PRIVATE ayaori_core)
 add_test(NAME automation COMMAND automation_test)

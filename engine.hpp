@@ -151,6 +151,7 @@ struct Plan {
     std::vector<Tone> tones;
     ClockMap clock;
     std::array<GainMap,3> gains;
+    std::array<KinuControls,3> controls;
     std::array<SampleSlot,3> samples;
     devices::State rack;
     std::array<int,3> balance{50,50,50};
