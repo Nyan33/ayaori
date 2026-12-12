@@ -3,6 +3,9 @@
 # This script runs via Android's own shell, not the Linux control path.
 set -eu
 g=/data/local/tmp/ayaori
+# docker cp may preserve the runner UID; Wine requires a private prefix owned by its caller.
+chown -R 0:0 "$g/home/xuser" "$g/out"
+chmod 700 "$g/home/xuser"
 mount -o bind /proc "$g/proc"
 mount -o bind /sys "$g/sys"
 mount -o bind /dev "$g/dev"
