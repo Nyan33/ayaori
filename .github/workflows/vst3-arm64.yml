@@ -1,4 +1,4 @@
-name: ARM64 Wine control and Android prerequisites
+name: ARM64 Windows VST3 replay in Linux and Android 13 container
 on:
   push:
     branches: ['experiment/vst3-arm64']
@@ -8,7 +8,7 @@ permissions:
 jobs:
   control:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 14
+    timeout-minutes: 22
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -38,12 +38,17 @@ jobs:
         run: |
           curl -fsSL --retry 3 https://github.com/brunodev85/winlator/releases/download/v11.3.0/Winlator_11.3.apk -o winlator.apk
           bash experiments/vst3-arm64/stage.sh
+          cp -a --reflink=auto guest android-guest
       - name: Linux ARM64 only, separate from Android
         run: |
           sudo timeout -k 10 450 unshare --mount --pid --fork --net --mount-proc \
             bash experiments/vst3-arm64/linux.sh 2>&1 | tee evidence/linux.log
       - name: Check Windows vs Linux ARM64 guest audio
         run: bash experiments/vst3-arm64/check.sh linux
+      - name: Boot the Android 13 ARM64 container and replay offline in its own Wine prefix
+        run: timeout -k 15 600 bash experiments/vst3-arm64/android.sh 2>&1 | tee evidence/android.log
+      - name: Check Android against the same Windows control
+        run: bash experiments/vst3-arm64/check.sh android
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
