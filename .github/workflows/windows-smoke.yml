@@ -1,7 +1,7 @@
 name: Windows prototype smoke
 on:
   push:
-    branches: ['prototype/windows']
+    branches: ['prototype/windows', 'feature/workspace-automation']
 permissions:
   contents: read
 
@@ -60,12 +60,25 @@ jobs:
                   data.extend(png[pos+8:pos+8+size])
               pos += size + 12
           assert len(set(zlib.decompress(data))) > 32, "Blank render"
+          edited = json.loads(Path("ayaori-smoke-automation.ayaori").read_text())
+          assert edited["schema"] == 2
+          curves = {(target, owner): keys for _, target, owner, keys in edited["automation"]}
+          assert curves[(1, 0)][1] == [15360, 80, 1]
+          assert curves[(2, 3)][1] == [15360, 30, 1]
+          assert curves[(3, 1)][1] == [15360, 1, 1]
+          with wave.open("ayaori-smoke-automation.wav") as wav:
+              assert wav.getnframes() == 960000 and wav.getframerate() == 48000
+              assert any(wav.readframes(960000)), "Silent automated export"
+          for name in ("automation", "mixer", "piano"):
+              frame = Path(f"ayaori-smoke-{name}.png").read_bytes()
+              assert struct.unpack_from(">II", frame, 16) == (1280, 800)
+          print("Native editor: tempo/gain/mute round trip; automated export is 20 s.")
           print("G3 edit persisted; 16 s stereo PCM; rendered 1280 x 800 frame.")
 
       - name: Keep the rendered frame, edited project and WAV for review
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ayaori-windows-smoke
-          path: smoke/ayaori-smoke.*
+          path: smoke/ayaori-smoke*
           if-no-files-found: error
           retention-days: 7

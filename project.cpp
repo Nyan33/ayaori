@@ -18,12 +18,12 @@ static void check(bool ok) {
     if (!ok) throw std::runtime_error("Invalid or unsupported Ayaori project");
 }
 // A deliberately narrow JSON profile: canonical key order; arrays of integers.
-// v1 has no strings supplied by the user, opaque data, or asset references.
+// The format has no strings supplied by the user, opaque data, or asset references.
 std::string encode(const Song& s) {
     check(s.valid());
     std::ostringstream o;
     o.imbue(std::locale::classic());
-    o << "{\"schema\":1,\"ppq\":960,\"meter\":[4,4],\"bpm\":" << s.bpm
+    o << "{\"schema\":2,\"ppq\":960,\"meter\":[4,4],\"bpm\":" << s.bpm
       << ",\"nextId\":" << s.nextId << ",\"tracks\":[";
     int id = 0;
     for (auto& t : s.tracks) {
@@ -45,9 +45,23 @@ std::string encode(const Song& s) {
         }
         o << "]}";
     }
+    o << "],\"automation\":[";
+    bool next=false;
+    for (auto& a : s.automation) {
+        if (next) o << ',';
+        next=true;
+        o << '[' << a.id << ',' << int(a.target.param) << ',' << a.target.owner << ",[";
+        bool comma=false;
+        for (auto& k : a.keys) {
+            if (comma) o << ',';
+            comma=true;
+            o << '[' << k.tick << ',' << k.value << ',' << int(k.hold) << ']';
+        }
+        o << "]]";
+    }
     return o.str() + "]}\n";
 }
-Song decode(std::string_view in) {
+Song decode(std::string_view in,int* schema) {
     check(in.size() <= 256 * 1024);
     auto space = [&] { in.remove_prefix(std::min(in.size(), in.find_first_not_of(" \n\t\r"))); };
     auto token = [&](std::string_view t) {
@@ -62,7 +76,8 @@ Song decode(std::string_view in) {
         in.remove_prefix(p-in.data()); return n;
     };
     Song s;
-    token("{\"schema\":1,\"ppq\":960,\"meter\":[4,4],\"bpm\":"); s.bpm = number();
+    token("{\"schema\":"); int version=number(); check(version==1 || version==2);
+    token(",\"ppq\":960,\"meter\":[4,4],\"bpm\":"); s.bpm = number();
     token(",\"nextId\":"); s.nextId = number(); token(",\"tracks\":[");
     int id = 0;
     for (auto& t : s.tracks) {
@@ -89,14 +104,35 @@ Song decode(std::string_view in) {
         }
         token("]}");
     }
-    token("]}"); space(); check(in.empty() && s.valid()); return s;
+    if (version==2) {
+        token("],\"automation\":["); space();
+        while (!in.starts_with("]")) {
+            if (!s.automation.empty()) token(",");
+            check(s.automation.size()<7);
+            token("["); int id=number(); token(","); int param=number(); token(","); int owner=number();
+            Automation a{id,{Param(param),owner},{}};
+            token(",["); space();
+            while (!in.starts_with("]")) {
+                if (!a.keys.empty()) token(",");
+                check(a.keys.size()<256);
+                token("["); int tick=number(); token(","); int value=number(); token(",");
+                int hold=number(); check(hold<=1); token("]"); space();
+                a.keys.push_back({tick,value,hold!=0});
+            }
+            token("]]"); space();
+            s.automation.push_back(std::move(a));
+        }
+    }
+    token("]}"); space(); check(in.empty() && s.valid());
+    if (schema) *schema=version;
+    return s;
 }
-Song readSong(const fs::path& path) {
+Song readSong(const fs::path& path,int* schema) {
     std::ifstream f(path, std::ios::binary | std::ios::ate);
     auto len = f.tellg();
     check(len >= 0 && len <= 256*1024);
     std::string in(size_t(len), '\0'); f.seekg(0);
-    check(bool(f.read(in.data(), len))); return decode(in);
+    check(bool(f.read(in.data(), len))); return decode(in,schema);
 }
 // Stage in an exclusively created sibling directory. Never truncate the target.
 template<class Write> static void replace(const fs::path& path, Write write) {

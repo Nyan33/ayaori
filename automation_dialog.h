@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#define ID_EDITOR 201
+#define ID_POINTS 202
+#define ID_BAR 203
+#define ID_BEAT 204
+#define ID_TICK 205
+#define ID_VALUE 206
+#define ID_MODE 207
+#define ID_ADD 208
+#define ID_REMOVE 209
+#define ID_UPDATE 210
+#define ID_LIMITS 211
+#define ID_HINT 212

@@ -52,3 +52,25 @@ See [Roadmap](ROADMAP.md) for checks and stop conditions.
 ## Windows proof-of-concept boundary
 
 The prototype in [README](README.md) uses Win32/GDI+ and a polling waveOut adapter for initial Windows tests, not as the planned cross-platform UI. A bounded song compiles on the UI thread; atomic single-slot publication and retirement transfer immutable plans. Each tone has a fixed half-open interval and a waveform determined by absolute sample age, so seek and loop do not retain hidden voice state. The headless core and project codec have no GUI or device dependency. Export uses a separate snapshot and worker. The v1 manifest fixes track instruments and placement lengths and omits assets, pan and plug-ins; a future extension requires migration.
+
+## Automation increment · schema 2
+
+The builder migrates v1 into an empty automation list. A v2 clip encodes
+`[id, target, owner, [[tick, value, hold], ...]]`. Stable parameter IDs are
+1 (global tempo, owner 0), 2 (gain) and 3 (mute), with track IDs 1–3 for
+the latter two. Track layout is fixed in this slice. Unknown targets are
+rejected rather than silently lost. Each address has at most one independent
+full-song clip. Future device IDs need a new version and migration.
+
+For a linear tempo ramp the integrator accumulates the integral of seconds
+per tick from the start of each segment. Only absolute sample boundaries
+are rounded. With no tempo automation, the renderer uses the original
+constant-tempo conversion. Gain and mute compile into bounded, per-tick
+linear sample coefficients only on affected tracks. Both offline and live
+renderers share this immutable plan. Playhead and seek commands use ticks;
+the audio worker converts them through its current tempo map.
+
+A double-click on a clip dispatches the same transactional editor for all
+targets. On a future Android front end double-tap dispatches that action
+after ruling out multi-touch navigation; long press replaces right-click.
+No mobile UI is implemented here. F7 and F9 are desktop layout switches.

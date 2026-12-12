@@ -22,6 +22,10 @@ bool Song::valid() const {
     if (bpm < 60 || bpm > 200 || nextId < 1 || nextId > 1000000000) return false;
     std::set<int> ids;
     auto fresh = [&](int id) { return id > 0 && id < nextId && ids.insert(id).second; };
+    if (automation.size() > 7) return false;
+    for (auto& clip : automation) {
+        if (!fresh(clip.id) || !clip.valid() || find(clip.target) != &clip) return false;
+    }
     for (auto& track : tracks) {
         if (track.gain < 0 || track.gain > 100) return false;
         for (auto& clip : track.clips) {
@@ -91,17 +95,21 @@ static Tone tone(int first, int end, int track, int pitch, double level) {
 }
 Plan compile(const Song& s, int rate) {
     if (!s.valid() || rate < 8000 || rate > 192000) throw std::invalid_argument("Invalid song or rate");
-    Plan plan{rate, frameAt(SongTicks, s.bpm, rate), {}, {}};
+    Plan plan{};
+    plan.rate = rate;
+    plan.clock = timeline(s,rate);
+    plan.frames = plan.clock.frame(SongTicks);
     for (int t = 0; t < 3; ++t) {
         auto& track = s.tracks[t];
-        if (track.mute) continue;
+        if (track.mute && !s.find({Param::Mute,t+1})) continue;
+        plan.gains[t] = levels(s,t,plan.clock);
         for (int c = 0; c < 2; ++c) {
             for (auto& n : track.clips[c].notes) {
                 int tick = c * ClipTicks + n.tick;
-                int first = frameAt(tick, s.bpm, rate), end = frameAt(tick + n.length, s.bpm, rate);
+                int first = plan.clock.frame(tick), end = plan.clock.frame(tick + n.length);
                 plan.events.push_back({first, t, n.pitch, n.id, true});
                 plan.events.push_back({end, t, n.pitch, n.id, false});
-                plan.tones.push_back(tone(first, end, t, n.pitch, track.gain * n.velocity / 12700.0));
+                plan.tones.push_back(tone(first, end, t, n.pitch, (plan.gains[t].empty() ? track.gain : 100) * n.velocity / 12700.0));
             }
         }
     }
@@ -112,9 +120,15 @@ Plan compile(const Song& s, int rate) {
 }
 // Each tone is a closed-form function of its age. Rendering the intersection
 // [first,end) cannot accumulate phase drift, even across arbitrary partitions.
-static void mix(const Tone& n, int pos, int count, float* out, int rate) noexcept {
+static void mix(const Tone& n, int pos, int count, float* out, int rate, const GainMap* gain=nullptr) noexcept {
     const int first = std::max(pos, n.first), end = std::min(pos + count, n.end);
     const double inv = 1.0 / rate;
+    const GainTick* segment = nullptr;
+    if (gain && !gain->empty()) {
+        auto after = std::upper_bound(gain->begin(),gain->end(),first,
+            [](int frame,const GainTick& g){return frame < g.first;});
+        segment = &*(after-1);
+    }
     for (int i = first; i < end; ++i) {
         uint32_t age = uint32_t(i - n.first);
         double t = age * inv, phase = t * n.radians;
@@ -136,6 +150,10 @@ static void mix(const Tone& n, int pos, int count, float* out, int rate) noexcep
         }
         double envelope = std::min({1.0, t * (n.track == 0 ? 1500 : 240), (n.end-i)*inv*70});
         float value = float(x * envelope * n.level);
+        if (segment) {
+            if (i >= segment[1].first) ++segment; // One sentinel at song end.
+            value *= segment->gain + (i-segment->first)*segment->slope;
+        }
         out[2*(i-pos)] += value * (n.track == 2 ? .82f : 1.f);
         out[2*(i-pos)+1] += value * (n.track == 1 ? .92f : 1.f);
     }
@@ -147,7 +165,7 @@ void render(const Plan& p, int pos, int frames, float* out, bool loop) noexcept 
     while (frames > 0 && pos < p.frames) {
         int count = std::min(p.frames - pos, frames);
         for (auto& n : p.tones)
-            if (n.first < pos + count && n.end > pos) mix(n, pos, count, out, p.rate);
+            if (n.first < pos + count && n.end > pos) mix(n, pos, count, out, p.rate,&p.gains[n.track]);
         if (!loop) break;
         pos = 0; out += count * 2; frames -= count;
     }

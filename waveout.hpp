@@ -39,18 +39,20 @@ class Output {
         while (!closing && !failed) {
             if (!retired.load()) {
                 if (auto* newest = pending.exchange(nullptr)) {
-                    if (current) pos = int(int64_t(pos)*newest->frames/current->frames);
+                    if (current && (current->clock.bpm!=newest->clock.bpm ||
+                                    current->clock.boundaries!=newest->clock.boundaries))
+                        pos = newest->clock.frame(current->clock.tick(pos));
                     retired.store(current); current = newest;
-                    if (!active) position = pos;
+                    if (!active) position = current->clock.tick(pos);
                 }
             }
             int dest = seek.exchange(-1);
             bool start = playing.load();
             if (active != start || dest >= 0) {
                 waveOutReset(device);
-                if (dest >= 0) pos = dest;
-                else if (!start) pos = position.load();
-                active = start; age = Rate; position = pos; peak = 0;
+                if (dest >= 0 && current) pos = current->clock.frame(dest);
+                else if (!start && current) pos = current->clock.frame(position.load());
+                active = start; age = Rate; position = current ? current->clock.tick(pos) : 0; peak = 0;
             }
             int hit = preview.exchange(-1);
             if (hit >= 0) { age = 0; key = hit; }
@@ -61,7 +63,7 @@ class Output {
             float block[N*2]{};
             if (active) {
                 render(*current, pos, N, block, true);
-                position = (pos + current->frames - (Count-1)*N) % current->frames;
+                position = current->clock.tick((pos + current->frames - (Count-1)*N) % current->frames);
                 pos = (pos+N) % current->frames;
             }
             if (age < Rate/5) {
@@ -91,7 +93,7 @@ public:
     }
     void open() { worker = std::thread([this]{run();}); }
     void stop() { playing = false; seek = 0; }
-    void jump(int frame) { seek = frame; }
+    void jump(int tick) { seek = tick; }
     void hit(int track, int pitch, int vel) { preview = (track<<16) | (pitch<<8) | vel; }
     ~Output() {
         closing = true;

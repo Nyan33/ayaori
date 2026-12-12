@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "project.hpp"
 #include "waveout.hpp"
+#include "editor.hpp"
 #include <windowsx.h>
 #include <commdlg.h>
 #include <objidl.h>
@@ -17,15 +18,14 @@ using std::wstring;
 using std::to_wstring;
 namespace fs = std::filesystem;
 namespace {
-constexpr int W=1280, H=800, Left=224, Right=1260, Piano=96, Top=352, Bottom=676, Vel=690, Floor=754;
+constexpr int W=1280, H=800, Left=185, Right=1260, Piano=96, Bottom=676, Vel=690, Floor=754;
 constexpr int Row=54, TrackTop=100, Rows=25;
 constexpr int Coal=0x141619, Panel=0x202328, Edge=0x34383e, Ink=0xecedef, Muted=0xa2a8b1;
 constexpr int Amber=0xffb65b, Dark=0x16181c;
-constexpr int color[]{0xf58a76,0x68d2bb,0xb6a1fb};
+constexpr int color[]{0x82b5df,0x7dcbb7,0xbba2ee};
 constexpr const wchar_t* names[]{L"Drums",L"Bass",L"Lead"};
-constexpr const wchar_t* instruments[]{L"Pulse kit",L"Sub sine",L"Glass keys"};
-constexpr int lanes[][2]={{0x382828,0x543434},{0x1d3432,0x264842},{0x2d293e,0x453b62}};
-constexpr float stepWidth = (Right-Piano)/64.f, rowHeight = (Bottom-Top)/float(Rows);
+constexpr int lanes[][2]={{0x233441,0x334d62},{0x1d3432,0x264842},{0x2d293e,0x453b62}};
+constexpr float stepWidth = (Right-Piano)/64.f;
 constexpr float clipWidth = (Right-Left)/2.f;
 bool inside(float x,float y,float a,float b,float w,float h) {
     return x>=a && x<a+w && y>=b && y<b+h;
@@ -72,7 +72,7 @@ struct App {
     Output audio;
     fs::path file;
     std::future<bool> exportWorker;
-    std::unique_ptr<Bitmap> atlas;
+
     int track=2, clip=0, base[3]={30,30,49}, snap=1, selected=-1, grab=0, origin=0, initial=0;
     int oldVelocity=99, lastFrame=-1;
     Drag drag=Drag::none;
@@ -84,35 +84,202 @@ struct App {
         for (auto& n:active().notes) if (n.id==selected) return &n;
         return nullptr;
     }
-    int pitchAt(float y) const {return std::clamp(base[track]+Rows-1-int((y-Top)/rowHeight),24,95);}
-    float yAt(int pitch) const {return Top+(base[track]+Rows-1-pitch)*rowHeight;}
+    int pitchAt(float y) const {return std::clamp(base[track]+Rows-1-int((y-top())/height()),24,95);}
+    float yAt(int pitch) const {return top()+(base[track]+Rows-1-pitch)*height();}
     int grid(float x) const {return std::clamp(int((x-Piano)/stepWidth)/snap*snap,0,64-snap);}
-    int frames() const { return frameAt(SongTicks,song.bpm,Rate); }
+    enum class Pane { Notes, Mixer, Automation } pane=Pane::Notes;
+    bool testing=false, full=false, legacy=false;
+    int lane=-1;
+    int top() const {return full?140:352;}
+    float height() const {return (Bottom-top())/float(Rows);}
+    void show(Pane p) {
+        full=false;pane=p;
+        status=p==Pane::Mixer ? L"Drag a gain fader. Right-click a parameter to automate it." :
+               p==Pane::Automation ? L"Double-click a clip to edit points. Right-click to remove or edit." :
+               L"Drag to draw. Right-click a note to remove. F7 expands the editor.";
+        InvalidateRect(window,nullptr,FALSE);
+    }
+    void toggle() {bool expand=!full;show(Pane::Notes);full=expand;}
+    wstring targetName(Target t) const {
+        return (t.owner?wstring(names[t.owner-1])+L" / ":L"")+describe(t)->name;
+    }
+    void editLane(int i) {
+        if(i<0 || i>=int(song.automation.size())) return;
+        lane=i;
+        auto& current=song.automation[i];
+        AutomationEditor editor{current,L"Automation / "+targetName(current.target),testing};
+        if(!editor.open(window)) return;
+        auto old=song;
+        current=std::move(editor.draft);
+        if(history.commit(old)) {status=L"Automation updated.";update();}
+    }
+    int popup(HMENU menu,float x,float y) {
+        POINT p{LONG(x*sx),LONG(y*sy)};
+        ClientToScreen(window,&p);
+        int result=testing?GetMenuItemID(menu,0):TrackPopupMenu(menu,TPM_RETURNCMD|TPM_RIGHTBUTTON,p.x,p.y,0,window,nullptr);
+        DestroyMenu(menu);return result;
+    }
+    bool parameter(Target t,float x,float y,bool right) {
+        auto* a=song.find(t);
+        if(!right && !a) return false;
+        int i=a?int(a-song.automation.data()):-1;
+        if(!right) {show(Pane::Automation);lane=i;return true;}
+        auto menu=CreatePopupMenu();
+        if(a) {
+            AppendMenuW(menu,MF_STRING,2,L"Edit automation clip...");
+            AppendMenuW(menu,MF_STRING,3,L"Remove automation clip");
+        } else AppendMenuW(menu,MF_STRING,1,L"Create automation clip");
+        int command=popup(menu,x,y);
+        auto old=song;
+        if(command==1 && song.create(t)) {
+            lane=int(song.automation.size())-1;history.commit(old);show(Pane::Automation);
+            status=L"Created "+targetName(t)+L". Double-click the clip to edit points.";update();
+        } else if(command==2 && i>=0) {
+            show(Pane::Automation);editLane(i);
+        } else if(command==3 && i>=0) {
+            song.automation.erase(song.automation.begin()+i);lane=-1;
+            history.commit(old);status=L"Automation removed. The original control value is active.";update();
+        }
+        return true;
+    }
+    void menu(int item) {
+        auto m=CreatePopupMenu();
+        if(item==0) {
+            AppendMenuW(m,MF_STRING,1,L"&New\tCtrl+N");
+            AppendMenuW(m,MF_STRING,2,L"&Open...\tCtrl+O");
+            AppendMenuW(m,MF_STRING,3,L"&Save\tCtrl+S");
+            AppendMenuW(m,MF_STRING,4,L"Save &as...\tCtrl+Shift+S");
+            auto sub=CreatePopupMenu();
+            AppendMenuW(sub,MF_STRING,5,L"&WAV...\tCtrl+E");
+            AppendMenuW(m,MF_POPUP,reinterpret_cast<UINT_PTR>(sub),L"&Export");
+        } else if(item==1) {
+            AppendMenuW(m,MF_STRING,6,L"&Undo\tCtrl+Z");
+            AppendMenuW(m,MF_STRING,7,L"&Redo\tCtrl+Y");
+        } else {
+            AppendMenuW(m,MF_STRING,8,L"&Arrangement");
+            AppendMenuW(m,MF_STRING,9,L"&Piano roll\tF7");
+            AppendMenuW(m,MF_STRING,10,L"&Mixer\tF9");
+            AppendMenuW(m,MF_STRING,11,L"A&utomation\tF8");
+        }
+        switch(popup(m,10+item*55,50)) {
+            case 1: load(true);break; case 2:load(false);break;
+            case 3: save();break; case 4:save(true);break; case 5:exportAudio();break;
+            case 6:undo();break; case 7:undo(true);break;
+            case 8:show(Pane::Notes);break;
+            case 9:show(Pane::Notes);full=true;break;
+            case 10:show(Pane::Mixer);break;
+            case 11:show(Pane::Automation);break;
+        }
+    }
+    static constexpr int LaneTop=334,LaneH=60;
+    void lanesUI(Draw& d,int tick) {
+        d.rect(0,274,W,45,Panel);
+        d.text(16,274,260,45,L"Automation",19,Ink,true);
+        d.text(Left,274,840,45,L"Double-click a clip to edit points. Right-click a parameter to create a clip.",14,Muted);
+        d.button(1130,280,130,L"Piano roll");
+        if(song.automation.empty()) {
+            d.text(0,450,W,38,L"No automation clips",19,Ink,true,true);
+            d.text(0,489,W,38,L"Right-click BPM, a track mute button or a gain fader in the mixer.",15,Muted,false,true);
+            return;
+        }
+        int index=0;
+        for(auto& a:song.automation) {
+            const auto* dsc=describe(a.target);
+            int y=LaneTop+index*LaneH;
+            int col=a.target.owner?color[a.target.owner-1]:Amber;
+            d.rect(12,y,Left-16,LaneH-3,lane==index?0x34383f:Panel);d.rect(12,y,3,LaneH-3,col);
+            d.text(24,y+4,Left-30,24,targetName(a.target),14,Ink,true);
+            d.text(24,y+27,Left-30,22,to_wstring(song.value(a.target,tick)),14,col,true);
+            d.rect(Left,y,Right-Left,LaneH-3,Panel);
+            for (int j=0;j<8;++j) d.rect(Left+j*clipWidth/4,y,1,LaneH-3,Edge);
+            float lastX=0,lastY=0;bool hold=false;
+            for(auto& k:a.keys) {
+                float x=Left+(Right-Left)*float(k.tick)/SongTicks;
+                float yy=y+48-39.f*(k.value-dsc->min)/(dsc->max-dsc->min);
+                if(lastX!=0) {
+                    d.line(lastX,lastY,x,hold?lastY:yy,col,2);
+                    if(hold) d.line(x,lastY,x,yy,col,2);
+                }
+                SolidBrush b(rgb(col)); d.g.FillEllipse(&b,x-4,yy-4,8.f,8.f);
+                lastX=x;lastY=yy;hold=k.hold;
+            }
+            ++index;
+        }
+        d.rect(Left+(Right-Left)*float(tick)/SongTicks,LaneTop,1,index*LaneH-3,Amber);
+    }
+    void mixUI(Draw& d,int tick) {
+        d.rect(0,274,W,45,Panel); d.text(16,274,220,45,L"Mixer",19,Ink,true);
+        d.text(Left,274,840,45,L"Drag a fader to set gain. Right-click to create or edit an automation clip.",14,Muted);
+        d.button(1130,280,130,L"Piano roll");
+        for(int i=0;i<4;i++) {
+            int x=20+i*310, cx=x+152;
+            d.rect(x,332,305,420,Panel);
+            d.rect(x,332,305,3,i==3?Muted:color[i]);
+            d.text(x,345,305,32,i==3?L"Output":names[i],18,Ink,true,true);
+            if(i==3) {
+                int level=audio.playing?audio.peak.load():0;
+                d.rect(cx-36,390,72,253,0x101215);
+                for(int j=0;j<50;j++) d.rect(cx-31,635-5*j,62,3,j*2<level?(j>41?Amber:0x9fc8b9):Edge);
+                d.text(x,657,305,34,L"Peak   "+to_wstring(level)+L"%",15,Muted,true,true);
+                continue;
+            }
+            Target gain{Param::Gain,i+1},mute{Param::Mute,i+1};
+            int level=song.value(gain,tick);
+            d.rect(cx-6,388,12,258,0x0b0c0e); d.rect(cx+6,388,1,258,0x484b52);
+            for(int j=0;j<=20;++j) {
+                int y=640-j*12;d.rect(cx+16,y,j%5?7:13,1,Muted);
+                if(!(j%5)) d.text(cx+36,y-10,52,20,to_wstring(j*5),12,Muted);
+            }
+            int y=640-int(level*2.4f);
+            d.rect(cx-24,y-16,52,40,0x101114);
+            d.rect(cx-25,y-19,50,38,0x51555d);
+            d.rect(cx-25,y-19,50,2,0x848994);
+            for(int k:{-11,-7,7,11}) d.rect(cx-20,y+k,40,2,0x383b42);
+            d.rect(cx-25,y-1,50,2,color[i]);
+            d.text(x,661,305,30,L"Gain   "+to_wstring(level)+L" %",16,song.find(gain)?Amber:Ink,true,true);
+            d.button(cx-51,703,102,L"Mute",song.value(mute,tick)!=0);
+        }
+    }
+    void toggleMute(int t) {
+        auto old=song;
+        song.tracks[t].mute=!song.tracks[t].mute;history.commit(old);update();
+    }
+    void clickPane(float x,float y,bool right,bool twice) {
+        if(inside(x,y,1130,280,130,32)) {show(Pane::Notes);return;}
+        if(pane==Pane::Automation) {
+            int i=int(y-LaneTop)/LaneH;
+            if(y<LaneTop || i>=int(song.automation.size())) return;
+            lane=i;
+            if(right) parameter(song.automation[i].target,x,y,true);
+            else if(twice) editLane(i);
+            return;
+        }
+        int t=int(x-20)/310;
+        if(t<0 || t>=3) return;
+        int cx=172+310*t;
+        if(inside(x,y,cx-51,703,102,32)) {
+            if(!parameter({Param::Mute,t+1},x,y,right)) toggleMute(t);
+        } else if(inside(x,y,cx-85,378,170,316)) {
+            if(parameter({Param::Gain,t+1},x,y,right)) return;
+            track=t;selected=-1;initial=song.tracks[t].gain;
+            origin=int(y);begin(Drag::gain);
+            if(std::abs(y-(640-initial*2.4f))>20 && y<=650) {
+                initial=std::clamp(int(std::lround((640-y)/2.4f)),0,100);
+                song.tracks[t].gain=initial;
+            }
+        }
+    }
+
     void title() {
         wstring s=file.empty()? (demoProject ? L"Night shuttle" : L"Untitled") : file.stem().wstring();
         if (song!=saved) s+=L" *";
-        SetWindowTextW(window,(s+L"  |  Ayaori").c_str());
+        SetWindowTextW(window,s.c_str());
     }
     void update() { audio.publish(song); title(); InvalidateRect(window,nullptr,FALSE); }
     void init(bool sound) {
-        wchar_t exe[32768]{}; GetModuleFileNameW(nullptr,exe,32768);
-        auto path=fs::path(exe).parent_path()/L"ayaori-knob.png";
-        atlas.reset(Bitmap::FromFile(path.c_str()));
-        if (atlas && (atlas->GetWidth()!=1024 || atlas->GetHeight()!=1024)) atlas.reset();
         song=demo(); saved=song;
         update();
         if (sound) audio.open();
-    }
-    void knob(Draw& d,float x,float y,int gain) {
-        int frame=(gain*60+50)/100;
-        if (atlas) {
-            d.g.SetInterpolationMode(InterpolationModeHighQualityBicubic);
-            d.g.DrawImage(atlas.get(),RectF(x,y,50,50),float((frame%8)*128),float((frame/8)*128),128.f,128.f,UnitPixel);
-        } else {
-            SolidBrush b(rgb(Edge)); d.g.FillEllipse(&b,x+6,y+6,38.f,38.f);
-            float a=(gain*.027f-1.35f)*1.74533f;
-            d.line(x+25,y+25,x+25+15*std::sin(a),y+25-15*std::cos(a),Amber,3);
-        }
     }
     void paint(Graphics& g) {
         g.Clear(rgb(Coal)); g.ScaleTransform(sx,sy);
@@ -120,26 +287,30 @@ struct App {
         g.SetSmoothingMode(SmoothingModeAntiAlias);
         Draw d{g};
         d.rect(0,0,W,62,Panel);
-        // Woven mark, transport and file commands.
-        for(int i=0;i<3;i++) d.line(19+i*7,41,31+i*7,19,Amber,3);
-        d.line(21,24,44,40,Amber,3);
-        d.text(54,0,100,60,L"Ayaori",23,Ink,true);
-        d.button(155,15,53,L"New"); d.button(213,15,56,L"Open"); d.button(274,15,54,L"Save");
-        d.rect(378,12,44,38,0x31353a); d.rect(394,25,12,12,Ink);
-        d.rect(426,12,52,38,Amber);
-        if (audio.playing) { d.rect(444,23,5,16,Dark); d.rect(455,23,5,16,Dark); }
-        else d.tri(446,22,18,Dark);
-        int frame=audio.position.load()%frames(), beat=frame*32/frames();
+        d.text(10,12,52,38,L"File",15,Ink,true,true);
+        d.text(65,12,52,38,L"Edit",15,Ink,true,true);
+        d.text(120,12,52,38,L"View",15,Ink,true,true);
+        d.line(183,15,183,47,Edge);
+        d.text(194,12,62,38,L"Undo",14,Muted,true,true);
+        d.text(261,12,62,38,L"Redo",14,Muted,true,true);
+        for(int x : {378,426}) {
+            d.rect(x,12,44,38,0x121417);d.rect(x+1,13,42,34,0x36393f);d.rect(x+2,13,40,1,0x5c6066);
+        }
+        d.rect(394,25,12,12,Ink);
+        if (audio.playing) { d.rect(440,23,5,16,Amber); d.rect(451,23,5,16,Amber); }
+        else d.tri(442,22,18,Amber);
+        int tick=audio.position.load()%SongTicks, beat=tick/PPQ;
         d.rect(488,12,108,38,Coal);
         d.text(488,12,108,38,L"0"+to_wstring(1+beat/4)+L" . "+to_wstring(1+beat%4)+L" . "+
-               to_wstring(1+(frame*128/frames())%4),18,Amber,true,true);
+               to_wstring(1+(tick/Step)%4),18,Ink,true,true);
         d.rect(602,12,100,38,0x31353a);
-        d.text(602,12,100,38,to_wstring(song.bpm)+L"  BPM",16,Ink,true,true);
-        d.text(712,12,62,38,L"4 / 4",15,Muted,true,true);
-        d.text(800,12,56,38,L"OUT",12,Muted,true);
-        for(int i=0;i<19;++i) d.rect(842+i*6,25,4,12,
-            audio.playing && i*5<audio.peak ? (i>15?Amber:color[1]) : 0x41464c);
-        d.button(982,15,62,L"Undo"); d.button(1049,15,62,L"Redo"); d.button(1127,15,133,L"Export WAV",true);
+        d.text(602,12,100,38,to_wstring(song.value(Tempo,tick))+L"  BPM",16,song.find(Tempo)?Amber:Ink,true,true);
+        d.button(723,15,142,full?L"Arrangement":L"Piano roll   F7",full);
+        d.button(873,15,155,L"Automation   F8",pane==Pane::Automation);
+        d.button(1036,15,112,L"Mixer   F9",pane==Pane::Mixer);
+        for(int i=0;i<16;++i) d.rect(1162+i*6,25,4,12,
+            audio.playing && i*6<audio.peak ? (i>13?Amber:color[1]) : 0x41464c);
+        if(!full) {
         d.text(17,63,200,37,L"ARRANGEMENT",13,Muted,true);
         for(int i=0;i<8;i++) {
             float x=Left+i*clipWidth/4;
@@ -148,29 +319,36 @@ struct App {
         for(int t=0;t<3;++t) {
             int y=TrackTop+t*Row, col=color[t]; auto& tr=song.tracks[t];
             d.rect(12,y,Left-16,Row-2,t==track?0x30343b:Panel); d.rect(12,y,4,Row-2,col);
-            d.text(25,y+4,85,23,names[t],16,Ink,true);
-            d.text(25,y+26,86,20,instruments[t],12,Muted);
-            d.rect(105,y+13,26,26,tr.mute?Amber:0x41464c);
-            d.text(105,y+13,26,26,L"M",13,tr.mute?Dark:Ink,true,true);
-            knob(d,134,y+1,tr.gain);
-            d.text(183,y+1,36,49,to_wstring(tr.gain),13,Ink,true,true);
+            bool muted=song.value({Param::Mute,t+1},tick)!=0;
+            d.text(25,y+1,100,49,names[t],16,Ink,true);
+            d.rect(137,y+12,30,28,muted?Amber:0x41464c);
+            d.text(137,y+12,30,28,L"M",13,muted?Dark:Ink,true,true);
+            if(song.find({Param::Mute,t+1})) d.rect(137,y+40,30,2,Amber);
             for (int c=0;c<2;++c) {
                 auto& slot=tr.clips[c];
                 float x=Left+c*clipWidth; bool on=t==track && c==clip;
-                if(on) d.rect(x,y,clipWidth-2,Row-2,Amber);
-                d.rect(x+1,y+1,clipWidth-4,Row-4,tr.mute?Panel:lanes[t][on]);
-                d.text(x+7,y+1,130,19,wstring(names[t])+(c?L" B":L" A"),12,tr.mute?Muted:col,true);
+                if(on) d.rect(x,y,clipWidth-2,Row-2,col);
+                d.rect(x+1,y+1,clipWidth-4,Row-4,muted?Panel:lanes[t][on]);
+                d.text(x+7,y+1,130,19,wstring(names[t])+(c?L" B":L" A"),12,muted?Muted:col,true);
                 for (int i=1;i<4;i++) d.rect(x+i*clipWidth/4,y+2,1,Row-6,Coal);
                 int hi=0,lo=127;
                 for(auto& n:slot.notes) {hi=std::max(hi,n.pitch); lo=std::min(lo,n.pitch);}
                 for(auto& n:slot.notes) {
                     float nx=x+3+n.tick*(clipWidth-7)/ClipTicks;
                     d.rect(nx,y+21+(hi-n.pitch)*23.f/std::max(1,hi-lo),
-                           n.length*(clipWidth-7)/ClipTicks-1,2.7f,tr.mute?Muted:col);
+                           n.length*(clipWidth-7)/ClipTicks-1,2.7f,muted?Muted:col);
                 }
             }
         }
-        d.rect(Left+frame*(Right-Left)/float(frames()),74,2,TrackTop+3*Row-77,Amber);
+        d.rect(Left+tick*(Right-Left)/float(SongTicks),74,2,TrackTop+3*Row-77,Amber);
+        }
+        if(pane==Pane::Mixer) mixUI(d,tick);
+        else if(pane==Pane::Automation) lanesUI(d,tick);
+        else {
+        const int Top=top();
+        const float rowHeight=height();
+        GraphicsState header=g.Save();
+        if(full) g.TranslateTransform(0,-212);
         d.rect(0,274,W,45,Panel);
         d.text(17,274,144,45,L"Piano roll",19,Ink,true);
         d.rect(153,288,4,17,color[track]);
@@ -186,6 +364,7 @@ struct App {
             float x=Piano+i*stepWidth*4;
             d.text(x+5,319,65,33,to_wstring(clip*4+i/4+1)+L"."+to_wstring(i%4+1),13,i%4?Muted:Ink,!bool(i%4));
         }
+        g.Restore(header);
         g.SetSmoothingMode(SmoothingModeNone);
         for(int i=0;i<Rows;++i) {
             int p=base[track]+Rows-1-i; float y=Top+i*rowHeight;
@@ -227,10 +406,11 @@ struct App {
                 }
             }
         }
-        float local=frame*2.f/frames()-clip;
-        if(local>=0 && local<1) d.rect(Piano+(Right-Piano)*local,321,2,Floor-321,Amber);
+        float local=tick*2.f/SongTicks-clip;
+        if(local>=0 && local<1) d.rect(Piano+(Right-Piano)*local,Top-31,2,Floor-Top+31,Amber);
+        }
         d.rect(0,766,W,34,Panel);
-        d.text(15,766,973,34,audio.failed?L"Audio device unavailable. You can still edit and export WAV.":status,13,
+        d.text(15,766,973,34,audio.failed?L"No audio device.  "+status:status,13,
                audio.failed?Amber:Muted);
         d.text(1000,766,270,34,L"48 kHz    /    16-bit    /    Stereo",13,Muted,true,true);
     }
@@ -252,10 +432,10 @@ struct App {
         return p;
     }
     bool save(bool as=false) {
-        auto path=(file.empty()||as)?choose(true):file;
+        auto path=(file.empty()||as||legacy)?choose(true):file;
         if(path.empty()) return false;
         try {
-            saveSong(song,path); file=path; saved=song; title();
+            saveSong(song,path); file=path; legacy=false; saved=song; title();
             status=L"Saved "+file.filename().wstring(); return true;
         } catch(...) {
             error(L"Save failed. Use Ctrl+Shift+S to choose a new file. Unknown project versions are protected.");
@@ -272,9 +452,11 @@ struct App {
         fs::path path=fresh?fs::path{}:choose(false);
         if(!fresh && path.empty()) return;
         try {
-            Song next=fresh?Song{}:readSong(path);
+            int version=2;
+            Song next=fresh?Song{}:readSong(path,&version);legacy=version<2;
             audio.stop(); demoProject=false; history=History{}; song=next; saved=song; file=path;
-            clip=0; selected=-1; status=fresh?L"Empty eight-bar project":L"Opened "+file.filename().wstring();
+            clip=0; selected=-1; lane=-1;show(Pane::Notes);status=fresh?L"Empty eight-bar project":L"Opened "+file.filename().wstring();
+            if(legacy) status=L"Opened a v1 project. Save under a new name to keep the original.";
             update();
         } catch(...) { error(L"Cannot open this file. Your current session is unchanged."); }
     }
@@ -314,17 +496,19 @@ struct App {
         update();
     }
     void auditionNote(const Note& n) {
-        if (!song.tracks[track].mute)
-            audio.hit(track,n.pitch,n.velocity*song.tracks[track].gain/100);
+        int tick=clip*ClipTicks+n.tick;
+        if(!song.value({Param::Mute,track+1},tick))
+            audio.hit(track,n.pitch,n.velocity*song.value({Param::Gain,track+1},tick)/100);
     }
     void motion(float x,float y) {
         if(drag==Drag::none) return;
         if(drag==Drag::gain || drag==Drag::tempo) {
             int value=initial+origin-int(y);
             if(drag==Drag::gain) {
-                song.tracks[track].gain=std::clamp(value,0,100);
+                int previous=song.tracks[track].gain;
+                song.tracks[track].gain=std::clamp(initial+int(std::lround((origin-y)/2.4f)),0,100);
                 status=wstring(names[track])+L" level: "+to_wstring(song.tracks[track].gain)+L"%";
-                if(song.tracks[track].gain!=initial) { audio.publish(song); initial=song.tracks[track].gain; origin=int(y); }
+                if(song.tracks[track].gain!=previous) audio.publish(song);
             } else {
                 song.bpm=std::clamp(value,60,200); status=L"Release to change tempo.";
             }
@@ -346,8 +530,37 @@ struct App {
         if(previous!=n->pitch) auditionNote(*n);
         status=keyName(n->pitch)+L"     Length: "+to_wstring(n->length/Step)+L" / 16     Velocity: "+to_wstring(n->velocity);
     }
-    void down(float x,float y,bool right=false) {
+    void down(float x,float y,bool right=false,bool twice=false) {
         if(drag!=Drag::none) return;
+        int Top=top();
+        if(y>=12 && y<50) {
+            if(x>=602 && x<702) {
+                if(!parameter(Tempo,x,y,right)) {
+                    initial=song.bpm; origin=int(y); begin(Drag::tempo); status=L"Drag vertically to set BPM.";
+                }
+            } else if(!right) {
+                if(x>=10 && x<175) menu(int(x-10)/55);
+                else if(x>=194 && x<256) undo();
+                else if(x>=261 && x<323) undo(true);
+                else if(x>=378 && x<422) audio.stop();
+                else if(x>=426 && x<470) play();
+                else if(x>=723 && x<865) toggle();
+                else if(x>=873 && x<1028) show(pane==Pane::Automation?Pane::Notes:Pane::Automation);
+                else if(x>=1036 && x<1148) show(pane==Pane::Mixer?Pane::Notes:Pane::Mixer);
+            }
+            return;
+        }
+        if(!full && inside(x,y,12,TrackTop,Right-12,3*Row)) {
+            track=int(y-TrackTop)/Row; selected=-1;
+            if(x>=Left) {clip=(x>=Left+clipWidth);show(Pane::Notes);}
+            else if(x>=137 && x<167 && !parameter({Param::Mute,track+1},x,y,right)) toggleMute(track);
+            return;
+        }
+        if(!full && inside(x,y,Left,64,Right-Left,TrackTop-64)) {
+            if(!right) audio.jump(int((x-Left)*128/(Right-Left))*Step);
+            return;
+        }
+        if(pane!=Pane::Notes) {clickPane(x,y,right,twice);return;}
         if(inside(x,y,Piano,Top,Right-Piano,Bottom-Top)) {
             int pitch=pitchAt(y);
             selected=-1;
@@ -383,37 +596,10 @@ struct App {
             if(id!=-1) {selected=id; begin(Drag::velocity); motion(x,y);}
             return;
         }
-        if(inside(x,y,Left,64,Right-Left,TrackTop-64) || inside(x,y,Piano,319,Right-Piano,Top-319)) {
-            int step=y<Top && y>=319 ? clip*64+grid(x) : int((x-Left)*128/(Right-Left));
-            audio.jump(frameAt(step*Step,song.bpm,Rate)); return;
+        if(inside(x,y,Piano,Top-33,Right-Piano,33)) {
+            audio.jump(clip*ClipTicks+grid(x)*Step);return;
         }
-        if(inside(x,y,12,TrackTop,Right-12,3*Row)) {
-            track=int(y-TrackTop)/Row; selected=-1;
-            if(x>=Left) clip=(x>=Left+clipWidth);
-            else if(x>=105 && x<131) {
-                auto old=song;
-                song.tracks[track].mute=!song.tracks[track].mute;
-                history.commit(old); update();
-            } else if (x>=134) {
-                origin=int(y); initial=song.tracks[track].gain;
-                begin(Drag::gain); status=L"Drag vertically to set track level.";
-            }
-            return;
-        }
-        if(y>=12 && y<50) {
-            if(x>=155 && x<208) load(true);
-            else if(x>=213 && x<269) load(false);
-            else if(x>=274 && x<328) save();
-            else if(x>=378 && x<422) audio.stop();
-            else if(x>=426 && x<478) play();
-            else if(x>=602 && x<702) {
-                initial=song.bpm; origin=int(y); begin(Drag::tempo); status=L"Drag vertically to set BPM.";
-            }
-            else if(x>=982 && x<1044) undo();
-            else if(x>=1049 && x<1111) undo(true);
-            else if(x>=1127 && x<1260) exportAudio();
-            return;
-        }
+        if(full) y+=212;
         if(y>=280 && y<312) {
             if(x>=542 && x<690) {
                 auto old=song; song.duplicate(track,clip); clip=1-clip; selected=-1;
@@ -440,13 +626,16 @@ struct App {
             case 'S':save(GetKeyState(VK_SHIFT)<0);break;
             case 'E':exportAudio();break;
             }
-        } else if(k==VK_SPACE) play();
-        else if(k==VK_DELETE || k==VK_BACK) erase();
+        } else if(k==VK_F7) toggle();
+        else if(k==VK_F8) show(pane==Pane::Automation?Pane::Notes:Pane::Automation);
+        else if(k==VK_F9) show(pane==Pane::Mixer?Pane::Notes:Pane::Mixer);
+        else if(k==VK_SPACE) play();
+        else if((k==VK_DELETE || k==VK_BACK) && pane==Pane::Notes) erase();
         else if(k==VK_HOME) audio.stop();
         else if(k==VK_UP || k==VK_DOWN) scroll(k==VK_UP?1:-1);
     }
     int smoke() {
-        if(!atlas) return 2;
+        testing=true;
         auto original=song;
         down(Piano+5*stepWidth+2,yAt(55)+3); motion(Piano+8*stepWidth+1,yAt(55)+3); finish();
         if(!focus() || focus()->length!=4*Step || focus()->pitch!=55) return 3;
@@ -457,10 +646,40 @@ struct App {
         if(readSong(L"ayaori-smoke.ayaori")!=changed) return 6;
         writeWav(compile(song),L"ayaori-smoke.wav");
         undo(); status=L"Draw a note or drag it to move. Pull its right edge to resize. Right-click to erase.";
-        Bitmap image(W,H,PixelFormat32bppARGB);
-        { Graphics g(&image); sx=sy=1; paint(g); }
-        CLSID png{0x557cf406,0x1a04,0x11d3,{0x9a,0x73,0x00,0x00,0xf8,0x1e,0xf3,0x2e}};
-        return image.Save(L"ayaori-smoke.png",&png,nullptr)==Ok?0:7;
+        auto capture=[&](const wchar_t* name) {
+            Bitmap image(W,H,PixelFormat32bppARGB);
+            { Graphics g(&image); sx=sy=1; paint(g); }
+            CLSID png{0x557cf406,0x1a04,0x11d3,{0x9a,0x73,0x00,0x00,0xf8,0x1e,0xf3,0x2e}};
+            return image.Save(name,&png,nullptr)==Ok;
+        };
+        if(!capture(L"ayaori-smoke.png")) return 7;
+        auto click=[&](UINT msg,int x,int y) {
+            SendMessageW(window,msg,0,MAKELPARAM(int(std::lround(x*sx)),int(std::lround(y*sy))));
+        };
+        SendMessageW(window,WM_KEYDOWN,VK_F7,0);
+        if(!full || !capture(L"ayaori-smoke-piano.png")) return 11;
+        SendMessageW(window,WM_KEYDOWN,VK_F7,0);
+        click(WM_RBUTTONDOWN,650,28);
+        if(song.automation.size()!=1 || pane!=Pane::Automation) return 12;
+        click(WM_LBUTTONDBLCLK,465,360);
+        if(song.value(Tempo,ClipTicks)!=80 || compile(song).frames!=20*Rate) return 13;
+        auto edited=song;
+        undo();if(song.value(Tempo,ClipTicks)!=120) return 14;
+        undo(true);if(song!=edited) return 15;
+        SendMessageW(window,WM_KEYDOWN,VK_F9,0);
+        if(pane!=Pane::Mixer || !capture(L"ayaori-smoke-mixer.png")) return 16;
+        click(WM_RBUTTONDOWN,792,457);
+        click(WM_LBUTTONDBLCLK,465,420);
+        if(song.value({Param::Gain,3},ClipTicks)!=30) return 17;
+        click(WM_RBUTTONDOWN,152,126);
+        click(WM_LBUTTONDBLCLK,465,480);
+        if(song.value({Param::Mute,1},ClipTicks)!=1) return 18;
+        saveSong(song,L"ayaori-smoke-automation.ayaori");
+        auto loaded=readSong(L"ayaori-smoke-automation.ayaori");
+        if(loaded!=song) return 19;
+        writeWav(compile(loaded),L"ayaori-smoke-automation.wav");
+        if(!capture(L"ayaori-smoke-automation.png")) return 20;
+        return 0;
     }
 };
 LRESULT CALLBACK procedure(HWND window,UINT msg,WPARAM wp,LPARAM lp) {
@@ -491,7 +710,8 @@ LRESULT CALLBACK procedure(HWND window,UINT msg,WPARAM wp,LPARAM lp) {
         } else if(!a->audio.playing && a->lastFrame==a->audio.position.load() && !a->audio.failed) return 0;
         a->lastFrame=a->audio.position.load();
         break;
-    case WM_LBUTTONDOWN:case WM_RBUTTONDOWN:a->down(x,y,msg==WM_RBUTTONDOWN);break;
+    case WM_LBUTTONDOWN:case WM_RBUTTONDOWN:case WM_LBUTTONDBLCLK:
+        a->down(x,y,msg==WM_RBUTTONDOWN,msg==WM_LBUTTONDBLCLK);break;
     case WM_MOUSEMOVE:if(a->drag==Drag::none) return 0;a->motion(x,y);break;
     case WM_LBUTTONUP:a->finish();break;
     case WM_CAPTURECHANGED:case WM_CANCELMODE:a->finish(true);break;
@@ -507,7 +727,7 @@ int run(HINSTANCE instance, int show, bool smoke) {
     App app;
     WNDCLASSW cls{}; cls.hInstance=instance; cls.lpszClassName=L"AyaoriEditor";
     cls.lpfnWndProc=procedure; cls.hCursor=LoadCursorW(nullptr,IDC_ARROW);
-    cls.style=CS_HREDRAW|CS_VREDRAW;
+    cls.style=CS_HREDRAW|CS_VREDRAW|CS_DBLCLKS;
     if(!RegisterClassW(&cls)) return 8;
     RECT work{}; SystemParametersInfoW(SPI_GETWORKAREA,0,&work,0);
     int w=std::min(W+16,int(work.right-work.left)), h=std::min(H+40,int(work.bottom-work.top));

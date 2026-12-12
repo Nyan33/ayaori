@@ -66,7 +66,7 @@ int main() {
     require(readSong(project) == song);
     fs::remove(dir/"test.ayaori.saving");
     saveSong(d,project); require(readSong(project) == d);
-    std::ofstream(project) << "{\"schema\":2}";
+    std::ofstream(project) << "{\"schema\":3}";
     reject([&]{ saveSong(song,project); }); require(fs::file_size(project)==12);
     auto p = compile(d);
     require(p.frames == 768000);
