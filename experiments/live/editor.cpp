@@ -142,18 +142,26 @@ struct Session {
         frame->window = nullptr;
         return ok;
     }
-    ~Session() {
-        detach();
+    bool terminate() {
+        bool ok=detach();
         if (componentLink) componentLink->disconnect();
         if (controllerLink) controllerLink->disconnect();
         componentLink=nullptr;
         controllerLink=nullptr;
-        if (ei) {
+        if(ei) {
             controller->setComponentHandler(nullptr);
-            controller->terminate();
+            ok=controller->terminate()==kResultOk && ok;
+            ei=false;
         }
-        if (ci) component->terminate();
+        controller=nullptr;
+        if(ci) {
+            ok=component->terminate()==kResultOk && ok;
+            ci=false;
+        }
+        component=nullptr;
+        return ok;
     }
+    ~Session() { terminate(); }
 };
 static LRESULT CALLBACK wndproc(HWND window, UINT msg, WPARAM w, LPARAM l) {
     if (msg == WM_CLOSE) {
@@ -462,7 +470,11 @@ int main(int argc, char** argv) try {
     SetProcessDPIAware();
     struct Apartment {
         HRESULT setup = CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
-        ~Apartment() { if (SUCCEEDED(setup)) CoUninitialize(); }
+        void close() {
+            if(SUCCEEDED(setup)) CoUninitialize();
+            setup=E_FAIL;
+        }
+        ~Apartment() { close(); }
     } apartment;
     check(SUCCEEDED(apartment.setup),"COM STA");
     probeDesktop(manual);
@@ -515,6 +527,25 @@ int main(int argc, char** argv) try {
     cls.lpfnWndProc = wndproc;
     cls.hCursor = LoadCursorW(nullptr,IDC_ARROW);
     check(RegisterClassW(&cls) != 0,"RegisterClass");
+    // Keep the module and STA alive through pending view destruction.
+    // A successful removed() alone is not evidence the process can exit.
+    auto finishSession=[](std::unique_ptr<Session>& instance,const char* name) {
+        pump(150);
+        check(instance->terminate(),"VST3 terminate failed");
+        instance.reset();
+        std::cerr << "VST_SESSION_CLOSED " << name << '\n';
+    };
+    auto finishHost=[&] {
+        check(UnregisterClassW(cls.lpszClassName,cls.hInstance)!=FALSE,"active host windows");
+        // Finish dispatching deferred work while the DLL is still loaded.
+        pump(150);
+        module.reset();
+        std::cerr << "VST_MODULE_RELEASED" << '\n';
+        context=nullptr;
+        apartment.close();
+        std::cerr << "VST_HOST_CLOSED" << '\n';
+        return 0;
+    };
     HWND window = attach(s,cls,fixture);
     const double before = s.controller->getParamNormalized(target);
     check(before == 0. || before == 1.,"checkbox initial value");
@@ -546,7 +577,8 @@ int main(int argc, char** argv) try {
                   "negative control received a gesture");
             check(s.detach(),"control did not detach");
             std::cerr << "DUPLEX_CONTROL_OK unchanged=0" << '\n';
-            return 0;
+            finishSession(original,"original");
+            return finishHost();
         }
     }
     if (!manual) click(window,clickAt);
@@ -607,7 +639,7 @@ int main(int argc, char** argv) try {
         saved.capture(*s.component.get(),*s.controller.get());
         std::cerr << "STATE_CAPTURED processor_bytes=" << saved.processor->size()
                   << " controller_bytes=" << saved.ui->size() << '\n';
-        original.reset();
+        finishSession(original,"original");
         auto fresh=openSession(false);
         check(fresh->handler->target==target && fresh->controller->getParamNormalized(target)==before,
               "fresh instance must start with the unchanged switch");
@@ -622,8 +654,11 @@ int main(int argc, char** argv) try {
         check(fresh->detach(),"restored view did not detach");
         std::cerr << "STATE_RECALLED id=" << target << " before=" << before << " after=" << after
                   << " changed=" << difference << " drift=" << offset << '\n';
+        finishSession(fresh,"restored");
+    } else {
+        finishSession(original,"original");
     }
-    return 0;
+    return finishHost();
 } catch (const std::exception& e) {
     std::cerr << "EDITOR_FAILED: " << e.what() << '\n';
     return 1;

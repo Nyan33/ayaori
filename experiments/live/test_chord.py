@@ -26,6 +26,29 @@ class Chord(unittest.TestCase):
             self.assertNotEqual(classify(tone(freqs),True)[0],"P")
         self.assertNotEqual(classify(tone(TARGET,40),True)[0],"P")
 
+    def test_keep_attack_and_decay_through_recorded_silence(self):
+        # The previous 12-window crop discarded the end of Dexed notes.
+        # Verify exact provenance and rerun the meter on the saved copy.
+        c,g,p,z,release=(tone(n).tobytes() for n in
+                         ((TARGET[0],),(TARGET[1],),TARGET,(),(710.,)))
+        with TemporaryDirectory() as d, redirect_stdout(io.StringIO()):
+            path=Path(d)/"qemu.wav"
+            replay=Path(d)/"replay"
+            replay.mkdir()
+            for chord,first,last in ((False,c,g),(True,p,c)):
+                raw=z*60+release*14+first*9+z*14+last*9+release*21+z*28
+                with wave.open(str(path),"wb") as w:
+                    w.setparams((2,2,RATE,0,"NONE","not compressed"))
+                    w.writeframes(raw)
+                measure(path,Path(d),chord)
+                report=json.loads((Path(d)/"android-audio.json").read_text())
+                self.assertEqual(report["saved_window_range"],[48,139])
+                saved=Path(d)/"android-output.wav"
+                with wave.open(str(saved),"rb") as w:
+                    self.assertEqual(w.readframes(w.getnframes()),raw[48*WINDOW*4:139*WINDOW*4])
+                measure(saved,replay,chord)
+                self.assertTrue(json.loads((replay/"android-audio.json").read_text())["verified"])
+
     def test_order_and_silences(self):
         with TemporaryDirectory() as d, redirect_stdout(io.StringIO()):
             path=Path(d)/"qemu.wav"

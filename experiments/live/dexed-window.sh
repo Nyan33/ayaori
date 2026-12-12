@@ -31,6 +31,7 @@ probe() (
             grep -Fq "EDITOR_OK parameter=Mono_Mode " editor.log
             grep -Fq "REOPEN_OK normalized=1" editor.log
             grep -Fq "VST_VIEW_REMOVED cycle=2" editor.log
+            grep -Fq "VST_HOST_CLOSED" editor.log
             test -s editor-before.bmp && test -s editor-after.bmp && test -s editor-reopened.bmp
             if [[ "$4" == gdi ]]; then
                 mkdir duplex && cd duplex
@@ -53,7 +54,7 @@ for tag in "${profiles[@]}"; do
     log="wine-evidence/$tag/editor.log"
     echo "$tag exit=$result" | tee -a wine-evidence/dexed-window.log
     if [[ -s "$log" ]]; then
-        grep -E 'WIN32_|VST_STAGE|VST_VIEW|UI processor|DEXED_|EDITOR_|REOPEN_|Using the Vulkan renderer|Edit id=' "$log" \
+        grep -E 'WIN32_|VST_|UI processor|DEXED_|EDITOR_|REOPEN_|Using the Vulkan renderer|Edit id=' "$log" \
             | tail -24 || true
     fi
 done

@@ -119,9 +119,11 @@ def main():
         markers = ['VST_VIEW_ATTACHED ', 'DUPLEX_ARMED ', f'beginEdit id={parameter}', f'performEdit id={parameter} normalized=1',
                    f'endEdit id={parameter}', 'EDITOR_OK parameter=', 'DUPLEX_END ', 'REOPEN_OK normalized=1',
                    'VST_VIEW_REMOVED cycle=2', 'STATE_CAPTURED processor_bytes=',
-                   f'STATE_RECALLED id={parameter} before=0 after=1 ']
+                   'VST_SESSION_CLOSED original', f'STATE_RECALLED id={parameter} before=0 after=1 ',
+                   'VST_SESSION_CLOSED restored', 'VST_MODULE_RELEASED', 'VST_HOST_CLOSED']
     elif args.mode == 'control':
-        markers = ['VST_VIEW_ATTACHED ', 'DUPLEX_ARMED ', 'DUPLEX_CONTROL_OK unchanged=0']
+        markers = ['VST_VIEW_ATTACHED ', 'DUPLEX_ARMED ', 'DUPLEX_CONTROL_OK unchanged=0',
+                   'VST_SESSION_CLOSED original', 'VST_MODULE_RELEASED', 'VST_HOST_CLOSED']
     else:
         markers = ['STREAM_END ']
     at = -1

@@ -81,8 +81,13 @@ def verify_recall(editor,launch,profile_text,report):
     one(launch,rf"AyaoriProof: LAUNCH_PROFILE {profile}$")
     stored=one(editor,r"^STATE_CAPTURED processor_bytes=(\d+) controller_bytes=(\d+)$")
     recalled=one(editor,r"^STATE_RECALLED id=(\d+) before=0 after=1 changed=(\d+) drift=(\d+)$")
+    original=one(editor,r"^VST_SESSION_CLOSED original$")
+    restored=one(editor,r"^VST_SESSION_CLOSED restored$")
+    module=one(editor,r"^VST_MODULE_RELEASED$")
+    closed=one(editor,r"^VST_HOST_CLOSED$")
     require(one(editor,r"^VST_VIEW_REMOVED cycle=1$").start()
-            < one(editor,r"^VST_VIEW_REMOVED cycle=2$").start() < stored.start() < recalled.start()
+            < one(editor,r"^VST_VIEW_REMOVED cycle=2$").start() < stored.start() < original.start()
+            < recalled.start() < restored.start() < module.start() < closed.start()
             and 0<int(stored[1])<=2097152 and 0<=int(stored[2])<=2097152
             and int(recalled[1])==report.get("mono_id",5)
             and int(recalled[2])>=6 and int(recalled[3])<int(recalled[2]),

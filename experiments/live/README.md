@@ -87,7 +87,9 @@ old component and controller, creates entirely new ones (switch initially
 off), restores only via the VST3 state interfaces, and attaches a fresh
 editor. It must report the changed value, paint the checked box and
 detach without another gesture. STATE_RECALLED is independent of REOPEN_OK.
-This is not persistence across an app restart or an Ayaori project file.
+The worker must also terminate and release its components, unload the
+module, close the COM apartment and exit with status zero. This is not
+persistence across an app restart or an Ayaori project file.
 
 ### Can the editor affect sound, not just pixels?
 
@@ -225,6 +227,12 @@ the Android lab now applies a fixed 4× (+12.04 dB) track trim after hashing
 the raw worker reply and before AudioTrack, with a second hash checked
 against the independently scaled Windows result. Reject, rather than clip,
 out-of-range samples. No system volume changes or detector relaxations.
+The device recording now preserves the measured tail through the nearest
+quiet run, rather than clipping half a second after the last pitch match.
+For a continuous excerpt, saved_window_range gives the exact 2,048-frame
+source interval (start inclusive, end exclusive). This is only cropping:
+no synthesized samples, normalization or edits to the recorded stream.
+
 The Dexed lab requests a four-batch AudioTrack buffer to absorb startup
 jitter. This is a functional test, not a low-latency target. If a short
 failed device capture is retained, it is labelled unverified-device.wav.

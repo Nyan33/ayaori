@@ -52,11 +52,13 @@ class Traces(unittest.TestCase):
         for profile,target,metadata in (("SYNTH_LIVE",5,{}), ("DEXED_LIVE",1823063846,{"mono_id":1823063846})):
             launch=f"AyaoriProof: LAUNCH_PROFILE {profile}\n"
             editor=(f"VST_VIEW_REMOVED cycle=1\nVST_VIEW_REMOVED cycle=2\n"
-                    f"STATE_CAPTURED processor_bytes=115 controller_bytes=0\n"
-                    f"STATE_RECALLED id={target} before=0 after=1 changed=112 drift=7\n")
+                    f"STATE_CAPTURED processor_bytes=115 controller_bytes=0\nVST_SESSION_CLOSED original\n"
+                    f"STATE_RECALLED id={target} before=0 after=1 changed=112 drift=7\n"
+                    "VST_SESSION_CLOSED restored\nVST_MODULE_RELEASED\nVST_HOST_CLOSED\n")
             self.assertEqual(verify_recall(editor,launch,profile,metadata)["processor_bytes"],115)
             for original,replacement in (("cycle=1","cycle=2"),("cycle=2","cycle=3"),
-                                         ("bytes=115","bytes=0"),("bytes=115","bytes=2097153"),
+                                         ("VST_MODULE_RELEASED",""),("VST_HOST_CLOSED",""),
+                                         ("VST_SESSION_CLOSED original",""),("bytes=115","bytes=0"),("bytes=115","bytes=2097153"),
                                          ("bytes=0","bytes=2097153"),("drift=7","drift=112"),
                                          ("after=1","after=0"),("changed=112","changed=5"),
                                          (f"id={target}","id=0")):

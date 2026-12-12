@@ -75,6 +75,31 @@ def max_quiet(labels):
     return max(map(len, ''.join(labels).replace('P', ' ').replace('C', ' ').replace('G', ' ').replace('?', ' ').split()), default=0)
 
 
+def audible_span(labels, first, last):
+    # The pitch detector sees the attack, not the end of an FM note.
+    # Retain the real decay and the nearest measured quiet run. Neither
+    # trailing samples nor silence may be synthesized in the evidence.
+    def pad(neighbors):
+        quiet = edge = 0
+        for distance, label in enumerate(neighbors, 1):
+            if label == "-":
+                quiet += 1
+                if quiet >= MIN_QUIET:
+                    edge = distance
+                if quiet >= 12:
+                    break
+            elif edge:
+                break
+            else:
+                quiet = 0
+        # The failure artifact may not have a quiet span at all.
+        return edge or min(len(neighbors), 12)
+
+    left = pad(labels[max(0, first-120):first][::-1])
+    right = pad(labels[last+1:last+121])
+    return first-left, last+1+right
+
+
 def cut(path, raw, start, end):
     with raw.open('rb') as f, wave.open(str(path), 'wb') as w:
         f.seek(max(44,int(os.environ.get('AYAORI_START','0')))+start*CHUNK)
@@ -149,14 +174,15 @@ def measure(raw, output, chord=False):
         ) < 32767
         # The raw trace stays off artifacts. Crop only measured monitor PCM;
         # if a slow VM leaves a very long gap, preserve each note separately.
-        pad = 12
-        if phrase[1][-1]-phrase[0][0] <= (RATE//WINDOW)*60:
-            cut(output/'android-output.wav', raw, max(0,phrase[0][0]-pad),
-                min(len(labels),phrase[1][-1]+pad+1))
+        bounds = audible_span(labels, phrase[0][0], phrase[1][-1])
+        if bounds[1]-bounds[0] <= (RATE//WINDOW)*60:
+            cut(output/'android-output.wav', raw, *bounds)
+            report["saved_window_range"] = list(bounds)
         else:
             for n, hits in zip(names,phrase):
-                end = min(len(labels),hits[-1]+pad+1,hits[0]+(RATE//WINDOW)*30)
-                cut(output/f'android-output-{n}.wav', raw, max(0,hits[0]-pad),end)
+                left, right = audible_span(labels, hits[0], hits[-1])
+                end = min(right, left+(RATE//WINDOW)*30)
+                cut(output/f'android-output-{n}.wav', raw, left, end)
     elif os.environ.get("DEXED")=="true" and labels and len(labels)*WINDOW<=RATE*30:
         # Keep a bounded, failed live capture for diagnosis, explicitly
         # separate from a validated output clip. Never upload idle minutes.
