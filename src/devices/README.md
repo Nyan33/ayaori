@@ -38,7 +38,7 @@ its own duration. That pitch holds until the next slide or release. A target
 does not start a new note, retrigger the envelope or change a neighbouring voice.
 Times are non-overlapping sixteenth-note cells inside the held note.
 
-Built-in bass, lead and the SF2 player support this path. SF2 bends a playing
+Built-in bass, lead, pitched WAV slots and the SF2 player support this path. SF2 bends a playing
 sample, without jumping to another key zone. The percussion generator does
 not accept slides. No third-party VST, MPE, channel bend or MIDI export
 support is implied. A future adapter must demonstrate per-note capability.
@@ -55,19 +55,24 @@ channel on the selected side. Tempo ramps use shared clock anchors every
 60 ticks. The integral of pitch, not a phase reset, drives oscillators and
 sample cursors even after seeks. A silent final target stays silent.
 
-Schemas 4 and 6 use an optional trailing array named `slides`. Pitch-only rows
+Schemas 4, 5 and 6 use an optional trailing array named `slides`. Pitch-only rows
 are `[note ID, offset, duration, pitch]`. Extended rows append `fine, pan,
 volume`. JSON `null` in any target means "keep"; an explicit 0 is not null.
 At least one target is required. In C++ an unchanged key is `-1` and other
 optional fields are `std::nullopt`. Initial note fine pitch and pan can be
-appended as a pair after note velocity in v4 and v6. Earlier pitch-only files and
+appended as a pair after note velocity in v4, v5 and v6. Earlier pitch-only files and
 files without slides open unchanged. Hosts that cannot understand slide
 data must reject it rather than silently play or save a different melody.
 
 ## Playing the rack
 
-Build the optional [Qt rack](../../README.md#device-rack) and run
-`AyaoriRack`. It opens *Thread Studies*, an editable eight-bar project.
+In [AyaoriStudio](../../README.md#build-the-studio), press **F9** and click
+a channel name to open its rack. Click the spectrum icon for the analyzer
+or the mixer icon to get back. The channel list is replaced by the selected
+rack on compact screens. Arrow back returns to the list.
+
+The optional standalone `AyaoriRack` executable uses the same components
+and opens *Thread Studies*, an editable eight-bar project.
 These are the prototype's fixed three tracks and a stereo master, not an
 extra mixer drawn over the piano roll. Select a track, then an instrument or
 effect. Amber highlights the selection. The power switch controls bypass.
@@ -75,12 +80,13 @@ The reset arrow restores the open processor's parameters without changing
 its power, host Mix or position. In
 Instrument, reset changes the level only; it does not discard the bank.
 
-- **Play / Stop** or **Space** starts the loop or rewinds it. Scrub the
+- In **Studio**, Space plays or pauses and Home stops. In **AyaoriRack**,
+  **Play / Stop** or **Space** starts the loop or rewinds it. Scrub the
   position control in beats/ticks. The status shows the selected output
   rate. With no compatible device, playback and audition are disabled;
   editing and offline export still work.
 - **Instrument**: a track with no SoundFont uses its existing built-in
-  generator. The power button loads the factory bank on first use. Open
+  generator or an embedded WAV, if present. The power button loads the factory bank on first use. Open
   an uncompressed `.sf2` file with the folder button, then choose a named
   bank/program from the selector or step with the arrows. The mini waveform
   shows PCM from a C4 zone if present, otherwise the first zone. Pitch keys
@@ -97,7 +103,10 @@ Instrument, reset changes the level only; it does not discard the bank.
   available. Frequency is limited internally to 47.5% of the sample rate.
 - **Delay**: choose a straight, dotted or triplet division in Sync, or
   switch it off for 1–2,000 ms. Each mode remembers its own time. Dry and
-  Wet are independent. Feedback governs subsequent repeats, not the
+  Wet are independent. New delays start at Dry 86%, Wet 10%, Feedback 28%.
+  This keeps the sum of the dry signal and its geometric series of returns
+  below unity even when the preset is stacked. Existing settings are read
+  literally. Feedback governs subsequent repeats, not the
   first one, and stops at 95%. Ping-pong folds only the send to mono,
   returning on the left first. The diagram forecasts repeat levels and
   spacing at the displayed BPM. The audio tap follows the actual *past*
@@ -183,19 +192,20 @@ missing or changed content, not authorship. Missing, linked or altered banks
 are rejected rather than substituted. A failed load does not install a
 partially read project. The generated factory bank needs no external file.
 
-This branch reads v1, v2, v4 and v6. Untouched racks without slide or
-expression data still write v2. Otherwise v6 saves instruments followed by
+[The shared codec](../../desktop/FORMAT.md) reads v1 through v6. A project
+without Studio extensions writes v2 when dry and v6 with device data.
+The corresponding versions with Studio extensions are v3 and v5. The
+device payload in v5 and v6 saves instruments followed by
 four ordered chains in track order, Master last. A chain stores its next ID,
 count, then rows of [ID, catalog key, host Mix, processor parameters]. Power
 is the first processor parameter. Unknown keys, bad counts, duplicate IDs
 and out-of-range values are rejected. The loader never resolves a key as a
 library path. v4 imports keep each enabled or customized processor in the
 original order, including bypassed edits and the final master limiter.
-Untouched disabled v4 placeholders disappear. The rack requests Save As
-after opening older versions. The separate desktop v3 and reserved joint
-v5 are not this branch's format. Work on copies.
+Untouched disabled v4 placeholders disappear. Work on copies.
 
-**File → Export WAV** renders a separate immutable copy of the current
+[Studio's export dialog](../../desktop/EXPORT.md) offers the master mix and
+individual wet stems. In the standalone lab, **File → Export WAV** renders a separate immutable copy of the current
 song, not whatever reaches the sound card. It writes stereo PCM16 at the
 selected 44.1/48 kHz rate, 48 kHz if no output is available. The file stops
 at the end of bar eight. Loops and explicit seeks clear effect history.
@@ -210,8 +220,9 @@ storage; arbitrary edits are not guaranteed click-free.
   `Stream` pairs the immutable plan with mutable processor state. Render
   through it or `Player`; the legacy free `render` function is intentionally
   a dry, stateless generator and cannot run a feedback chain.
-- Signal order: generator or SF2 → track gain/mute → ordered track effects
-  → sum → ordered Master effects. Automation here targets tempo, track
+- Signal order: SF2 if enabled, otherwise WAV or generator → track
+  gain/mute and balance → ordered track effects → sum → ordered Master
+  effects → master level. Automation here targets tempo, track
   gain and mute. Processor knobs and host Mix are live edits, not automation
   lanes. Compatible stream swaps match processor state by bus, ID and type,
   not row number. Pause retains the playhead and effect memory. Stop rewinds.
@@ -242,6 +253,7 @@ From a Linux Qt build directory, use an **empty** output folder:
 
 ```sh
 out="$(mktemp -d)"
+QT_QPA_PLATFORM=offscreen ./desktop/AyaoriStudio --smoke-fx "$out/studio"
 ./device_bank "$out/Thread-Studies.sf2"
 ./device_export "$out"
 ./device_slides "$out"
@@ -250,7 +262,11 @@ QT_QPA_PLATFORM=offscreen ./src/devices/ui/AyaoriRack --smoke "$out"
 QT_QPA_PLATFORM=offscreen ./src/devices/ui/ayaori_inserts_test "$out" ./src/devices/ui/AyaoriRack
 ```
 
-The first command produces the generated sound bank. The next two export the
+The first command drives F9, the channel list, ten insertions, two parameter
+edits, bypass, host Mix, reordering and undo/redo. It reopens both v6 and v5,
+captures 1440 × 900 and narrow views and compares every sample read from the
+Studio playback stream with the stereo PCM16 master from File → Export.
+The second command produces the generated sound bank. The next two export the
 mix and note-expression examples as WAV/project pairs. The widget test drives
 preset changes, auditions, EQ edits, Delay, bypass, exact numeric entry, undo
 and meters. It captures wide and narrow views. The executable smoke uses

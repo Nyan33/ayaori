@@ -18,6 +18,12 @@ sink, not physical speakers or a touchscreen.
   a stray note, and one-finger creation via synthetic Qt touch events.
 - [x] Render aligned stems and MIDI with the same range and tempo clock.
 - [x] Test fragmented PCM16 and float playback reads against a reference render.
+- [x] Add ten independent delays in F9; edit two, bypass one, set another to
+  30% Mix, change their order, undo/redo and reopen. Check both device-only
+  and mixed projects, full and compact layouts and playback versus PCM16 export
+  with `--smoke-fx DIR`.
+- [x] Confirm wet track stems bypass the Master chain and a partial bounce
+  matches the same slice of the full render at 44.1, 48 and 96 kHz.
 - [ ] Repeat gestures on real hardware and check the negotiated audio route.
 
 ## M0 · Hear the same bar everywhere

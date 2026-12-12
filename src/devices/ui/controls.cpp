@@ -261,6 +261,22 @@ void Dial::wheelEvent(QWheelEvent* e) {
     single(value+(delta > 0 ? step : -step));
     e->accept();
 }
+bool Dial::cancelGesture() {
+    if (!dragging) return false;
+    dragging=false;
+    edit.cancel();
+    return true;
+}
+bool Dial::event(QEvent* e) {
+    // Home resets a focused knob rather than rewinding Studio's transport.
+    if (e->type()==QEvent::ShortcutOverride && hasFocus()) {
+        auto* key=static_cast<QKeyEvent*>(e);
+        if (key->key()==Qt::Key_Home && key->modifiers()==Qt::NoModifier) {
+            key->accept(); return true;
+        }
+    }
+    return QWidget::event(e);
+}
 void Dial::keyPressEvent(QKeyEvent* e) {
     const int step = (e->modifiers() & Qt::ControlModifier) ? 1 : spec.step;
     switch (e->key()) {
@@ -268,7 +284,7 @@ void Dial::keyPressEvent(QKeyEvent* e) {
     case Qt::Key_Down: case Qt::Key_Left: single(value-step); break;
     case Qt::Key_Home: single(spec.normal); break;
     case Qt::Key_Enter: case Qt::Key_Return: exact(); break;
-    case Qt::Key_Escape: if (dragging) { dragging=false; edit.cancel(); } break;
+    case Qt::Key_Escape: cancelGesture(); break;
     default: QWidget::keyPressEvent(e);
     }
 }

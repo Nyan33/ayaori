@@ -12,6 +12,7 @@ class InsertList final : public QWidget {
 public:
     static constexpr int Row=42;
     enum Part { Grip, Power, Name, Mix, Menu };
+    bool cancelGesture();
     explicit InsertList(Edits, QWidget* parent=nullptr);
     void sync(FxBus* model,int id,int heightBudget);
     void reveal(int id);

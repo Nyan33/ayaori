@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "device_rack.hpp"
-#include <QCoreApplication>
-#include <QKeyEvent>
 #include "graphs.hpp"
 #include "insert_list.hpp"
 #include <QDoubleSpinBox>
@@ -89,6 +87,7 @@ struct DeviceRack::Private {
     QLabel* status{};
     MiniMeter* meter{};
     Plot* graph{};
+    std::vector<Dial*> dials;
     QVBoxLayout* body{};
     std::vector<std::function<void()>> bindings;
     QTimer previewTimer;
@@ -345,6 +344,7 @@ struct DeviceRack::Private {
     Dial* dial(int& value, DialSpec spec, QString id) {
         auto* d = new Dial(value,std::move(spec),edits());
         d->setObjectName(id);
+        dials.push_back(d);
         bindings.emplace_back([d]{ d->update(); });
         return d;
     }
@@ -398,6 +398,7 @@ struct DeviceRack::Private {
         rebuilding = true;
         previewTimer.stop();
         bindings.clear();
+        dials.clear();
         eqRow = nullptr;
         latches.clear();
         power=nullptr; graph=nullptr; meter=nullptr;
@@ -739,11 +740,12 @@ void DeviceRack::addHeaderControl(QWidget* control) {
     d->strip->layout()->addWidget(control);
 }
 bool DeviceRack::cancelGesture() {
+    // The host may already be processing its Escape shortcut. Dispatching
+    // another key event here would re-enter that shortcut indefinitely.
+    if (d->list->cancelGesture()) return true;
     if (!d->before) return false;
-    if (auto* focused=focusWidget(); focused && isAncestorOf(focused)) {
-        QKeyEvent esc(QEvent::KeyPress,Qt::Key_Escape,Qt::NoModifier);
-        QCoreApplication::sendEvent(focused,&esc);
-    }
+    if (d->graph && d->graph->cancelGesture()) return true;
+    for (auto* dial:d->dials) if (dial->cancelGesture()) return true;
     d->finish(false);
     return true;
 }

@@ -4,14 +4,25 @@
 |---|---|
 | 1 | Original prototype, read and upgrade without changing note IDs. |
 | 2 | Shared portable project with automation. Still written when no newer state is needed. |
-| 3 | Studio workspace extensions, described below. Owned by feature/ayaori-interface. |
-| 4 | Reserved for feature/builtin-devices. Not read or overwritten by this branch. |
-| 5 | Reserved for a future integration reader/writer. No promise of combined device support here. |
+| 3 | Studio workspace extensions: embedded WAVs, placements, balance and meters. |
+| 4 | Fixed built-in rack. Import enabled and customized processors in their original order, including disabled customizations. Ignore only untouched bypass placeholders. Migrate to 6 on save. |
+| 5 | Combination: the complete schema 3 payload, then the schema 6 rack and optional note-expression rows. |
+| 6 | Device-only extension of 2. Three instruments, four ordered chains and optional note expression. |
 
-Two feature builds can exchange v2 files. If either writes its own extension, keep the
-original and open it only in a compatible build. Unsupported versions are rejected;
-Save refuses to overwrite a file it cannot validate. An eventual integration must read
-1–4 with separate schema branches, not reinterpret 3 as 4 or silently drop either block.
+Numbers identify layouts; a larger number does not imply a superset. The writer
+uses 2 if neither extension is needed, 3 for Studio-only state, 6 for rack or
+note expression alone, and 5 for their combination. A note with nonzero initial
+pitch trim or pan is a device extension even without a slide. A session must
+pass full validation before it can replace the open one. Unknown layouts,
+unsupported catalog keys and missing bank files do not silently become dry
+tracks. Save As is recommended when exchanging files with older builds.
+
+A custom SoundFont is stored next to the file as `ayaori-<sha256>.sf2`.
+The loader resolves a validated digest, never an arbitrary path. Keep the
+companion files with the project. The factory bank is generated internally.
+See [device state and limits](../src/devices/README.md#project-files-and-audio).
+The 24 MiB Studio manifest limit includes all inline extension data. Device-only
+manifests are capped at 512 KiB, legacy v1/v2 at 256 KiB.
 
 Version 3 has the v2 fields with an explicit initial meter, then these ordered keys
 after automation (no user file paths or external lookups):
@@ -34,6 +45,10 @@ after automation (no user file paths or external lookups):
   changes B's timing or creates duplicate note data. The previous v3 reader rejects
   files with this extension rather than guessing or silently dropping it.
 
-The v1 and v2 fixtures are committed, including a stepped tempo change in v2.
-The Qt app uses the same Qt-free Song, History, clock, render and project codec as the
-reference host. Previewing files is not an edit. Loading a sample is one undo step.
+Committed fixtures cover v1–v4 and v6, including a v3 project written by
+Studio before integration and an actual ten-delay project from the rack.
+The integration test writes v5, reopens it and verifies note properties, routing
+and embedded samples. Previewing a file is not an edit. Loading a WAV is one
+edit and turns off SF2 on that track, preserving the previous bank. Enabling
+SF2 restores the bank with the embedded sample retained as a fallback.
+The older Win32 front end does not play device projects; use AyaoriStudio.

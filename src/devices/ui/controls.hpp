@@ -54,6 +54,7 @@ struct DialSpec {
 
 class Dial final : public QWidget {
 public:
+    bool cancelGesture();
     Dial(int& value, DialSpec spec, Edits, QWidget* parent = nullptr);
     QSize sizeHint() const override { return {110,136}; }
     QSize minimumSizeHint() const override { return {70,97}; }
@@ -67,6 +68,7 @@ private:
     double atStart{};
     double normalized(int x) const;
     int raw(double k) const;
+    bool event(QEvent*) override;
     void set(int);
     void single(int);
     void exact();

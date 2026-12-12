@@ -397,10 +397,15 @@ void Plot::focusOutEvent(QFocusEvent* e) {
     if (drag >= 0) { drag = -1; edit.commit(); }
     QWidget::focusOutEvent(e);
 }
+bool Plot::cancelGesture() {
+    if (drag < 0) return false;
+    drag=-1;
+    setCursor(Qt::OpenHandCursor);
+    edit.cancel();
+    return true;
+}
 void Plot::keyPressEvent(QKeyEvent* e) {
-    if (page == Page::Eq && e->key() == Qt::Key_Escape && drag >= 0) {
-        drag = -1; edit.cancel(); return;
-    }
+    if (e->key()==Qt::Key_Escape && cancelGesture()) return;
     if (page == Page::Eq && selectBand && e->key() >= Qt::Key_1 && e->key() <= Qt::Key_7) {
         selectBand(e->key()-Qt::Key_1); return;
     }

@@ -15,11 +15,19 @@ Use a matte graphite grid, clear bar lines and amber focus. Reserve physical dep
 `-DAYAORI_DESKTOP=ON` selects a Qt Widgets test host; it is not the proposed
 Qt Quick Android client. The widget tree is disposable: clip, placement,
 mix, meter and embedded sample data belong to Song and use one History.
-[Wire versions](desktop/FORMAT.md) reject unsupported device project files.
+[Wire versions](desktop/FORMAT.md) separate Studio-only, devices-only and
+mixed sessions. A bus owns up to 16 serial slots keyed by stable local IDs.
+Instruments are independent of the stereo processor catalog. Bypass skips
+one processor; host Mix blends that slot's input with its processed output.
+A latency-reporting effect cannot be registered without delay compensation.
 Per-machine options, pinned folders and gesture state stay out of the song.
 
-Playback pulls an immutable plan through a single-producer/single-consumer
-mailbox. The UI collects retired objects and replaces unconsumed edits.
+Playback pulls an immutable plan with an audio-thread-owned Player through a
+single-producer/single-consumer mailbox. Both are prepared off the callback.
+Compatible live revisions transfer effect memories by bus, ID and type before
+retiring the old snapshot. Pause retains tails; rewind, loop and explicit
+seeks reset them. The analyzer reads post-insert taps from the player, never a
+parallel dry render. The slot meters use a bounded SPSC queue. The UI collects retired objects and replaces unconsumed edits.
 If a retired plan is awaiting collection the audio side keeps its current
 plan. The Qt stream retains incomplete stereo frames across byte reads.
 The mixer observes bounded analysis blocks; it can drop a display update,

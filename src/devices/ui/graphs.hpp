@@ -18,6 +18,7 @@ QString division(int ticks);
 
 class Plot final : public QWidget {
 public:
+    bool cancelGesture();
     Plot(Page, Song&, View&, Edits, QWidget* parent = nullptr);
     std::function<void(int)> selectBand;
     QSize minimumSizeHint() const override {

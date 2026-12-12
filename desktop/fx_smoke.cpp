@@ -88,6 +88,30 @@ int fxSmoke(const QString& dir){
     const auto ordered=w.song;
     key(w,Qt::Key_Z,Qt::ControlModifier);CHECK(w.song==mixed);
     key(w,Qt::Key_Y,Qt::ControlModifier);CHECK(w.song==ordered);
+    // Slot shortcuts must not invoke global clip duplication, rewind or
+    // leave the mixer. Cancel must stop the current drag, not just redraw it.
+    list->setFocus();
+    key(*list,Qt::Key_D,Qt::ControlModifier);
+    CHECK(fx.count==11 && fx.get<Delay>(11).ms==164 && w.song.tracks==ordered.tracks);
+    key(*list,Qt::Key_Delete);
+    CHECK(fx.count==10 && !fx.find(11));
+    key(w,Qt::Key_Z,Qt::ControlModifier);CHECK(fx.count==11);
+    key(w,Qt::Key_Z,Qt::ControlModifier);CHECK(w.song==ordered);
+    CHECK(rack->selectInsert(10));pump();
+    auto cancel=[&](QWidget* target,QPoint pos){
+        target->setFocus();
+        sendMouse(target,pos,QEvent::MouseButtonPress);
+        sendMouse(target,pos+QPoint(0,20),QEvent::MouseMove);
+        if(w.song==ordered)return false;
+        key(*target,Qt::Key_Escape);
+        sendMouse(target,pos+QPoint(0,30),QEvent::MouseMove);
+        sendMouse(target,pos+QPoint(0,30),QEvent::MouseButtonRelease);
+        return w.song==ordered && w.mode==View::Mixer;
+    };
+    CHECK(!list->bounds(10,InsertList::Mix).isEmpty());
+    CHECK(cancel(list,point(10,InsertList::Mix)));
+    auto* delayKnob=rack->findChild<QWidget*>("delayTime");
+    CHECK(delayKnob && cancel(delayKnob,delayKnob->rect().center()));
     auto project=QDir(dir).absoluteFilePath("Ten-Delays.ayaori");
     CHECK(w.saveAs(project));
     int schema=0;CHECK(readSong(pathOf(project),&schema)==ordered && schema==6);

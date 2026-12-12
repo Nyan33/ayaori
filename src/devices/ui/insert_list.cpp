@@ -209,6 +209,11 @@ void InsertList::mouseMoveEvent(QMouseEvent* e) {
         update();
     }
 }
+bool InsertList::cancelGesture() {
+    if (!held) return false;
+    drop(false);
+    return true;
+}
 void InsertList::drop(bool apply) {
     if (!held) return;
     scroll.stop();
