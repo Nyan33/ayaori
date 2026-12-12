@@ -1,0 +1,53 @@
+name: ARM64 Wine control and Android prerequisites
+on:
+  push:
+    branches: ['experiment/vst3-arm64']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  control:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Record actual runner capabilities, not an Android pass
+        run: |
+          mkdir -p evidence
+          {
+            uname -a
+            id
+            getconf PAGESIZE
+            ls -l /dev/kvm /dev/*binder* /dev/ashmem || true
+            grep -Ei 'binder|ashmem|KVM=' "/boot/config-$(uname -r)" || true
+            modinfo binder_linux || true
+            test ! -d "/lib/modules/$(uname -r)/build" || echo 'kernel headers installed'
+            command -v docker || true
+            command -v qemu-system-aarch64 || true
+          } 2>&1 | tee evidence/kernel.log
+          test "$(uname -m)" = aarch64
+      - name: Fetch the unmodified Windows artifact from run 48925514985
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" \
+            https://api.github.com/repos/Nyan33/ayaori/actions/artifacts/16595062771/zip -o windows.zip
+      - name: Stage verified binaries and Winlator 11.3 files
+        run: |
+          curl -fsSL --retry 3 https://github.com/brunodev85/winlator/releases/download/v11.3.0/Winlator_11.3.apk -o winlator.apk
+          bash experiments/vst3-arm64/stage.sh
+      - name: Linux ARM64 only, separate from Android
+        run: |
+          sudo timeout -k 10 450 unshare --mount --pid --fork --net --mount-proc \
+            bash experiments/vst3-arm64/linux.sh 2>&1 | tee evidence/linux.log
+      - name: Check Windows vs Linux ARM64 guest audio
+        run: bash experiments/vst3-arm64/check.sh linux
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: arm64-control-evidence
+          path: evidence/
+          retention-days: 7
+          if-no-files-found: error
