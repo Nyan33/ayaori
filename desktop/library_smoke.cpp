@@ -5,6 +5,8 @@
 #include "library.hpp"
 #include "smoke_input.hpp"
 #include <QDialog>
+#include <QScrollArea>
+#include <exception>
 #include <QThreadPool>
 #include <QAction>
 #include <QMenu>
@@ -48,15 +50,27 @@ Song copperStudy(){
     return s;
 }
 }
-int librarySmoke(const QString& dir){
+int librarySmoke(const QString& dir) try {
+    auto progress=[](const char* stage){std::puts(stage);std::fflush(stdout);};
     CHECK(!dir.isEmpty()&&QDir().mkpath(dir));
     QTemporaryDir tmp;CHECK(tmp.isValid());
     QDir root(tmp.path());CHECK(root.mkpath("Instruments")&&root.mkpath("Drum kits"));
     const QString plugs=tmp.filePath("Instruments"),samples=tmp.filePath("Drum kits");
     QFile external(plugs+"/Orbit.vst3");
     CHECK(external.open(QIODevice::WriteOnly)&&external.write("not a module")==12);external.close();
+    // Headless CI can clamp a top-level window to a 1024 px work area.
+    // Use the same live, scrollable host as the F9 workflow in that case.
+    QScrollArea viewport;
     Window w(true,tmp.filePath("preferences.json"),tmp.path());
     w.resize(1440,900);w.show();w.activateWindow();QApplication::processEvents();
+    const QSize desktop(1440,900);
+    if(w.size()!=desktop||qEnvironmentVariableIsSet("AYAORI_SMOKE_VIEWPORT")){
+        viewport.resize(960,660);viewport.setWidgetResizable(false);
+        viewport.setWidget(&w);w.resize(desktop);w.show();viewport.show();
+        viewport.activateWindow();w.setFocus();QApplication::processEvents();
+    }
+    CHECK(w.size()==desktop);
+    progress("Library: preferences and folder normalization");
     const auto initial=w.song;const auto builtin=w.library->rowCount();
     auto wait=[](auto condition){
         QElapsedTimer timer;timer.start();
@@ -65,10 +79,13 @@ int librarySmoke(const QString& dir){
     };
     auto configure=[&](int op){
         bool passed=false;
-        QTimer::singleShot(0,&w,[&]{
+        QObject guard;
+        QTimer::singleShot(0,&guard,[&,op]{
             auto* d=qobject_cast<QDialog*>(QApplication::activeModalWidget());if(!d)return;
             auto* page=d->findChild<QWidget*>("librarySettings");
-            d->findChild<QTabWidget*>()->setCurrentWidget(page);
+            auto* tabs=d->findChild<QTabWidget*>();
+            if(!page||!tabs){d->reject();return;}
+            tabs->setCurrentWidget(page);
             auto* lines=page->findChild<QListWidget*>("libraryRoots");
             auto* type=page->findChild<QComboBox*>("sourceType");
             auto* input=page->findChild<QLineEdit*>("rootPath");
@@ -86,7 +103,7 @@ int librarySmoke(const QString& dir){
             }else passed=lines->count()==1;
             if(!op)d->reject();else click("scanRoots");
         });
-        key(w,Qt::Key_Comma,Qt::ControlModifier);w.activateWindow();QApplication::processEvents();
+        key(w,Qt::Key_Comma,Qt::ControlModifier);w.window()->activateWindow();w.setFocus();QApplication::processEvents();
         return passed&&wait([&]{return !w.library->scanning();});
     };
     CHECK(configure(0)&&w.prefs.folders==Folders()&&w.library->revision()==0);
@@ -101,6 +118,7 @@ int librarySmoke(const QString& dir){
     auto* choose=w.browser->findChild<QPushButton*>("catalogApply");
     CHECK(query&&query->isVisible()&&results&&kind&&choose&&results->model()->rowCount()==builtin+1);
     CHECK(w.grab().save(dir+"/library-side.png"));
+    progress("Library: filter, accessibility and keyboard");
     auto scope=[&](QString name){kind->setCurrentIndex(kind->findText(name));};
     scope("Unavailable");CHECK(results->model()->rowCount()==1&&!choose->isEnabled());
     CHECK(results->currentIndex().data(Qt::ToolTipRole).toString().contains("VST3 host unavailable"));
@@ -111,14 +129,17 @@ int librarySmoke(const QString& dir){
     scope("Effects");CHECK(results->model()->rowCount()==int(devices::FxCatalog.size()));
     query->setText("DeLAy ping");CHECK(results->model()->rowCount()==1&&choose->isEnabled());
     key(*query,Qt::Key_Down);CHECK(results->hasFocus());
+    progress("Library: add and undo FX");
     key(*results,Qt::Key_Return);CHECK(w.song.rack.bus[2].first(devices::Fx::Delay));
     w.undo();CHECK(w.song==initial);
     query->setText("nothing that exists");CHECK(!results->model()->rowCount()&&!choose->isEnabled());
     query->clear();scope("All devices");
+    progress("Library: rescan and remove roots");
     CHECK(external.remove()&&configure(3)&&w.library->revision()==2&&w.library->rowCount()==builtin);
     CHECK(configure(2)&&w.library->revision()==3);
     CHECK(w.prefs.folders.paths(Source::Plugins).isEmpty()&&w.prefs==readPreferences(w.settingsPath));
     CHECK(w.song==initial&&!w.history.canUndo());
+    progress("Library: make local WAV and SF2");
     auto kit=Song{};
     kit.tracks[0].clips[0].notes={{kit.nextId++,0,PPQ,36,110}};
     auto hit=compile(kit);hit.frames=Rate/4;
@@ -128,8 +149,11 @@ int librarySmoke(const QString& dir){
     CHECK(sf2.write(reinterpret_cast<const char*>(bytes.data()),qint64(bytes.size()))==qint64(bytes.size()));
     sf2.close();
     auto* refresh=w.browser->findChild<QToolButton*>("refreshCatalog");
+    CHECK(refresh);
+    progress("Library: discover local WAV and SF2");
     refresh->click();
     CHECK(wait([&]{return !w.library->scanning();})&&w.library->rowCount()==builtin+2);
+    progress("Library: mixer and instrument list");
     key(w,Qt::Key_F9);CHECK(w.mode==View::Mixer);
     auto click=[&](QString id){
         auto* button=w.mixer->findChild<QWidget*>(id);
@@ -156,6 +180,7 @@ int librarySmoke(const QString& dir){
     };
     auto& inst=w.song.rack.instruments[1];
     auto& sample=w.song.tracks[1].sample;
+    progress("Library: pick local WAV and SF2");
     CHECK(pick("Kite",true)&&wait([&]{return inst.enabled&&inst.font;}));
     CHECK(inst.font->digest()==devices::SoundFont::parse(bytes)->digest());
     CHECK(pick("Hollow")&&wait([&]{return sample.data&&!inst.enabled;}));
@@ -167,6 +192,7 @@ int librarySmoke(const QString& dir){
     CHECK(sample.data&&pick("Track source")&&!inst.enabled&&!sample.data&&!inst.font);
     CHECK(w.song==initial);
     // Independent pending decodes on different tracks must both finish.
+    progress("Library: concurrent and stale reads");
     auto waveRow=w.library->entry(builtin),bankRow=w.library->entry(builtin+1);
     CHECK(waveRow&&bankRow);
     w.install(*waveRow,0);w.install(*bankRow,2);
@@ -181,6 +207,7 @@ int librarySmoke(const QString& dir){
     CHECK(sf2.remove()&&pick("Kite")&&wait([&]{return w.status->text().startsWith("Cannot load");}));
     CHECK(w.song==initial);
     CHECK(w.saveAs(dir+"/library-test.ayaori"));
+    progress("Kinu: activate, presets and parameter edits");
     CHECK(pick("Kinu")&&inst.kinu&&inst.enabled);
     auto* editor=w.findChild<QDialog*>("kinuEditor");
     CHECK(editor&&editor->isVisible());
@@ -206,15 +233,16 @@ int librarySmoke(const QString& dir){
     CHECK(*std::max_element(std::begin(audio),std::end(audio))>.001f);
     editor->resize(788,530);QApplication::processEvents();
     CHECK(editor->grab().save(dir+"/Kinu-compact.png"));
-    editor->close();w.activateWindow();w.setFocus();QApplication::processEvents();
+    editor->close();w.window()->activateWindow();w.setFocus();QApplication::processEvents();
     CHECK(w.grab().save(dir+"/Kinu-rack.png"));
     CHECK(click("editKinu")&&editor->isVisible()&&inst.kinu->morphA==39);
-    editor->close();w.activateWindow();w.setFocus();QApplication::processEvents();
+    editor->close();w.window()->activateWindow();w.setFocus();QApplication::processEvents();
     CHECK(w.saveAs(dir+"/Kinu.ayaori")&&readSong(pathOf(w.file))==w.song);
     CHECK(click("editKinu")&&editor->isVisible());
     auto* selectParam=editor->findChild<QComboBox*>("kinuTarget");
     auto* add=editor->findChild<QToolButton*>("kinuAutomate");
     CHECK(selectParam&&add);
+    progress("Kinu: automation lanes");
     const int mids[]={92,11,69,10500};
     for(int i=0;i<4;++i){
         selectParam->setCurrentIndex(i);
@@ -226,7 +254,7 @@ int librarySmoke(const QString& dir){
             dialog->findChild<QPushButton*>("add")->click();
             dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
         });
-        add->click();w.activateWindow();w.setFocus();QApplication::processEvents();
+        add->click();w.window()->activateWindow();w.setFocus();QApplication::processEvents();
         CHECK(w.mode==View::Automation&&w.lanes->group==2&&w.lanes->rows()==4);
         CHECK(w.song.value({KinuTargets[i],2},(i+1)*4*PPQ)==mids[i]);
         if(i==3)CHECK(w.grab().save(dir+"/Kinu-automation.png"));
@@ -240,9 +268,10 @@ int librarySmoke(const QString& dir){
     CHECK(erase&&erase->isEnabled());erase->click();
     CHECK(!w.song.find({Param::Cutoff,2})&&editor->findChild<QWidget*>("kinuCutoff")->isEnabled());
     w.undo();CHECK(w.song==automated);
-    editor->close();w.activateWindow();w.setFocus();QApplication::processEvents();
+    editor->close();w.window()->activateWindow();w.setFocus();QApplication::processEvents();
     CHECK(w.saveAs(dir+"/Kinu-automation.ayaori"));auto project=w.file;
     w.load(Song{});w.openFile(project);CHECK(w.song==automated);
+    progress("Kinu: reopen study, playback, export and touch layout");
     const auto study=copperStudy();CHECK(study.valid());
     w.load(study);CHECK(w.saveAs(dir+"/Kinu-Studio.ayaori"));
     auto saved=w.file;w.load(Song{});w.openFile(saved);CHECK(w.song==study);
@@ -290,5 +319,7 @@ int librarySmoke(const QString& dir){
     CHECK(results->isVisible()&&results->sizeHintForRow(0)==44);
     CHECK(w.grab().save(dir+"/library-touch.png"));
     return 0;
+}catch(const std::exception& e){
+    std::fprintf(stderr,"Library workflow exception: %s\n",e.what());return 1;
 }
 } // namespace ui
