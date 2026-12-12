@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "window.hpp"
+#include "browser.hpp"
 #include <QApplication>
 #include <QCloseEvent>
 #include <QFileDialog>
@@ -7,6 +8,7 @@
 #include <QMessageBox>
 #include <QShortcut>
 #include <QSignalBlocker>
+#include <QStandardPaths>
 #include <algorithm>
 #include <cmath>
 
@@ -34,7 +36,9 @@ struct Peak final:Pane {
     }
 };
 }
-Window::Window(bool test):testing(test),sound(test) {
+Window::Window(bool test,QString settingsFile,QString folder):testing(test),settingsPath(settingsFile),sound(test) {
+    if(!testing && settingsPath.isEmpty())
+        settingsPath=QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)+"/preferences.json";
     setMinimumSize(820,520);
     auto top=column(this);
     buildTransport(top);
@@ -43,7 +47,14 @@ Window::Window(bool test):testing(test),sound(test) {
     body->setChildrenCollapsible(false);
     top->addWidget(body,1);
     workspace=new QWidget;
-    body->addWidget(workspace);
+    if(folder.isEmpty()){
+        folder=test?QFileInfo(settingsFile).absolutePath():QStandardPaths::writableLocation(QStandardPaths::MusicLocation);
+        if(!QFileInfo(folder).isDir())folder=test?QDir::tempPath():QDir::homePath();
+    }
+    browser=new Browser(*this,folder);
+    body->addWidget(browser);body->addWidget(workspace);
+    body->setStretchFactor(0,0);body->setStretchFactor(1,1);
+    body->setSizes({235,1200});
     auto stack=column(workspace);
     split=new QSplitter(Qt::Vertical);split->setHandleWidth(5);split->setChildrenCollapsible(false);
     stack->addWidget(split,1);
@@ -64,16 +75,21 @@ Window::Window(bool test):testing(test),sound(test) {
     status->setFixedHeight(21);status->setIndent(11);
     status->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
     status->setStyleSheet("background:#191c20");
-    connect(&pulse,&QTimer::timeout,this,[this]{sound.collect();refresh();});
+    connect(&pulse,&QTimer::timeout,this,[this]{
+        sound.collect();
+        if(sound.playing()||play->isChecked()||level)refresh();
+        else if((level=sound.getPeak())>0)peakDisplay->update();
+    });
     pulse.start(33);
     load(demo());
+    applyPreferences(readPreferences(settingsPath));
     changeView(View::Arrange);
 }
 void Window::buildMenus() {
     menus=new QMenuBar;menus->setNativeMenuBar(false);
     transport->addWidget(menus);menus->setSizePolicy(QSizePolicy::Maximum,QSizePolicy::Preferred);
     fileMenu=menus->addMenu("&File");
-    fileMenu->addAction("&New project",QKeySequence::New,this,[this]{if(discard())load(Song{});});
+    fileMenu->addAction("&New project",QKeySequence::New,this,[this]{if(discard()){Song fresh;fresh.bpm=prefs.initialBpm;load(std::move(fresh));}});
     fileMenu->addAction("&Open…",QKeySequence::Open,this,[this]{openFile();});
     fileMenu->addAction("Open demo",this,[this]{if(discard())load(demo());});
     fileMenu->addSeparator();
@@ -92,11 +108,15 @@ void Window::buildMenus() {
     editMenu->addAction("Delete selected note",QKeySequence::Delete,this,[this]{
         if(roll->isVisible())roll->removeSelected();
     });
+    editMenu->addSeparator();
+    editMenu->addAction("Preferences…",QKeySequence("Ctrl+,"),this,[this]{settings();});
     viewMenu=menus->addMenu("&View");
     QString names[]={"Arrangement","Piano roll","Automation","Mixer"};
     for(int i=0;i<4;i++)viewMenu->addAction(names[i],QKeySequence(Qt::Key_F6+i),this,[this,i]{
         changeView(mode==View(i)?View::Arrange:View(i));
     });
+    viewMenu->addSeparator();
+    viewMenu->addAction("File browser",QKeySequence("Ctrl+B"),this,[this]{toggleBrowser();});
     projectMenu=menus->addMenu("&Project");
     projectMenu->addAction("Tempo automation…",this,[this]{automation(Tempo);});
     projectMenu->addAction("Gain automation…",this,[this]{automation({Param::Gain,track+1});});
@@ -126,13 +146,14 @@ void Window::buildTransport(QBoxLayout* box){
     transport->addSpacing(12);
     auto display=new QWidget;display->setObjectName("timeDisplay");
     display->setStyleSheet("#timeDisplay{background:#191c20; border-radius:4px; border:1px solid #111419;}");
-    display->setFixedHeight(34);auto d=row(display,0,12);d->addSpacing(0);
+    display->setFixedHeight(34);auto d=row(display,0,12);d->setContentsMargins(12,0,12,0);
     time=label(d,"00.00.00",ink,17,true,true);time->setMinimumWidth(90);
     elapsed=label(d,"00:00.000",dim,13,false,true);elapsed->setMinimumWidth(72);
-    d->addSpacing(0);transport->addWidget(display);
+    transport->addWidget(display);
     transport->addSpacing(10);
     tempo=new QSpinBox;tempo->setRange(60,200);tempo->setSuffix(" BPM");
-    tempo->setFont(type(13,true,true));tempo->setFixedWidth(100);
+    tempo->setFont(type(14,true,true));tempo->setFixedWidth(93);
+    tempo->setButtonSymbols(QAbstractSpinBox::NoButtons);tempo->setAlignment(Qt::AlignCenter);
     tempo->setAccessibleName("Tempo");tempo->setToolTip("Song tempo • Right-click for automation");
     tempo->setKeyboardTracking(false);tempo->setObjectName("tempo");
     transport->addWidget(tempo);
@@ -142,6 +163,8 @@ void Window::buildTransport(QBoxLayout* box){
     automationMenu(tempo,Tempo);
     transport->addStretch(1);
     gap(transport,6);
+    browseButton=button(transport,G::Browser,"File browser\tCtrl+B",[this]{toggleBrowser();},39);
+    browseButton->setObjectName("toggleBrowser");browseButton->setCheckable(true);
     const G icons[]={G::Arrange,G::Piano,G::Automation,G::Mixer};
     for(int i=0;i<4;i++){
         auto a=viewMenu->actions().at(i);
@@ -166,7 +189,7 @@ void Window::buildTools(QBoxLayout* box){
     rubber=button(tools,G::Erase,"Erase notes",[this]{roll->erase=true;sync();});
     pencil->setCheckable(true);rubber->setCheckable(true);
     gap(tools);
-    auto snap=new QComboBox;snap->setAccessibleName("Snap interval");
+    auto snap=gridSnap=new QComboBox;snap->setAccessibleName("Snap interval");
     snap->setToolTip("Snap new notes to grid");snap->addItems({"1/16","1/8","1/4","1/2"});
     tools->addWidget(snap);
     connect(snap,&QComboBox::activated,this,[this](int i){roll->step=1<<i;roll->update();});
@@ -188,8 +211,13 @@ void Window::resizeEvent(QResizeEvent*) {
     undoButton->setVisible(width()>=960);
     redoButton->setVisible(width()>=960);
 }
+void Window::toggleBrowser(){
+    auto& show=browserOpen[int(mode)];show=!show;
+    browser->setVisible(show);browseButton->setChecked(show);
+}
 void Window::changeView(View v) {
     mode=v;
+    browser->setVisible(browserOpen[int(v)]);browseButton->setChecked(browserOpen[int(v)]);
     split->setVisible(v==View::Arrange||v==View::Piano);
     arrange->setVisible(v==View::Arrange);
     lanes->setVisible(v==View::Automation);
@@ -217,7 +245,7 @@ void Window::togglePlay() {
     refresh();
 }
 void Window::preview(int pitch,int velocity) {
-    if(!sound.audition(track,pitch,velocity))
+    if(prefs.audition && !sound.audition(track,pitch,velocity))
         status->setText("No compatible 48 kHz stereo output for preview.");
 }
 void Window::refresh() {
@@ -261,9 +289,10 @@ void Window::sync(){
 void Window::publish(bool keepTime){
     int t=keepTime?tick():0;
     auto plan=compile(song);
+    bool retimed=clock.bpm!=plan.clock.bpm||clock.boundaries!=plan.clock.boundaries;
     clock=plan.clock;
     sound.publish(std::move(plan));
-    if(!keepTime || sound.position()!=clock.frame(t))sound.seek(clock.frame(t));
+    if(!keepTime || retimed)sound.seek(clock.frame(t));
     sync();
 }
 bool Window::commit(const Song& before) {

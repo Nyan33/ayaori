@@ -10,11 +10,22 @@ namespace ui {
 using namespace ayaori;
 Sound::Sound(bool test):testing(test){open(QIODevice::ReadOnly|QIODevice::Unbuffered);}
 Sound::~Sound(){if(sink)sink->stop();sink.reset();close();}
+bool Sound::configure(QByteArray device,int frames){
+    if(device==outputId && frames==bufferFrames)return false;
+    pause();stopPreview();note.store(-2);
+    if(sink){sink->stop();sink.reset();}
+    outputId=std::move(device);bufferFrames=frames;return true;
+}
 bool Sound::openOutput(){
     if(testing)return true;
     if(sink && sink->state()!=QAudio::StoppedState)return true;
     if(sink){sink->stop();sink.reset();}
     auto device=QMediaDevices::defaultAudioOutput();
+    if(!outputId.isEmpty()){
+        device=QAudioDevice{};
+        for(const auto& candidate:QMediaDevices::audioOutputs())
+            if(candidate.id()==outputId){device=candidate;break;}
+    }
     if(device.isNull())return false;
     QAudioFormat f;
     f.setSampleRate(Rate);f.setChannelCount(2);f.setSampleFormat(QAudioFormat::Int16);
@@ -22,7 +33,7 @@ bool Sound::openOutput(){
     if(!device.isFormatSupported(f))return false;
     floating=f.sampleFormat()==QAudioFormat::Float;
     sink=std::make_unique<QAudioSink>(device,f);
-    sink->setBufferSize(f.bytesForFrames(1024));
+    sink->setBufferSize(f.bytesForFrames(bufferFrames));
     sink->start(this);
     if(sink->state()==QAudio::StoppedState){sink.reset();return false;}
     return true;
@@ -31,6 +42,12 @@ bool Sound::start(){if(!openOutput())return false;running.store(true);return tru
 bool Sound::audition(int track,int pitch,int velocity){
     if(!openOutput())return false;
     note.store((track<<16)|(pitch<<8)|velocity);return true;
+}
+bool Sound::previewSample(SamplePtr sample) {
+    if(!sample || !sample->valid() || !openOutput())return false;
+    previews.publish({std::move(sample),++nextSerial});
+    previewFrame.store(0);previewOn.store(true);
+    return true;
 }
 void Sound::pull(float* out,int frames) noexcept {
     const auto* plan=plans.acquire();
@@ -50,6 +67,18 @@ void Sound::pull(float* out,int frames) noexcept {
     if(voice>=0){
         ayaori::audition(voice>>16,(voice>>8)&255,voice&255,age,frames,out);
         if((age+=frames)>=Rate/5)voice=-1;
+    }
+    auto preview=previews.acquire();
+    if(preview && previewOn.load()){
+        if(currentSerial!=preview->serial){currentSerial=preview->serial;previewAge=0;}
+        auto& sample=*preview->sample;
+        for(int i=0;i<frames;++i){
+            double source=double(previewAge++)*sample.rate/Rate;
+            if(source>=sample.frames()){stopPreview();break;}
+            out[2*i]+=sample.at(source,0)*.62f;
+            out[2*i+1]+=sample.at(source,1)*.62f;
+        }
+        if(previewOn.load())previewFrame.store(previewAge);
     }
     float top=0.f;
     for(int i=0;i<frames*2;++i)top=std::max(top,std::abs(out[i]));

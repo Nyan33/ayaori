@@ -2,6 +2,7 @@
 #pragma once
 #include "controls.hpp"
 #include "sound.hpp"
+#include "preferences.hpp"
 #include "project.hpp"
 #include <QComboBox>
 #include <QMenuBar>
@@ -14,6 +15,7 @@ namespace ui {
 using namespace ayaori;
 enum class View {Arrange,Piano,Automation,Mixer};
 struct Window;
+struct Browser;
 
 struct Pane:QWidget {
     Window& w;
@@ -57,8 +59,10 @@ struct Mixer:Pane {
     std::array<QSliderType*,3> faders;
 };
 struct Window final:QWidget {
-    explicit Window(bool test=false);
+    explicit Window(bool test=false,QString settingsFile={},QString folder={});
     bool testing;
+    Preferences prefs;
+    QString settingsPath;
     History history;
     Song saved;
     Song& song=history.song;
@@ -79,17 +83,23 @@ struct Window final:QWidget {
     Button *play,*loop,*expand,*pencil,*rubber,*ghost,*undoButton,*redoButton,*copy;
     Button* views[4];
     QSpinBox* tempo;
-    QComboBox* clips;
-    QLabel *time,*elapsed,*status,*values;
+    QComboBox *clips,*gridSnap;
+    QLabel *time,*elapsed,*status=nullptr,*values;
+    Browser* browser;
+    Button* browseButton;
+    bool browserOpen[4]={true,false,false,false};
     QTimer pulse;
     QWidget* peakDisplay;
     int level=0;
     QAction *undoAction,*redoAction;
     bool compact=false;
+    void applyPreferences(const Preferences&);
+    void settings();
     void buildMenus();
     void buildTransport(QBoxLayout*);
     void buildTools(QBoxLayout*);
     void changeView(View);
+    void toggleBrowser();
     void select(int track,int slot);
     Clip& clip(){return song.tracks[track].clips[slot];}
     int tick() const{return clock.tick(sound.position());}

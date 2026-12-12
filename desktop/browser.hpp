@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include "controls.hpp"
+#include "samples.hpp"
+#include <QComboBox>
+#include <QFileSystemModel>
+#include <QLineEdit>
+#include <QSortFilterProxyModel>
+#include <QTreeView>
+
+namespace ui {
+struct Window;
+struct Browser final : QWidget {
+    Window& w;
+    QFileSystemModel* fs;
+    QSortFilterProxyModel* filtered;
+    QTreeView* view;
+    QLineEdit* search;
+    QComboBox* locations;
+    QVBoxLayout* box;
+    Button *favorite,*back,*up;
+    QLabel* count;
+    QWidget *audition,*wave;
+    QLabel *sampleName,*info;
+    Button *listen,*autoListen;
+    ayaori::SamplePtr sample;
+    unsigned sequence=0;
+    QString selection;
+    void choose(const QModelIndex& idx);
+    void play();
+    void syncPreview();
+    void hideEvent(QHideEvent*) override;
+    QString current;
+    QStringList recent,stars;
+    explicit Browser(Window& owner,const QString& path);
+    void browse(QString path,bool remember=true);
+    void setFavorite();
+    void refreshLocations();
+    void updateCount();
+    QString fileAt(const QModelIndex& idx) const;
+    void activate(QModelIndex idx);
+};
+}

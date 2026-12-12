@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "engine.hpp"
+#include "samples.hpp"
 #include <QIODevice>
 #include <QAudioSink>
 #include <atomic>
@@ -32,8 +33,16 @@ public:
 };
 class Sound final : public QIODevice {
     Mailbox<ayaori::Plan> plans;
+    struct Preview {ayaori::SamplePtr sample; unsigned serial;};
+    Mailbox<Preview> previews;
+    unsigned nextSerial=0,currentSerial=0;
+    int previewAge=0;
+    std::atomic<int> previewFrame{-1};
+    std::atomic<bool> previewOn{};
     std::unique_ptr<QAudioSink> sink;
     bool testing=false, floating=false;
+    QByteArray outputId;
+    int bufferFrames=1024;
     std::atomic<int> seekTo{-1},cursor{0},note{-1},peak{0};
     std::atomic<bool> running{},repeat{true};
     int voice=-1,age=0;
@@ -45,7 +54,7 @@ public:
     bool isSequential() const override{return true;}
     qint64 bytesAvailable() const override{return 8192+QIODevice::bytesAvailable();}
     void publish(ayaori::Plan plan){plans.publish(std::move(plan));}
-    void collect(){plans.collect();}
+    void collect(){plans.collect();previews.collect();}
     void seek(int frame){seekTo.store(frame);}
     int position() const {auto at=seekTo.load();return at<0?cursor.load():at;}
     bool looping() const{return repeat.load();}
@@ -53,10 +62,16 @@ public:
     void loop(bool state){repeat.store(state);}
     int getPeak(){return peak.exchange(0);}
     bool start();
+    bool previewSample(ayaori::SamplePtr sample);
+    void stopPreview(){previewOn.store(false);previewFrame.store(-1);}
+    bool previewing() const{return previewOn.load();}
+    int previewPosition() const{return previewFrame.load();}
     void pause(){running.store(false);}
-    void stop(){pause();seek(0);note.store(-2);}
+    void stop(){pause();stopPreview();seek(0);note.store(-2);}
     bool audition(int track,int pitch,int velocity);
     bool openOutput();
+    bool configure(QByteArray device,int frames);
+    int requestedBuffer() const{return bufferFrames;}
     void pull(float* stereo,int frames) noexcept;
 };
 }
