@@ -7,7 +7,7 @@ uid=$1
 box=$3
 who() {
     echo "$1 PID=$2"
-    grep -E '^(Uid|CapEff):' "/proc/$2/status"
+    grep -E '^(Uid|Gid|CapEff):' "/proc/$2/status"
     if [ "$1" != launcher ]; then tr '\000' ' ' < "/proc/$2/cmdline"; echo; fi
     grep -Eq "^Uid:[[:space:]]+$uid[[:space:]]+$uid[[:space:]]+$uid[[:space:]]+$uid$" "/proc/$2/status" || exit 1
     grep -Eq '^CapEff:[[:space:]]+0+$' "/proc/$2/status"
@@ -62,21 +62,53 @@ if [ "$worker" = editor.exe ]; then
     xpid=$!
     trap 'kill "$xpid" 2>/dev/null || true' EXIT
     "$native/libayaorix11probe.so" || { cat "$prefix/xserver.log"; exit 1; }
-    echo "server PID=$xpid"
-    grep -E '^(Uid|CapEff):' "/proc/$xpid/status"
-    grep -Eq '^CapEff:[[:space:]]+0+$' "/proc/$xpid/status"
+    who server "$xpid"
     cat "$prefix/xserver.log"
     set -- "DISPLAY=:0" "XAUTHORITY=$XAUTHORITY" "LD_LIBRARY_PATH=$LD_LIBRARY_PATH" \
         "BOX64_LD_LIBRARY_PATH=$prefix/guestlibs" "FONTCONFIG_FILE=$prefix/etc/ayaori-fonts.conf"
 fi
 # Installed APK paths include '='. Give toybox a literal command first
 # so it cannot consume a randomized native path as another NAME=VALUE.
-/system/bin/toybox env -i HOME="$r/home/xuser" USER=xuser TMPDIR="$r/tmp" \
+set -- /system/bin/toybox env -i HOME="$r/home/xuser" USER=xuser TMPDIR="$r/tmp" \
     PATH="$r/opt/wine/bin:$r/usr/bin:/system/bin" PREFIX="$r/usr" \
     PROTON_NO_NTSYNC=1 WINE_NO_DUPLICATE_EXPLORER=1 \
     BOX64_LOG=0 BOX64_NOBANNER=1 BOX64_DYNAREC=1 WINEPREFIX="$wineprefix" WINEARCH=win64 \
-    WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree,mshtml=' WINEDEBUG=fixme-all \
-    "$@" /system/bin/sh -c 'exec "$@"' launch "$box" "$r/opt/wine/bin/wine" "$w\\$worker" \
+    WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree,mshtml=' \
+    "$@"
+if [ "$worker" = editor.exe ]; then
+    # Box64/Wine can run in this APK, but Wine's own CreateProcess
+    # failed to spawn explorer.exe. Start the unmodified Wine desktop
+    # directly, using the same interpreter, UID, private X server and prefix.
+    cmp "$wineprefix/drive_c/windows/system32/explorer.exe" \
+        "$r/opt/wine/lib/wine/x86_64-windows/explorer.exe"
+    sha256sum "$wineprefix/drive_c/windows/system32/explorer.exe" "$native/libfontconfig.so"
+    desklog="$prefix/desktop.log"
+    "$@" WINEDEBUG=fixme-all,+explorer /system/bin/sh -c 'exec "$@"' launch \
+        "$box" "$r/opt/wine/bin/wine" 'C:\windows\system32\explorer.exe' \
+        '/desktop=Default,640x480,x11' </dev/null >"$desklog" 2>&1 &
+    desktop=$!
+    trap 'kill "$desktop" 2>/dev/null || true; kill "$xpid" 2>/dev/null || true' EXIT
+    sleep 1
+    who desktop "$desktop" || { tail -30 "$desklog"; exit 1; }
+    count=0
+    while [ "$count" -lt 240 ]; do
+        if grep -Fq 'desktop message loop starting' "$desklog"; then
+            echo "WINE_DESKTOP_READY"
+            break
+        fi
+        if ! kill -0 "$desktop" 2>/dev/null; then
+            echo "WINE_DESKTOP_EXIT"
+            tail -30 "$desklog"
+            exit 1
+        fi
+        count=$((count+1))
+        sleep 2
+    done
+    # Only the actual VST's visible response to the Android tap can pass.
+    # A missing optional trace is not proof of failure; try the editor too.
+    tail -30 "$desklog"
+fi
+"$@" WINEDEBUG=fixme-all /system/bin/sh -c 'exec "$@"' launch "$box" "$r/opt/wine/bin/wine" "$w\\$worker" \
     "$w\\note-expression-synth.vst3" $args <&4 >&3 &
 pid=$!
 sleep 0.04

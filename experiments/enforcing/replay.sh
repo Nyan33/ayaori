@@ -135,6 +135,8 @@ else
     grep -F 'TRACK_END played=' evidence/launch.log | grep -F "sha256=$(tr -d '\r\n' < workers/stream.sha256)"
     echo "STREAM_AND_TRACK_OK"
 fi
+grep -F 'server PID=' evidence/editor.log
+grep -F 'desktop PID=' evidence/editor.log
 grep -F 'box PID=' evidence/editor.log
 grep -F 'SELinux context: u:r:untrusted_app:' evidence/editor.log
 while IFS= read -r line; do grep -Fx "$line" evidence/editor.log; done < evidence/workers.sha256

@@ -47,6 +47,10 @@ def stage_deps(out, queue, base, xcb, native=False):
 paths=[(root/'build-xvfb/hw/vfb/Xvfb',NAMES['Xvfb']),
        (root/'libayaorix11probe.so','libayaorix11probe.so')]
 paths += [(a/'bin'/n,NAMES[n]) for n in ('xkbcomp',)]
+# Box64's stock fontconfig wrapper asks Android for this native library.
+# Include its signed ARM64 dependency closure rather than relying solely on
+# emulated x86-64 fontconfig's unavailable glibc-compatible symbol.
+paths += [(a/'lib/libfontconfig.so','libfontconfig.so')]
 host = stage/'lib/arm64-v8a'
 n = stage_deps(host,deque(paths),a,root/'build-xcb-aarch64/src/.libs/libxcb.so',native=True)
 print('native ARM64:',n)

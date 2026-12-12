@@ -64,3 +64,10 @@ after a tap. It does not import images from the Windows test. The tap travels
 from Android input through the viewport to the private X11 server via XTEST,
 and only a real change in the VST3 callback, parameter getter and visual
 checkbox counts as success. The window and audio are exercised separately.
+
+The stock Wine [Explorer desktop](https://github.com/GameNative/proton-wine/blob/a6ff158bac0451eb0b9963c3294e5c9ad13e616d/programs/explorer/desktop.c#L1307-L1416)
+and editor run separately under the same signed interpreter and app identity.
+The initial probe could map and click an X11 test window but Wine could
+not start its own desktop. No launcher hooks or policy changes are used.
+The native Fontconfig library is part of the signed APK dependency set;
+its source archive is already pinned in packages.lock.
