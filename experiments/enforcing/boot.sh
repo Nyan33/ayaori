@@ -3,22 +3,30 @@
 set -euo pipefail
 mkdir -p evidence
 uname -a
-test "$(uname -m)" = arm64
+test "$(uname -m)" = aarch64
 export ANDROID_HOME="$RUNNER_TEMP/ayaori-sdk" ANDROID_AVD_HOME="$RUNNER_TEMP/ayaori-avds"
 export ANDROID_SDK_ROOT="$ANDROID_HOME" ANDROID_EMULATOR_HOME="$RUNNER_TEMP/ayaori-emu"
-export ANDROID_SERIAL=emulator-5576
+export ANDROID_SERIAL=emulator-5576 QT_QPA_PLATFORM=offscreen
 img=system-images/android-33/default
 avd="$ANDROID_AVD_HOME/Proof.avd"
 mkdir -p "$avd" "$ANDROID_EMULATOR_HOME" "$ANDROID_HOME/$img"
 get() {
     curl -fsSL --retry 3 "https://dl.google.com/android/repository/$1" -o pkg.zip
-    echo "$2  pkg.zip" | shasum -a 1 -c -
+    echo "$2  pkg.zip" | sha1sum -c -
     unzip -qo pkg.zip -d "$3"
     rm pkg.zip
 }
-# Hashes from Google's repository2-4.xml and sys-img/android/sys-img2-4.xml.
-get platform-tools_r37.0.4-darwin.zip d3a7b6bec229a1f6d4a820ca5b22eefbafdeb08f "$ANDROID_HOME"
-get emulator-darwin_aarch64-16970787.zip 3ec739595d44092e835f006d806dd380bc8d6dd7 "$ANDROID_HOME"
+# The standalone Linux ARM64 host binary is not published by Google.
+# Its public release digest matches Microsoft's independent Android tester notes.
+release=v2.12.0-19097-g85fa07f04ef
+asset=sdk-repo-linux_aarch64-emulator-standalone-0.zip
+curl -fsSL --retry 3 "https://github.com/Changqing-JING/android-emulator-aarch64-linux/releases/download/$release/$asset" -o emu.zip
+echo "67ce4f576687b067d9b36668405b86b9749745d67d31037616aac12c49c63a65  emu.zip" | sha256sum -c -
+unzip -qo emu.zip -d "$ANDROID_HOME"
+rm emu.zip
+sudo apt-get update -qq
+sudo apt-get install -y --no-install-recommends adb libpcre2-16-0 libpulse0 libnss3 libxkbcommon0
+# No repository or Actions credentials are supplied to the emulator process.
 get sys-img/android/arm64-v8a-33_r02.zip 69883e92b77f8705af135ee86e1d87589f8f113e "$ANDROID_HOME/$img"
 export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
 echo "path=$avd" > "$ANDROID_AVD_HOME/Proof.ini"
@@ -34,7 +42,7 @@ hw.lcd.height=800
 hw.lcd.density=240
 hw.keyboard=yes
 hw.gpu.enabled=yes
-hw.gpu.mode=swiftshader
+hw.gpu.mode=swiftshader_indirect
 disk.dataPartition.size=3G
 image.sysdir.1=$img/arm64-v8a/
 tag.id=default
@@ -43,7 +51,7 @@ target=android-33
 INI
 emulator -version
 emulator -list-avds
-sysctl kern.hv_support || true
+ls -l /dev/kvm || true
 accel=off
 if emulator -accel-check > evidence/accel.log 2>&1 && tr '\n' ' ' < evidence/accel.log | grep -Eq 'accel:[[:space:]]*0([[:space:]]|$)'; then
     accel=auto
@@ -54,7 +62,7 @@ cat evidence/accel.log
 echo "acceleration=$accel"
 adb start-server
 emulator -avd Proof -port 5576 -accel "$accel" -no-window -no-snapshot \
-    -no-audio -no-boot-anim -no-metrics -gpu swiftshader -show-kernel > emulator.log 2>&1 &
+    -no-audio -no-boot-anim -no-metrics -gpu swiftshader_indirect -show-kernel > emulator.log 2>&1 &
 pid=$!
 cleanup() {
     tail -120 emulator.log > evidence/boot.log

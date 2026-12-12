@@ -1,13 +1,13 @@
-name: Stock ARM64 Android SELinux check
+name: Stock ARM64 Android SELinux check (Linux)
 on:
   push:
-    branches: ['experiment/vst3-enforcing']
+    branches: ['experiment/vst3-enforcing-linux']
 permissions:
   contents: read
 jobs:
   stock:
-    runs-on: macos-15
-    timeout-minutes: 23
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 26
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
