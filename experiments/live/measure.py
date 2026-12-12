@@ -27,7 +27,7 @@ def spectral_power(samples, hz):
     return max(0.0, a*a + b*b - c*a*b)
 
 
-def classify(samples):
+def classify(samples, chord=False):
     low, high = min(samples), max(samples)
     peak = max(-low, high)
     if peak <= QUIET_PEAK:
@@ -40,6 +40,16 @@ def classify(samples):
     if energy < WINDOW * 45**2:
         return '?', peak, 0.0
     power = [spectral_power(xs, f) for f in TARGET]
+    if chord:
+        # Dexed 1.1.1 default patch: C4+G4 before Mono Mode. Neither
+        # a louder C4 nor a single G4 can satisfy the two-voice gate.
+        # Keep the original absolute energy, pitch and silence limits.
+        balanced = min(power) >= .5*max(power)
+        coherence = 2*min(power)/(energy*WINDOW)
+        if balanced and coherence >= .25 and all(
+                abs(max(range(-7,8), key=lambda k: spectral_power(xs, hz+4*k))) <= 2
+                for hz in TARGET):
+            return 'P', peak, round(coherence,4)
     note = max(range(2), key=power.__getitem__)
     # Verify an absolute-coherent signal and separate both candidates. Weak
     # unrelated sounds or dropouts must not count as recognized notes.
@@ -62,7 +72,7 @@ def groups(labels, value):
 
 
 def max_quiet(labels):
-    return max(map(len, ''.join(labels).replace('C', ' ').replace('G', ' ').replace('?', ' ').split()), default=0)
+    return max(map(len, ''.join(labels).replace('P', ' ').replace('C', ' ').replace('G', ' ').replace('?', ' ').split()), default=0)
 
 
 def cut(path, raw, start, end):
@@ -73,7 +83,10 @@ def cut(path, raw, start, end):
             w.writeframesraw(f.read(CHUNK))
 
 
-def measure(raw, output):
+def measure(raw, output, chord=False):
+    first,second = ('P','C') if chord else ('C','G')
+    names = ('C4+G4','C4') if chord else ('C4','G4')
+    frequencies = (TARGET,TARGET[0]) if chord else TARGET
     labels, peaks, coherence = [], [], []
     with raw.open('rb') as f:
         # QEMU finalizes RIFF sizes on shutdown. Inspect the live file under
@@ -100,7 +113,7 @@ def measure(raw, output):
             pcm.frombytes(data)
             if sys.byteorder != 'little':
                 pcm.byteswap()
-            lbl, pk, coh = classify(pcm)
+            lbl, pk, coh = classify(pcm, chord)
             labels.append(lbl)
             peaks.append(pk)
             coherence.append(coh)
@@ -108,13 +121,13 @@ def measure(raw, output):
         'input': 'host-side QEMU virtual sound card output (not a guest WAV)',
         'channels': CHANNELS, 'sample_rate_hz': RATE, 'window_frames': WINDOW,
         'capture_duration_s': round(len(labels)*WINDOW/RATE, 3),
-        'peak_s16': max(peaks, default=0), 'window_counts': {x: labels.count(x) for x in '-?CG'},
+        'peak_s16': max(peaks, default=0), 'window_counts': {x: labels.count(x) for x in ('-?CGP' if chord else '-?CG')},
         'verified': False,
     }
-    cg, gg = groups(labels, 'C'), groups(labels, 'G')
+    cg, gg = groups(labels, first), groups(labels, second)
     sep = [0, 0, 0]
     phrase = None
-    if len(cg)==len(gg)==1:
+    if len(cg)==len(gg)==1 and (not chord or not groups(labels,'G')):
         c, g = cg[0], gg[0]
         if c[-1] < g[0]:
             a,b,c0,d = c[0],c[-1],g[0],g[-1]
@@ -130,7 +143,7 @@ def measure(raw, output):
              'recognized_ms': round(len(hits)*WINDOW*1000/RATE),
              'quiet_windows_during_tone': labels[hits[0]:hits[-1]+1].count('-'),
              'median_coherence': sorted(coherence[i] for i in hits)[len(hits)//2]}
-            for note, f, hits in zip(('C4','G4'), TARGET, phrase)]
+            for note, f, hits in zip(names, frequencies, phrase)]
         report['verified'] = min(sep) >= MIN_QUIET and max(
             peaks[phrase[0][0]:phrase[1][-1]+1], default=0
         ) < 32767
@@ -141,7 +154,7 @@ def measure(raw, output):
             cut(output/'android-output.wav', raw, max(0,phrase[0][0]-pad),
                 min(len(labels),phrase[1][-1]+pad+1))
         else:
-            for n, hits in zip(('C4','G4'),phrase):
+            for n, hits in zip(names,phrase):
                 end = min(len(labels),hits[-1]+pad+1,hits[0]+(RATE//WINDOW)*30)
                 cut(output/f'android-output-{n}.wav', raw, max(0,hits[0]-pad),end)
     elif os.environ.get("DEXED")=="true" and labels and len(labels)*WINDOW<=RATE*30:
@@ -152,10 +165,11 @@ def measure(raw, output):
     (output/'android-audio.json').write_text(evidence)
     print(evidence,end='')
     if not report['verified']:
-        raise SystemExit('Missing ordered C4/G4, clean gaps or sufficient audible output')
+        raise SystemExit(f'Missing ordered {names}, clean gaps or sufficient audible output')
 
 
 if __name__ == '__main__':
     if len(sys.argv) != 3:
         raise SystemExit('measure.py monitor.pcm evidence-dir')
-    measure(Path(sys.argv[1]), Path(sys.argv[2]))
+    paired = os.environ.get("DEXED_WINDOW")=="true" and os.environ.get("INTEGRATED")=="true"
+    measure(Path(sys.argv[1]), Path(sys.argv[2]), paired)

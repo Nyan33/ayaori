@@ -253,3 +253,24 @@ the window without audio.
 Keep signed runtimes and third-party executables private. The entry
 point is a fixed QA activity in a clean virtual device, not a Play Store
 package, an arbitrary plug-in browser, or a hardware performance claim.
+
+
+### Same-component Dexed control
+
+Use the independent [android dexed] [dexed window] [android live] profile
+(no [android gui] or [android recovery]). Dexed uses a GDI path, not the
+sample's Direct2D path. Windows and Wine compare a no-edit control with
+the real JUCE **Mono Mode** switch. To run these controls without an AVD:
+
+    python experiments/live/integrated.py <path>/editor.exe <path>/Dexed.vst3 --dexed --mode control
+    python experiments/live/integrated.py <path>/editor.exe <path>/Dexed.vst3 --dexed --mode edit
+
+The host obtains the switch's ID from the controller. In this profile both
+N commands play the **same C4+G4 dyad**; no note expression is sent.
+The no-edit control must retain both voices. A real switch must leave only
+C4 on the second attack (the lower pitch wins in this version of Dexed).
+The Android lab applies a fixed 3× output trim, not 4×: the chord has
+greater peak amplitude. Both reject clipping. The QEMU monitor requires
+two simultaneous, frequency-matched fundamentals with comparable power,
+then C4 alone, separated by quiet windows. A desktop control is not
+evidence of Android playback or touch.

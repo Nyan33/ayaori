@@ -5,46 +5,19 @@
 #include "live_bus.h"
 #include <filesystem>
 #include <memory>
-#ifdef _WIN32
-#include <windows.h>
-#else
-#include <unistd.h>
-#endif
+#include "reply_pipe.h"
 
 using namespace Steinberg;
 using namespace Steinberg::Vst;
 namespace fs = std::filesystem;
 using ayaori::probe::require;
 
-// Some third-party instruments print an ASCII banner during initialization.
-// Reserve a private stream before loading the module. Route library stdout
-// to the diagnostic channel, including a separate Windows CRT if present.
-static std::FILE* reserveReplies() {
-#ifdef _WIN32
-    int copy = _dup(_fileno(stdout));
-    require(copy>=0,"duplicate reply pipe");
-    auto* out = _fdopen(copy,"wb");
-    if (!out) { _close(copy); throw std::runtime_error("open reply pipe"); }
-    const bool ok = _dup2(_fileno(stderr),_fileno(stdout))==0 &&
-        SetStdHandle(STD_OUTPUT_HANDLE,reinterpret_cast<HANDLE>(_get_osfhandle(_fileno(stderr))));
-#else
-    int copy = dup(fileno(stdout));
-    require(copy>=0,"duplicate reply pipe");
-    auto* out = fdopen(copy,"wb");
-    if (!out) { close(copy); throw std::runtime_error("open reply pipe"); }
-    const bool ok = dup2(fileno(stderr),fileno(stdout))>=0;
-#endif
-    if (!ok) { std::fclose(out); throw std::runtime_error("redirect plug-in output"); }
-    return out;
-}
-
 int main(int argc,char** argv) try {
     ayaori::probe::binaryPipes();
     const bool control = argc==3 && std::string(argv[2])=="--expression-control";
     const bool dexed = argc==3 && std::string(argv[2])=="--dexed";
     require(argc==2 || control || dexed,"usage: stream plugin.vst3 [--expression-control|--dexed]");
-    struct CloseFile { void operator()(std::FILE* f) const { std::fclose(f); } };
-    std::unique_ptr<std::FILE,CloseFile> replies(dexed?reserveReplies():nullptr);
+    ayaori::probe::ReplyFile replies(dexed?ayaori::probe::reserveReplies():nullptr);
     auto context=owned(new HostApplication);
     std::string error;
     auto module=VST3::Hosting::Module::create(fs::absolute(argv[1]).u8string(),error);
@@ -69,7 +42,8 @@ int main(int argc,char** argv) try {
             ~Terminate() { c->terminate(); }
         } lifecycle{component.get()};
         using ayaori::probe::Instrument;
-        ayaori::probe::LiveBus bus(*component.get(),dexed?Instrument::Dexed:Instrument::NoteExpressionSynth);
+        ayaori::probe::LiveBus bus(*component.get(),dexed?Instrument::Dexed:Instrument::NoteExpressionSynth,
+                                    control?ayaori::probe::bypassSNA:kNoParamId);
         bus.configure();
         // Negative control: no editor exists to change the tuning bypass,
         // so both identical notes must sound like C4, never C4 then G4.

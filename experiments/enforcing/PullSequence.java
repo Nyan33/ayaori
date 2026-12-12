@@ -35,7 +35,7 @@ final class PullSequence {
         boolean transition=false;
         if(integrated) {
             int value=in.readUnsignedByte();
-            if(value>1 || (changed && value!=1)) throw new IOException("invalid bypass at "+index);
+            if(value>1 || (changed && value!=1)) throw new IOException("invalid switch at "+index);
             if(value==1 && !changed) {
                 if(index<14 || index+28>4095) throw new IOException("gesture out of range at "+index);
                 transition=changed=true;

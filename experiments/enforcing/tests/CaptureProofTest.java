@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package dev.ayaoriqa;
 
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
 import java.io.File;
 import javax.imageio.ImageIO;
@@ -12,6 +14,20 @@ public final class CaptureProofTest {
             throw new AssertionError("invalid compositor proof accepted");
         } catch(IllegalStateException expected) { /* Required rejection */ }
     }
+    // Offline projection of real desktop captures. This only tests
+    // the comparator at AVD scale, never counts as Android evidence.
+    private static BufferedImage project(BufferedImage source,Xwd.Viewport viewport) {
+        BufferedImage result=new BufferedImage(480,800,BufferedImage.TYPE_INT_RGB);
+        Graphics2D g=result.createGraphics();
+        try {
+            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION,RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            g.translate(viewport.left,viewport.top);
+            g.scale(viewport.scale,viewport.scale);
+            g.drawImage(source,11,37,null);
+        } finally { g.dispose(); }
+        return result;
+    }
+
     public static void main(String[] args) throws Exception {
         BufferedImage a=new BufferedImage(480,800,BufferedImage.TYPE_INT_RGB);
         BufferedImage b=new BufferedImage(480,800,BufferedImage.TYPE_INT_RGB);
@@ -30,7 +46,13 @@ public final class CaptureProofTest {
         if(args.length==1) {
             BufferedImage before=ImageIO.read(new File(args[0],"editor-before.bmp"));
             BufferedImage after=ImageIO.read(new File(args[0],"editor-after.bmp"));
-            System.out.println("Desktop fixture, changedPixels="+CaptureProof.check(before,after,25,318));
+            boolean dexed=before.getWidth()==866;
+            Xwd screen=dexed?Xwd.DEXED:Xwd.SYNTH;
+            Xwd.Viewport viewport=screen.new Viewport(480,800);
+            int x=viewport.viewX(dexed?286:36),y=viewport.viewY(dexed?551:355);
+            BufferedImage first=project(before,viewport),second=project(after,viewport);
+            int changed=CaptureProof.check(first,second,x,y);
+            System.out.println("Projected desktop test, x="+x+" y="+y+" changedPixels="+changed);
         }
         System.out.println("CaptureProof accepted localized paint and rejected unrelated frames");
     }

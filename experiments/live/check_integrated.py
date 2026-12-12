@@ -19,13 +19,19 @@ def one(log, pattern):
 
 
 def verify(editor, launch):
+    dexed = "AyaoriProof: DEXED_WINDOW real JUCE controller" in launch
+    if dexed:
+        mono = one(editor, r"^DEXED_CONTROLLER params=[1-9]\d* mono_id=(\d+)$")[1]
+        trim = one(launch, r"AyaoriProof: TRACK_TRIM gain=3 peak=(\d+) sha256=([a-f0-9]{64})$")
+        require(0<int(trim[1])<32767, "silent or clipped monitor trim")
+    switch="mono" if dexed else "bypass"
     one(launch, r"AyaoriProof: INTEGRATED same UI-enabled VST3 instance$")
     one(launch, r"AyaoriProof: TRACK_READY stream rate=48000 frames=\d+ ")
     one(editor, r"^IAudioProcessor ready, realtime F32 stereo 48000 Hz, 256 frames$")
     require("AUDIO_FAILED" not in launch and "DUPLEX_ABORT" not in editor, "duplex worker failed")
     arm = one(launch, r"AyaoriProof: TRACK_ARMED seq=(\d+) played=(\d+)$")
     frame = one(launch, r"AyaoriProof: FRAME_BEFORE x=\d+ y=\d+$")
-    edit = one(launch, r"AyaoriProof: TRACK_EDIT seq=(\d+) played=(\d+) bypass=1$")
+    edit = one(launch, rf"AyaoriProof: TRACK_EDIT seq=(\d+) played=(\d+) {switch}=1$")
     stop = one(launch, r"AyaoriProof: TRACK_END played=(\d+) underruns=(\d+) route=(\d+) sha256=([a-f0-9]{64})$")
     require(arm.start() < frame.start() < edit.start() < stop.start(), "edit was outside playback")
     start, at = int(arm[1]), int(edit[1])
@@ -39,21 +45,32 @@ def verify(editor, launch):
     require([(cmd,int(batch)) for cmd,batch,_ in sent] == expected, "different MIDI sequence")
     heads = [int(head) for _,_,head in sent]
     require(0 < heads[0] < heads[1] < heads[2] < heads[3] < int(stop[1]), "stalled AudioTrack")
-    events = re.findall(r"^LIVE cmd=(.) batch=(\d+) pitch=(\d+) bypass=(\d+)$", editor, re.M)
-    require([(cmd,int(batch),int(key),int(value)) for cmd,batch,key,value in events] ==
-            [(cmd,i,67 if cmd=="N" else 0,int(i>=at)) for cmd,i in expected],
-            "host input or applied parameter disagrees with Android")
-    stream = one(editor, rf"^STREAM_END batches={batches} process={batches*16} events=6$")
-    window = one(editor, r"^EDITOR_READY name=Note Expression Synth ")
+    if dexed:
+        events = re.findall(r"^CHORD cmd=(.) batch=(\d+) pitches=(60,67|off) mono=([01])$", editor, re.M)
+        require([(cmd,int(batch),keys,int(value)) for cmd,batch,keys,value in events] ==
+                [(cmd,i,"60,67" if cmd=="N" else "off",int(i>=at)) for cmd,i in expected],
+                "different dyad, missing release, or wrong Mono Mode value")
+        prefix, name, count, parameter = "CHORD", "Dexed", 8, mono
+    else:
+        events = re.findall(r"^LIVE cmd=(.) batch=(\d+) pitch=(\d+) bypass=(\d+)$", editor, re.M)
+        require([(cmd,int(batch),int(key),int(value)) for cmd,batch,key,value in events] ==
+                [(cmd,i,67 if cmd=="N" else 0,int(i>=at)) for cmd,i in expected],
+                "host input or applied parameter disagrees with Android")
+        prefix, name, count, parameter = "LIVE", "Note Expression Synth", 6, "5"
+    stream = one(editor, rf"^STREAM_END batches={batches} process={batches*16} events={count}$")
+    window = one(editor, rf"^EDITOR_READY name={name} ")
     armed = one(editor, r"^DUPLEX_ARMED batches=(\d+)$")
-    gesture = one(editor, r"^endEdit id=5$")
-    second = one(editor, rf"^LIVE cmd=N batch={next_note} ")
+    gesture = one(editor, rf"^endEdit id={parameter}$")
+    second = one(editor, rf"^{prefix} cmd=N batch={next_note} ")
     finish = one(editor, rf"^DUPLEX_END batches={batches}$")
     close = one(editor, r"^VST_VIEW_REMOVED cycle=1$")
     require(window.start() < armed.start() < gesture.start() < second.start() < stream.start()
             < finish.start() < close.start(), "editor not active during live audio")
     require(14 <= int(armed[1]) <= at, "gesture preceded host warmup")
-    return {"input_pitch": 67, "tuning_semitones": -7, "edit_batch": at, "second_note_batch": next_note,
+    musical_input = ({"input_pitches":[60,67], "mono_id":int(mono), "monitor_gain":3,
+                      "monitor_peak":int(trim[1]), "device_input_sha256":trim[2]}
+                     if dexed else {"input_pitch":67, "tuning_semitones":-7})
+    return {**musical_input, "edit_batch": at, "second_note_batch": next_note,
             "processor_calls": batches*16, "played_frames": int(stop[1]), "underruns": int(stop[2]),
             "android_device_type": int(stop[3]), "pcm_sha256": stop[4]}
 
@@ -71,9 +88,10 @@ def main():
     report = verify(read(folder, "editor.log"), read(folder, "launch.log"))
     if args.monitor:
         monitor = json.loads(read(folder,"android-audio.json"))
-        require(monitor.get("verified") is True and [n["note"] for n in monitor["notes"]] == ["C4","G4"],
+        expected = ["C4+G4","C4"] if "mono_id" in report else ["C4","G4"]
+        require(monitor.get("verified") is True and [n["note"] for n in monitor["notes"]] == expected,
                 "missing independent virtual device output")
-        report["output"] = "C4 then G4, verified on QEMU virtual sound card"
+        report["output"] = " then ".join(expected)+", verified on QEMU virtual sound card"
         (folder/"duplex.json").write_text(json.dumps(report,indent=2)+"\n")
     print("DUPLEX_AUDIO_OK" if args.monitor else "DUPLEX_PIPE_OK", json.dumps(report))
 

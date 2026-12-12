@@ -14,6 +14,29 @@ final class Xwd {
     final int W,H;
     private Xwd(int width,int height) { W=width; H=height; }
 
+    // Geometry is shared by the tap producer and consumer. Reject taps
+    // in the letterbox before rounding to the nearest X11 pixel.
+    final class Viewport {
+        final float scale,left,top;
+        private final int width,height;
+        Viewport(int width,int height) {
+            if(width<=0 || height<=0) throw new IllegalArgumentException("empty viewport");
+            this.width=width;
+            this.height=height;
+            scale=Math.min(width/(float)W,height/(float)H);
+            left=(width-W*scale)/2;
+            top=(height-H*scale)/2;
+        }
+        private int desktop(float pos,float base,int pixels) {
+            if(!(pos>=base && pos<base+scale*pixels)) return -1;
+            return Math.min(pixels-1,Math.round((pos-base)/scale));
+        }
+        int desktopX(float x) { return desktop(x,left,W); }
+        int desktopY(float y) { return desktop(y,top,H); }
+        int viewX(int x) { return Math.min(width-1,Math.round(left+x*scale)); }
+        int viewY(int y) { return Math.min(height-1,Math.round(top+y*scale)); }
+    }
+
     // XWD file header is big endian; Xvfb's 24-bit TrueColor pixels are
     // stored in 32-bit little-endian words on the ARM64 guest.
     int[] decode(byte[] bytes) throws IOException {

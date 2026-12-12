@@ -41,9 +41,9 @@ final class XDisplay {
         view.setOnTouchListener((v,e)->{
             if (!acceptsTap) return false;
             if (e.getActionMasked()==MotionEvent.ACTION_UP) {
-                float scale=Math.min(v.getWidth()/(float)W,v.getHeight()/(float)H);
-                final int x=Math.round((e.getX()-(v.getWidth()-W*scale)/2)/scale);
-                final int y=Math.round((e.getY()-(v.getHeight()-H*scale)/2)/scale);
+                if(v.getWidth()<=0 || v.getHeight()<=0 || e.getPointerCount()!=1) return false;
+                Xwd.Viewport bounds=surface.new Viewport(v.getWidth(),v.getHeight());
+                final int x=bounds.desktopX(e.getX()),y=bounds.desktopY(e.getY());
                 if(x>=0 && x<W && y>=0 && y<H) {
                     acceptsTap=false;
                     new Thread(()->click(x,y)).start();
@@ -75,9 +75,37 @@ final class XDisplay {
             Log.i(TAG,"TAP_SENT x="+x+" y="+y);
         } catch(Exception e) { Log.e(TAG,"TAP_FAILED",e); }
     }
+    // Keep an early milestone trace even if a renderer hangs in attach
+    // or shutdown. Only known literal labels leave the app here. This is
+    // diagnostic: full worker logs and pixels remain mandatory for proof.
+    private static final String[] STAGES={
+        "X11_OK uid=", "VULKAN_XLIB_OK", "VULKAN_PROBE_FAILED",
+        "WIN32_AWAIT_DESKTOP", "WINE_CLIENT_JOINED", "WINE_DESKTOP_READY",
+        "WINE_DESKTOP_EXIT", "WIN32_DESKTOP hwnd=", "WIN32_WINDOW_OK",
+        "WIN32_FAILED", "VST_STAGE load", "UI processor:", "VST_STAGE createView",
+        "VST_STAGE attach", "VST_VIEW_ATTACHED", "EDITOR_READY name=",
+        "DUPLEX_ARMED", "beginEdit id=", "endEdit id=", "EDITOR_OK parameter=",
+        "VST_VIEW_REMOVED cycle=1", "REOPEN_OK normalized=", "VST_VIEW_REMOVED cycle=2",
+        "EDITOR_FAILED:"
+    };
+    private final boolean[] reported=new boolean[STAGES.length];
+    private long observedLength;
+    private String current="";
+
     void update(File log,boolean integrated,boolean audioMoving) throws Exception {
-        if(updated || !log.exists() || log.length()>262144) return;
-        String s=new String(Files.readAllBytes(log.toPath()),StandardCharsets.UTF_8);
+        long length=log.length();
+        if(length==0) return;
+        if(length>262144) throw new IOException("worker trace overflow: "+length);
+        if(length!=observedLength) {
+            current=new String(Files.readAllBytes(log.toPath()),StandardCharsets.UTF_8);
+            observedLength=length;
+            for(int i=0;i<STAGES.length;i++) if(!reported[i] && current.contains(STAGES[i])) {
+                Log.i(TAG,"EDITOR_PROGRESS "+STAGES[i]);
+                reported[i]=true;
+            }
+        }
+        if(updated) return;
+        String s=current;
         if (!desktopSeen && !s.contains("VST_STAGE load")) {
             Matcher probe=Pattern.compile("WIN32_WINDOW_OK x=(\\d+) y=(\\d+) left=158249 right=a631c3").matcher(s);
             if(probe.find()) {
@@ -117,9 +145,9 @@ final class XDisplay {
             view.postDelayed(()->{
                 int[] location=new int[2];
                 view.getLocationOnScreen(location);
-                float scale=Math.min(view.getWidth()/(float)W,view.getHeight()/(float)H);
-                int sx=location[0]+Math.round((view.getWidth()-W*scale)/2+x*scale);
-                int sy=location[1]+Math.round((view.getHeight()-H*scale)/2+y*scale);
+                if(view.getWidth()<=0 || view.getHeight()<=0 || owner.isDestroyed()) return;
+                Xwd.Viewport bounds=surface.new Viewport(view.getWidth(),view.getHeight());
+                int sx=location[0]+bounds.viewX(x),sy=location[1]+bounds.viewY(y);
                 acceptsTap=!after;
                 Log.i(TAG,(after?"FRAME_AFTER":"FRAME_BEFORE")+" x="+sx+" y="+sy);
             },500);

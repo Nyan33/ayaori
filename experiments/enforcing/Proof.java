@@ -62,7 +62,7 @@ public final class Proof extends Activity implements Runnable {
         OutputStream commands=child.getOutputStream();
         guard.arm("AudioTrack setup",120000);
         final int hz=48000, frames=4096;
-        MonitorTrim trim=dexed?new MonitorTrim():null;
+        MonitorTrim trim=dexed?new MonitorTrim(integrated):null;
         int min=AudioTrack.getMinBufferSize(hz,AudioFormat.CHANNEL_OUT_STEREO,AudioFormat.ENCODING_PCM_16BIT);
         check(min>0,"invalid AudioTrack minimum");
         AudioTrack track=new AudioTrack.Builder()
@@ -97,7 +97,7 @@ public final class Proof extends Activity implements Runnable {
                     int head=track.getPlaybackHeadPosition();
                     check(audioMoving && head>armHead && track.getPlayState()==AudioTrack.PLAYSTATE_PLAYING,
                           "edit outside playback");
-                    Log.i(TAG,"TRACK_EDIT seq="+i+" played="+head+" bypass=1");
+                    Log.i(TAG,"TRACK_EDIT seq="+i+" played="+head+(dexed?" mono=1":" bypass=1"));
                 }
                 hash.update(pcm);
                 if(trim!=null) {
@@ -130,7 +130,7 @@ public final class Proof extends Activity implements Runnable {
             if(trim!=null) {
                 StringBuilder proof=new StringBuilder(64);
                 for(byte b:output.digest()) proof.append(Integer.toHexString((b&255)|256).substring(1));
-                Log.i(TAG,"TRACK_TRIM gain="+MonitorTrim.GAIN+" peak="+trim.peak()+" sha256="+proof);
+                Log.i(TAG,"TRACK_TRIM gain="+trim.gain+" peak="+trim.peak()+" sha256="+proof);
             }
             StringBuilder hex=new StringBuilder(64);
             for(byte b:hash.digest()) hex.append(Integer.toHexString((b&255)|256).substring(1));
@@ -227,7 +227,7 @@ public final class Proof extends Activity implements Runnable {
             }
             final boolean integrated=getIntent().getBooleanExtra("integrated",false);
             if(dexedWindow) {
-                check(!dexed && !integrated && getIntent().getBooleanExtra("guiOnly",false),
+                check(!dexed && (integrated!=getIntent().getBooleanExtra("guiOnly",false)),
                       "invalid Dexed window profile");
                 Log.i(TAG,"DEXED_WINDOW real JUCE controller");
             }
@@ -277,14 +277,15 @@ public final class Proof extends Activity implements Runnable {
             // counts as success. Failure must not hide audio measurements.
             display.auth();
             File editorLog=new File(getFilesDir(),"editor.log");
+            String profile=dexedWindow?(integrated?"dexed-live":"dexed-window"):(integrated?"integrated":"editor");
             ProcessBuilder builder=new ProcessBuilder("/system/bin/sh","-c",command,"proof",
-                owner,pid,box.getPath(),integrated?"integrated":dexedWindow?"dexed-window":"editor",libs.getPath()).directory(root);
+                owner,pid,box.getPath(),profile,libs.getPath()).directory(root);
             if(integrated) builder.redirectError(editorLog);
             else builder.redirectErrorStream(true).redirectOutput(editorLog);
             java.lang.Process editor=builder.start();
             boolean exited=false;
             try(WorkerGuard guard=watch(editor,EDITOR_START)) {
-                FutureTask<Void> player=new FutureTask<>(()->{ play(editor,guard,true,false); return null; });
+                FutureTask<Void> player=new FutureTask<>(()->{ play(editor,guard,true,dexedWindow); return null; });
                 try {
                     if(integrated) new Thread(player,"Ayaori-track").start();
                     long deadline=android.os.SystemClock.elapsedRealtime()+EDITOR_START;

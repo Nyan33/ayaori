@@ -31,6 +31,23 @@ class Traces(unittest.TestCase):
     def test_valid(self):
         self.assertEqual(verify(EDITOR,LAUNCH)["second_note_batch"], 308)
 
+    def test_dexed(self):
+        controller="DEXED_CONTROLLER params=2264 mono_id=1823063846\n"
+        editor = controller + (EDITOR.replace("Note Expression Synth","Dexed")
+            .replace("pitch=67","pitches=60,67").replace("pitch=0","pitches=off")
+            .replace("LIVE cmd=","CHORD cmd=").replace("events=6","events=8")
+            .replace("bypass=","mono=").replace("endEdit id=5","endEdit id=1823063846"))
+        launch = ("AyaoriProof: DEXED_WINDOW real JUCE controller\n" + LAUNCH.replace("bypass=","mono=")
+                  +"AyaoriProof: TRACK_TRIM gain=3 peak=25824 sha256="+"9"*64+"\n")
+        self.assertEqual(verify(editor,launch)["input_pitches"],[60,67])
+        for old,new in (("60,67","60"),("events=8","events=6"),("mono=1","mono=0"),
+                        ("endEdit id=1823063846","endEdit id=5")):
+            with self.assertRaises(ValueError):
+                verify(editor.replace(old,new),launch)
+        for old,new in (("gain=3","gain=4"),("peak=25824","peak=32767"),("mono=1","bypass=1")):
+            with self.assertRaises(ValueError):
+                verify(editor,launch.replace(old,new))
+
     def test_reject(self):
         for old,new in (("pitch=67","pitch=60"),("bypass=1","bypass=0"),("endEdit","beginEdit"),
                         ("5248","5247"),("batches=14","batches=13"),("cycle=1","cycle=2")):

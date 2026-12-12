@@ -80,16 +80,16 @@ grep -F 'targetSdk=35' evidence/package.log
 args=()
 if [[ ${INTEGRATED:-false} == true ]]; then
     [[ ${GUI_ONLY:-false} != true ]] || { echo "conflicting test modes"; exit 2; }
-    [[ ${DEXED:-false} != true ]] || { echo "conflicting instrument modes"; exit 2; }
     args=(--ez integrated true)
 elif [[ ${GUI_ONLY:-false} == true ]]; then
     args=(--ez guiOnly true)
 fi
 if [[ ${DEXED_WINDOW:-false} == true ]]; then
-    [[ ${DEXED:-false} == true && ${GUI_ONLY:-false} == true && ${RECOVERY:-false} != true ]] || exit 2
+    [[ ${DEXED:-false} == true && ${RECOVERY:-false} != true ]] || exit 2
+    [[ ${GUI_ONLY:-false} == true || ${INTEGRATED:-false} == true ]] || exit 2
     args+=(--ez dexedWindow true)
 elif [[ ${DEXED:-false} == true ]]; then
-    [[ ${GUI_ONLY:-false} != true ]] || exit 2
+    [[ ${GUI_ONLY:-false} != true && ${INTEGRATED:-false} != true ]] || exit 2
     args=(--ez dexed true)
 fi
 if [[ ${RECOVERY:-false} == true ]]; then
@@ -114,9 +114,15 @@ trap stop_observer EXIT
 adb shell am start -W -n dev.ayaoriqa/.Proof "${args[@]}"
 tapped=0
 captured=0
+progress=0
 for _ in $(seq 1 1050); do
     kill -0 "$observer" 2>/dev/null || { echo "lost activity log stream"; exit 1; }
     snapshot
+    current=$(grep -cF 'AyaoriProof: EDITOR_PROGRESS ' evidence/launch.log || true)
+    if (( current > progress )); then
+        grep -F 'AyaoriProof: EDITOR_PROGRESS ' evidence/launch.log | tail -n "+$((progress+1))"
+        progress=$current
+    fi
     if [[ $tapped = 0 ]] && grep -q 'AyaoriProof: FRAME_BEFORE' evidence/launch.log; then
         target=$(sed -nE 's/^.*AyaoriProof: FRAME_BEFORE x=([0-9]+) y=([0-9]+).*$/\1 \2/p' evidence/launch.log | tail -1)
         read -r sx sy <<< "$target"

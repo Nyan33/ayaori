@@ -38,9 +38,9 @@ case "$4" in
         worker="$4.exe"
         if [ "$4" = integrated ]; then worker=editor.exe; args=--android-live; fi
         sha256sum stream.exe editor.exe note-expression-synth.vst3/Contents/x86_64-win/note-expression-synth.vst3 ;;
-    dexed-window)
+    dexed-window|dexed-live)
         worker=editor.exe
-        args=--android-dexed-window
+        args="--android-$4"
         plugin=Dexed.vst3
         screen=1024x768
         if [ ! -x "$5/libayaorivkprobe.so" ]; then

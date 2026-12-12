@@ -27,6 +27,10 @@ def until(predicate, process, stage):
 
 
 def run(host, plugin):
+    dexed = plugin.name=="Dexed.vst3"
+    name = "Dexed.vst3" if dexed else "note-expression-synth.vst3"
+    size = (1024,768) if dexed else (640,480)
+    mode = "--android-dexed-live" if dexed else "--android-live"
     wine = os.environ["WINELOADER"]
     prefix = Path(os.environ["WINEPREFIX"]).resolve()
     drive_w = prefix/"dosdevices/w:"
@@ -35,7 +39,7 @@ def run(host, plugin):
     desktop_log = Path("desktop.log")
     with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as folder:
         work = Path(folder)
-        (work/"note-expression-synth.vst3").symlink_to(plugin, target_is_directory=True)
+        (work/name).symlink_to(plugin, target_is_directory=True)
         drive_w.symlink_to(work, target_is_directory=True)
         desktop = None
         try:
@@ -44,14 +48,14 @@ def run(host, plugin):
             env = dict(os.environ)
             env["WINEDLLOVERRIDES"] += ";explorer.exe=d"
             with log.open("wb") as stream, desktop_log.open("wb") as desk, subprocess.Popen(
-                [wine, host, r"W:\note-expression-synth.vst3", "--android-live"],
+                [wine, host, "W:\\"+name, mode],
                 stdout=subprocess.PIPE, stdin=subprocess.PIPE, stderr=stream, env=env) as editor:
                 deadline = threading.Timer(185, editor.kill)
                 deadline.start()
                 try:
                     until(lambda: (work/"editor.waiting").is_file(), editor, "editor waiting")
                     desktop = subprocess.Popen(
-                        [wine, r"C:\windows\system32\explorer.exe", "/desktop=Default,640x480,x11"],
+                        [wine, r"C:\windows\system32\explorer.exe", f"/desktop=Default,{size[0]}x{size[1]},x11"],
                         stdin=subprocess.DEVNULL, stdout=desk, stderr=subprocess.STDOUT,
                         env=dict(os.environ, WINEDEBUG="fixme-all,+explorer"))
                     until(lambda: b"desktop message loop starting" in desktop_log.read_bytes(),
@@ -63,16 +67,21 @@ def run(host, plugin):
                         target = re.search(rb"EDITOR_READY .* desktopX=(\d+) desktopY=(\d+)", log.read_bytes())
                         check(target is not None, "no live control coordinates")
                         x, y = map(int, target.groups())
-                        check(0 <= x < 640 and 0 <= y < 480, "off-screen tap")
+                        check(0 <= x < size[0] and 0 <= y < size[1], "off-screen tap")
                         print("XTEST_TAP", x, y)
                         subprocess.run(["xdotool", "mousemove", str(x), str(y), "click", "1"],
                                        timeout=8, check=True)
 
-                    report = drive(editor, False, on_armed=tap, exit_timeout=110)
+                    report = drive(editor, False, on_armed=tap, exit_timeout=110, dexed=dexed)
                     trace = log.read_text(errors="replace")
+                    parameter = "5"
+                    if dexed:
+                        match = re.search(r"^DEXED_CONTROLLER params=[1-9]\d* mono_id=(\d+)$",trace,re.M)
+                        check(match is not None, "missing real Mono Mode parameter")
+                        parameter = match[1]
                     for marker in ("WIN32_AWAIT_DESKTOP ", "WIN32_DESKTOP ", "WIN32_WINDOW_OK ",
-                                   "VST_VIEW_ATTACHED ", "beginEdit id=5", "performEdit id=5 normalized=1",
-                                   "endEdit id=5", "EDITOR_OK parameter=", "REOPEN_OK normalized=1",
+                                   "VST_VIEW_ATTACHED ", f"beginEdit id={parameter}", f"performEdit id={parameter} normalized=1",
+                                   f"endEdit id={parameter}", "EDITOR_OK parameter=", "REOPEN_OK normalized=1",
                                    "VST_VIEW_REMOVED cycle=2"):
                         check(marker in trace, f"missing {marker}")
                     Path("desktop.json").write_text(json.dumps(report,indent=2)+"\n")
@@ -95,7 +104,7 @@ def run(host, plugin):
                     print(path.read_text(errors="replace")[-2000:])
             for name in ("editor-before.bmp", "editor-after.bmp", "editor-reopened.bmp"):
                 shot = work/name
-                if shot.is_file() and not shot.is_symlink() and shot.stat().st_size <= 2_000_000:
+                if shot.is_file() and not shot.is_symlink() and shot.stat().st_size <= 3_145_728:
                     shutil.copyfile(shot, name)
             drive_w.unlink()
 

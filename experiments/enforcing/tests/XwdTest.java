@@ -34,6 +34,19 @@ final class XwdTest {
         return image.array();
     }
     public static void main(String[] args) throws Exception {
+        for(Xwd screen:new Xwd[]{Xwd.SYNTH,Xwd.DEXED}) {
+            int x=screen==Xwd.SYNTH?36:286,y=screen==Xwd.SYNTH?355:551;
+            for(int[] size:new int[][]{{480,800},{800,480},{1080,2214},{1920,1080}}) {
+                Xwd.Viewport viewport=screen.new Viewport(size[0],size[1]);
+                require(Math.abs(viewport.desktopX(viewport.viewX(x))-x)<=1);
+                require(Math.abs(viewport.desktopY(viewport.viewY(y))-y)<=1);
+                require(viewport.desktopX(viewport.left-.1f)<0);
+                require(viewport.desktopY(viewport.top-.1f)<0);
+                require(viewport.desktopX(Float.NaN)<0 && viewport.desktopY(Float.POSITIVE_INFINITY)<0);
+                require(viewport.desktopX(viewport.left+screen.W*viewport.scale)<0);
+                require(viewport.desktopY(viewport.top+screen.H*viewport.scale)<0);
+            }
+        }
         ByteBuffer fixture=ByteBuffer.allocate(54+4*150*240).order(ByteOrder.LITTLE_ENDIAN);
         fixture.putShort(0,(short)0x4d42).putInt(2,fixture.capacity()).putInt(10,54).putInt(14,40)
             .putInt(18,150).putInt(22,-240).putShort(26,(short)1).putShort(28,(short)32);

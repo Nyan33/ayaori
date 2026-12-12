@@ -9,7 +9,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <objbase.h>
-#include "live_bus.h"
+#include "reply_pipe.h"
 #include <cstdlib>
 #include <memory>
 #include <thread>
@@ -86,7 +86,7 @@ struct Handler : Interface<IComponentHandler> {
     tresult PLUGIN_API endEdit(ParamID id) override {
         if (id == target && begun && performed) {
             ended = true;
-            if (last == 0. || last == 1.) transport.bypass.store(int(last));
+            if (last == 0. || last == 1.) transport.value.store(int(last));
             std::cerr << "endEdit id=" << id << '\n';
         }
         return kResultOk;
@@ -182,10 +182,12 @@ struct Playback {
     std::exception_ptr failure;
     std::thread worker;
 
-    explicit Playback(Session& s) : bus(*s.component.get()) {
+    Playback(Session& s,bool dexed,std::FILE* replies)
+        : bus(*s.component.get(),dexed?ayaori::probe::Instrument::Dexed:
+              ayaori::probe::Instrument::NoteExpressionSynth,s.handler->target) {
         bus.configure();
-        worker=std::thread([this,&s]{
-            try { bus.serve(&s.handler->transport); }
+        worker=std::thread([this,&s,replies]{
+            try { bus.serve(&s.handler->transport,replies); }
             catch (...) { failure=std::current_exception(); }
             done.store(true);
         });
@@ -432,15 +434,17 @@ static void awaitDesktop() {
 int main(int argc, char** argv) try {
     std::cerr << std::unitbuf;
     const std::string mode = argc==3 ? argv[2] : "";
-    const bool dexed = mode=="--dexed-window" || mode=="--android-dexed-window";
+    const bool dexedLive = mode=="--dexed-live" || mode=="--android-dexed-live" || mode=="--dexed-control";
+    const bool dexed = dexedLive || mode=="--dexed-window" || mode=="--android-dexed-window";
     const auto& fixture = dexed ? dexedFixture : synthFixture;
-    const bool android = mode=="--android" || mode=="--android-live" || mode=="--android-dexed-window";
+    const bool android = mode=="--android-dexed-live" || mode=="--android" || mode=="--android-live" || mode=="--android-dexed-window";
     const bool manual = android || mode=="--manual";
-    const bool control = mode=="--live-control";
-    const bool live = control || mode=="--live" || mode=="--android-live";
+    const bool control = mode=="--live-control" || mode=="--dexed-control";
+    const bool live = dexedLive || control || mode=="--live" || mode=="--android-live";
     check(argc==2 || (argc==3 && (manual || live || dexed)),
-          "usage: editor plugin.vst3 [--manual|--android|--live|--android-live|--live-control|--dexed-window|--android-dexed-window]");
+          "usage: editor plugin.vst3 [--manual|--android|--live|--android-live|--live-control|--dexed-window|--android-dexed-window|--dexed-live|--android-dexed-live|--dexed-control]");
     if (live) ayaori::probe::binaryPipes();
+    ayaori::probe::ReplyFile replies(dexedLive?ayaori::probe::reserveReplies():nullptr);
     if (android) awaitDesktop();
     // Windows CI captures into its requested working directory. The Android
     // Activity verifies the private worker's screen readback on its work drive.
@@ -475,7 +479,6 @@ int main(int argc, char** argv) try {
                cls.name()=="Dexed" && cls.version()=="1.1.1") ok=true;
         check(ok && factory.info().vendor()=="Digital Suburban","unexpected Dexed module");
     }
-    std::cerr << "UI processor: " << processorId.toString() << '\n';
     Session s;
     s.component = factory.createInstance<IComponent>(processorId);
     check(s.component != nullptr,"reference VST3 component not found");
@@ -492,6 +495,7 @@ int main(int argc, char** argv) try {
         s.link();
         s.handler->target=monoMode(*s.controller.get());
     }
+    std::cerr << "UI processor: " << processorId.toString() << '\n';
     const ParamID target=s.handler->target;
     WNDCLASSW cls{};
     cls.hInstance = GetModuleHandleW(nullptr);
@@ -514,8 +518,8 @@ int main(int argc, char** argv) try {
     std::unique_ptr<Playback> playback;
     const auto deadline = GetTickCount64() + (manual ? 300000 : live ? 45000 : 5000);
     if (live) {
-        check(before==0.,"expected note expression initially enabled");
-        playback=std::make_unique<Playback>(s);
+        check(before==0.,"expected initially inactive switch");
+        playback=std::make_unique<Playback>(s,dexed,dexedLive?replies.get():stdout);
         while (s.handler->transport.completed.load()<14 && GetTickCount64()<deadline) {
             playback->poll();
             check(!playback->done.load(),"early audio worker exit");

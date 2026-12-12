@@ -38,7 +38,7 @@ inline void binaryPipes() {
 // One discrete parameter, not a general automation queue. A completed
 // gesture published by the main thread is consumed at the next pull.
 struct Transport {
-    std::atomic<int> bypass{0};
+    std::atomic<int> value{0};
     std::atomic<int> completed{0};
 };
 
@@ -48,6 +48,7 @@ struct Transport {
 class LiveBus {
     IComponent& component;
     const Instrument instrument;
+    const ParamID editTarget;
     FUnknownPtr<IAudioProcessor> processor;
     bool active = false;
     EventList events{4};
@@ -63,6 +64,31 @@ class LiveBus {
         int32 index = 0;
         auto* queue = changes.addParameterData(param,index);
         require(queue && queue->addPoint(0,value,index)==kResultOk,"input parameter");
+    }
+    // Only the paired editor test uses chords. In Dexed 1.1.1 the
+    // lower held pitch wins in Mono Mode. Neither the command nor the
+    // note pair changes between the two attacks, only the real control.
+    void chord(int command) {
+        const bool start=command=='N';
+        require((start || command=='-') && start==(key==0),"unpaired chord");
+        key=start?60:0;
+        if(start) id+=2;
+        for(int i=0;i<2;++i) {
+            Event e{};
+            if(start) {
+                e.type=Event::kNoteOnEvent;
+                e.noteOn.noteId=id-1+i;
+                e.noteOn.pitch=int16(i?67:60);
+                e.noteOn.velocity=.9f;
+            } else {
+                // Release the upper note first (avoid a mono retrigger).
+                e.type=Event::kNoteOffEvent;
+                e.noteOff.noteId=id-i;
+                e.noteOff.pitch=int16(i?60:67);
+            }
+            require(events.addEvent(e)==kResultOk,"add chord voice");
+            ++total;
+        }
     }
     void event(int command) {
         Event e{};
@@ -94,7 +120,7 @@ class LiveBus {
             ++total;
         }
     }
-    void render(int command, int bypass) {
+    void render(int command, int requested, bool paired) {
         for (int start=0; start<batch; start+=block) {
             left.fill(0);
             right.fill(0);
@@ -102,12 +128,15 @@ class LiveBus {
             changes.clearQueue();
             output.silenceFlags = 0;
             if (!calls && instrument==Instrument::NoteExpressionSynth) parameter(noiseVolume,0.);
-            if (bypass!=applied) {
-                parameter(bypassSNA,double(bypass));
-                applied = bypass;
+            if (requested!=applied) {
+                parameter(editTarget,double(requested));
+                applied = requested;
             }
             data.inputParameterChanges = changes.getParameterCount() ? &changes : nullptr;
-            if (!start && command!='.') event(command);
+            if (!start && command!='.') {
+                if (paired) chord(command);
+                else event(command);
+            }
             require(processor->process(data)==kResultOk,"process");
             ++calls;
             int at = start*2;
@@ -119,8 +148,9 @@ class LiveBus {
         }
     }
 public:
-    explicit LiveBus(IComponent& c, Instrument kind=Instrument::NoteExpressionSynth)
-        : component(c),instrument(kind),processor(&c) {}
+    explicit LiveBus(IComponent& c, Instrument kind=Instrument::NoteExpressionSynth,
+                     ParamID edit=kNoParamId)
+        : component(c),instrument(kind),editTarget(edit),processor(&c) {}
     LiveBus(const LiveBus&) = delete;
     LiveBus& operator=(const LiveBus&) = delete;
     ~LiveBus() {
@@ -155,7 +185,8 @@ public:
     // immutable request/response pair bounds the amount of outstanding PCM.
     void serve(Transport* editor=nullptr, std::FILE* replies=stdout) {
         require(active,"inactive component");
-        require(!editor || instrument==Instrument::NoteExpressionSynth,"unsupported editor");
+        require(!editor || editTarget!=kNoParamId,"missing editor parameter");
+        const bool paired=editor && instrument==Instrument::Dexed;
         auto result = processor->setProcessing(true);
         require(result==kResultOk || result==kNotImplemented,"setProcessing");
         struct Stop {
@@ -175,9 +206,12 @@ public:
             require(command=='.' || command=='-' ||
                     (editor ? command=='N' : (command=='C' || command=='G')),
                     "unknown command / closed stream");
-            int requested = editor ? editor->bypass.load() : 0;
-            render(command,requested);
-            if (command!='.')
+            int requested = editor ? editor->value.load() : 0;
+            render(command,requested,paired);
+            if (paired && command!='.')
+                std::cerr << "CHORD cmd=" << char(command) << " batch=" << seq
+                          << " pitches=" << (key?"60,67":"off") << " mono=" << applied << '\n';
+            else if (command!='.')
                 std::cerr << "LIVE cmd=" << char(command) << " batch=" << seq
                           << " pitch=" << key << " bypass=" << applied << '\n';
             require(std::fputc(seq & 255,replies)!=EOF &&
