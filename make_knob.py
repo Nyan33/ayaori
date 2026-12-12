@@ -10,7 +10,10 @@ from mathutils import Vector
 
 OUT = Path(__file__).resolve().parent
 MODE = sys.argv[sys.argv.index("--") + 1] if "--" in sys.argv else "all"
-if MODE not in ("all", "hero", "check", "atlas", "model"):
+# A second control can reuse these materials and lights without exporting files.
+if __name__ == "ayaori_knob":
+    MODE = "library"
+elif MODE not in ("all", "hero", "check", "atlas", "model"):
     raise ValueError("Choose all, hero, check, model or atlas")
 bpy.ops.wm.read_factory_settings(use_empty=True)
 sc = bpy.context.scene

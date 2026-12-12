@@ -21,6 +21,7 @@ public:
     void prepare(const Reverb&, int rate);
     void reset() noexcept;
     bool active() const noexcept { return wet > 0; }
+    void continueFrom(Room& old) noexcept;
     void process(float* stereo, int frames) noexcept;
 private:
     struct Line {

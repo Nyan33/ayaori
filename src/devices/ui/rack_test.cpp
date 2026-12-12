@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "device_rack.hpp"
+#include "../studies.hpp"
+#include "../tests/check.hpp"
+#include <QApplication>
+#include <QComboBox>
+#include <QDir>
+#include <QDoubleSpinBox>
+#include <QPixmap>
+#include <QTest>
+#include <algorithm>
+#include <cmath>
+#include <iostream>
+
+using namespace ayaori;
+using namespace ayaori::devices;
+
+static void pump() {
+    QApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);
+    QApplication::processEvents();
+    QApplication::processEvents();
+}
+static QWidget* control(QWidget& parent, QString name) {
+    auto* w = parent.findChild<QWidget*>(name);
+    CHECK(w && w->isVisible() && w->isEnabled());
+    return w;
+}
+static void click(QWidget& parent, QString name) {
+    QTest::mouseClick(control(parent,name),Qt::LeftButton);
+    pump();
+}
+static void drag(QWidget* w,QPoint from,QPoint to) {
+    QTest::mousePress(w,Qt::LeftButton,Qt::NoModifier,from);
+    for (int i=1; i<=12; ++i) QTest::mouseMove(w,from+(to-from)*i/12);
+    QTest::mouseRelease(w,Qt::LeftButton,Qt::NoModifier,to);
+    pump();
+}
+static float feed(DeviceRack& rack, const Song& song) {
+    Stream stream(song);
+    std::array<float,1024> audio{};
+    float gr = 0;
+    for (int i = 0; i < 190; ++i) {
+        stream.render(i*512,512,audio.data());
+        rack.setMeters(stream.player.meters());
+        gr = stream.player.meters().bus[Master].limitDb;
+    }
+    return gr;
+}
+int main(int argc, char** argv) {
+    QApplication app(argc,argv);
+    History history;
+    history.song = studies();
+    DeviceRack rack;
+    int edits = 0, notes = 0;
+    rack.setSession(&history,[&]{++edits;});
+    rack.setAudition([&](int t,int p,int v){
+        Cue c(history.song,t,p,v);
+        CHECK(std::any_of(c.audio.begin(),c.audio.end(),[](float x){return x>.001f;}));
+        ++notes;
+    });
+    rack.resize(620,560);
+    rack.show();
+    pump();
+    const auto capture = [&](QString name) {
+        pump();
+        if (argc < 2) return;
+        auto file = QDir(QCoreApplication::arguments().at(1)).filePath("Ayaori-"+name+".png");
+        auto shot = rack.grab();
+        CHECK(shot.width() >= 320 && shot.height() >= 480 && shot.save(file));
+        std::cout << file.toStdString() << " " << rack.width() << "x" << rack.height() << "\n";
+    };
+    for (auto asset : {"power-on","power-off","sync-on","sync-off","dial"}) {
+        QPixmap p(QString(":/ayaori/devices/")+asset+".png");
+        CHECK(!p.isNull() && p.hasAlphaChannel());
+    }
+    feed(rack,history.song);
+    click(rack,"previousPreset");
+    CHECK(history.song.rack.instruments[2].program == 0 && edits == 1);
+    click(rack,"nextPreset");
+    CHECK(history.song.rack.instruments[2].program == 7 && edits == 2);
+    click(rack,"audition69");
+    CHECK(notes == 1);
+    capture("SoundFont");
+    click(rack,"tab_eq");
+    CHECK(rack.selectedPage() == Page::Eq);
+    auto* graph = control(rack,"responsePlot");
+    const auto before = history.song;
+    int x = 37+int(std::lround((graph->width()-61)*std::log(1000./20)/std::log(1000.)));
+    int y = 16+(graph->height()-43)/2;
+    drag(graph,{x,y},{x-17,y-31});
+    CHECK(edits==3 && history.song.rack.bus[2].equalizer.bands[3].gainDb10 > 0);
+    CHECK(history.undo() && history.song == before);
+    CHECK(history.redo()); rack.refresh();
+    capture("EQ");
+    click(rack,"tab_delay");
+    CHECK(rack.selectedPage() == Page::Delay);
+    auto* knob = control(rack,"feedback");
+    const auto initial = history.song;
+    auto at = knob->rect().center();
+    drag(knob,at,at-QPoint(0,39));
+    CHECK(edits==4 && history.song.rack.bus[2].delay.feedback > 32);
+    CHECK(history.undo() && history.song == initial);
+    CHECK(history.redo()); rack.refresh();
+    capture("Delay");
+    click(rack,"delaySync");
+    CHECK(!history.song.rack.bus[2].delay.sync);
+    auto* freeTime = control(rack,"delayTime");
+    QTest::keyClick(freeTime,Qt::Key_Up);
+    CHECK(history.song.rack.bus[2].delay.ms == 380);
+    click(rack,"delaySync");
+    click(rack,"pingPong");
+    CHECK(!history.song.rack.bus[2].delay.pingPong);
+    click(rack,"pingPong");
+    click(rack,"devicePower");
+    CHECK(!history.song.rack.bus[2].delay.enabled);
+    click(rack,"devicePower");
+    click(rack,"tab_room"); capture("Room");
+    click(rack,"tab_utility"); click(rack,"mono");
+    CHECK(history.song.rack.bus[2].utility.mono);
+    click(rack,"mono");
+    capture("Utility");
+    rack.selectBus(Master); pump();
+    CHECK(!rack.findChild<QWidget*>("tab_instrument"));
+    click(rack,"tab_dynamics");
+    feed(rack,history.song);
+    capture("Compressor");
+    click(rack,"tab_limiter");
+    auto* input = control(rack,"limitInput");
+    QTest::mouseClick(input,Qt::RightButton);
+    auto* box = input->findChild<QDoubleSpinBox*>("typeValue");
+    CHECK(box);
+    box->setValue(12);
+    QTest::keyClick(box,Qt::Key_Return); pump();
+    CHECK(history.song.rack.limiter.inputDb10 == 120);
+    const auto gr = feed(rack,history.song);
+    CHECK(gr > .1);
+    capture("Limiter");
+    click(rack,"deviceReset");
+    CHECK(history.song.rack.limiter.inputDb10 == 0);
+    rack.selectBus(2);
+    pump();
+    for (auto size : {QSize(480,480), QSize(360,620)}) {
+        rack.resize(size);
+        for (auto tab : {"instrument","utility","eq","delay","room","dynamics"}) {
+            click(rack,QString("tab_")+tab);
+            CHECK(rack.width() == size.width() && rack.height() == size.height());
+            for (auto* child : rack.findChildren<QWidget*>()) {
+                if (!child->isVisible() || child->isWindow()) continue;
+                auto top = child->mapTo(&rack,QPoint(0,0));
+                if (!rack.rect().contains(QRect(top,child->size()))) {
+                    std::cerr << "outside: " << child->objectName().toStdString() << " " << tab << "\n";
+                    return 2;
+                }
+            }
+            if (size.width() < 400) capture("Narrow-"+QString(tab));
+        }
+    }
+    std::cout << "Live rack passed: preset, cue, EQ drag, delay dial, sync, meter, reset, undo. "
+              << "Limiter GR " << gr << " dB\n";
+}

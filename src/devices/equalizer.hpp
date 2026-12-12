@@ -40,6 +40,15 @@ class Eq {
 public:
     void prepare(const Equalizer&, int sampleRate) noexcept;
     void reset() noexcept;
+    void continueFrom(const Eq& old) noexcept {
+        for (std::size_t i=0; i<sections.size(); ++i) {
+            auto& now = sections[i];
+            const auto& prior = old.sections[i];
+            if (!now.bypass && !prior.bypass && now.a1 == prior.a1 && now.a2 == prior.a2 &&
+                now.b0 == prior.b0 && now.b1 == prior.b1 && now.b2 == prior.b2)
+                now.memory = prior.memory;
+        }
+    }
     double responseDb(double hz, int band = -1) const noexcept;
     void process(float* stereo, int frames) noexcept;
     bool active() const noexcept { return !flat; }

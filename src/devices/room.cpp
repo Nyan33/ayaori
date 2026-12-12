@@ -28,6 +28,19 @@ void Room::reset() noexcept {
     for (auto& l : pre) l.reset();
 }
 
+void Room::continueFrom(Room& old) noexcept {
+    if (!active() || !old.active()) return;
+    auto transfer = [](Line& next, Line& prev) {
+        if (next.data.size() != prev.data.size()) return;
+        next.data.swap(prev.data);
+        next.valid = prev.valid;
+        next.cursor = prev.cursor;
+        next.filter = prev.filter;
+    };
+    for (size_t i=0;i<lines.size();++i) transfer(lines[i],old.lines[i]);
+    for (size_t i=0;i<pre.size();++i) transfer(pre[i],old.pre[i]);
+}
+
 void Room::process(float* data, int frames) noexcept {
     if (!active()) return;
     constexpr float norm = .3535533905932738f; // 1/sqrt(8)

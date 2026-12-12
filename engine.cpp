@@ -18,6 +18,18 @@ void Song::duplicate(int track, int from) {
     for (auto& note : copy.notes) note.id = nextId++;
     clips.at(1 - from) = std::move(copy);
 }
+SlideCapabilities slideCapabilities(const Song& s, int track) noexcept {
+    if (track < 0 || track >= devices::Master) return {};
+    // The percussion generator has no sustained pitched oscillator. External
+    // plug-ins must opt in via a proven per-note backend, never channel bend.
+    if (s.rack.instruments[track].enabled || track == 1 || track == 2)
+        return {true,true,true,true};
+    return {};
+}
+bool supportsSlides(const Song& s, int track) noexcept {
+    return slideCapabilities(s,track).pitch;
+}
+
 bool Song::valid() const {
     if (!rack.valid() || bpm < 60 || bpm > 200 || nextId < 1 || nextId > 1000000000) return false;
     std::set<int> ids;
@@ -26,7 +38,8 @@ bool Song::valid() const {
     for (auto& clip : automation) {
         if (!fresh(clip.id) || !clip.valid() || find(clip.target) != &clip) return false;
     }
-    for (auto& track : tracks) {
+    for (int t = 0; t < int(tracks.size()); ++t) {
+        const auto& track = tracks[t];
         if (track.gain < 0 || track.gain > 100) return false;
         for (auto& clip : track.clips) {
             if (!fresh(clip.id) || clip.notes.size() > MaxNotes) return false;
@@ -35,6 +48,20 @@ bool Song::valid() const {
                 if (!fresh(n.id) || n.pitch < 24 || n.pitch > 95 || n.velocity < 1 ||
                     n.velocity > 127 || n.tick < 0 || n.tick >= ClipTicks || n.tick % Step ||
                     n.length < Step || n.length % Step || n.length > ClipTicks - n.tick) return false;
+                const auto caps = slideCapabilities(*this,t);
+                if ((n.fine && !caps.fine) || n.fine < -1200 || n.fine > 1200 ||
+                    (n.pan && !caps.pan) || n.pan < -100 || n.pan > 100) return false;
+                int after = 0;
+                for (const auto& g : n.slides) {
+                    if (g.offset < after || g.offset > n.length || g.offset % Step ||
+                        g.length < Step || g.length > n.length-g.offset || g.length % Step ||
+                        (g.pitch != -1 && (!caps.pitch || g.pitch < 24 || g.pitch > 95)) ||
+                        (g.fine && (!caps.fine || *g.fine < -1200 || *g.fine > 1200)) ||
+                        (g.pan && (!caps.pan || *g.pan < -100 || *g.pan > 100)) ||
+                        (g.volume && (!caps.volume || *g.volume < 0 || *g.volume > 127)) ||
+                        (g.pitch == -1 && !g.fine && !g.pan && !g.volume)) return false;
+                    after = g.offset + g.length;
+                }
                 for (int i = n.tick / Step; i < (n.tick + n.length) / Step; ++i)
                     if (++voices[i] > 12) return false;
             }
@@ -108,6 +135,76 @@ static constexpr double Tau = 6.283185307179586;
 static Tone tone(int first, int end, int track, int pitch, double level) {
     return {first, end, track, pitch, level, Tau * 440.0 * std::exp2((pitch-69)/12.0)};
 }
+double PitchCurve::Segment::at(int age) const noexcept {
+    if (age >= end) return phaseEnd + (age-end) * ratioEnd;
+    const int n = age - first;
+    return phase + ratio * (slope ? std::expm1(slope*n)/slope : n);
+}
+
+void PitchCurve::Expression::apply(double& left, double& right) const noexcept {
+    const double full = std::max(left,right);
+    if (pan > 0) {
+        left *= 1-pan;
+        right += (full-right)*pan;
+    } else {
+        right *= 1+pan;
+        left += (full-left)*-pan;
+    }
+    left *= volume;
+    right *= volume;
+}
+
+PitchCurve::Position PitchCurve::position(int age) const noexcept {
+    auto it = std::upper_bound(segments.begin(),segments.end(),age,
+        [](int f, const Segment& k){ return f < k.first; });
+    if (it == segments.begin()) return {age * initialRatio,initialMix};
+    const auto& g = *--it;
+    if (age >= g.end) return {g.at(age),g.endMix};
+    const double f = double(age-g.first)/(g.end-g.first);
+    return {g.at(age),{std::lerp(g.startMix.volume,g.endMix.volume,f),
+                       std::lerp(g.startMix.pan,g.endMix.pan,f)}};
+}
+
+double PitchCurve::at(int age) const noexcept { return position(age).phase; }
+
+static std::shared_ptr<const PitchCurve> glide(const Note& n, int tick, const ClockMap& clock) {
+    if (n.slides.empty() && !n.fine && !n.pan) return {};
+    auto curve = std::make_shared<PitchCurve>();
+    const int first = clock.frame(tick);
+    int key = n.pitch, fine = n.fine, pan = n.pan, volume = n.velocity;
+    curve->initialRatio = std::exp2(fine / 1200.);
+    curve->initialMix = {1,pan / 100.};
+    for (const auto& g : n.slides) {
+        const int start = tick + g.offset;
+        const double pitch0 = key + fine / 100.;
+        const double volume0 = volume, pan0 = pan;
+        if (g.pitch != -1) key = g.pitch;
+        fine = g.fine.value_or(fine);
+        pan = g.pan.value_or(pan);
+        volume = g.volume.value_or(volume);
+        // The original note-on velocity selects the sample layer once. A
+        // new volume only scales its amplitude; it cannot start another voice.
+        const double pitch1 = key + fine / 100.;
+        const int segment = clock.boundaries.empty() ? g.length : Step/4;
+        for (int i = 0; i < g.length; i += segment) {
+            const int a = clock.frame(start+i) - first;
+            const int b = clock.frame(start+i+segment) - first;
+            const double f = double(i+segment)/g.length;
+            const double last = std::lerp(pitch0,pitch1,f);
+            const double r0 = curve->segments.empty() ? curve->initialRatio : curve->segments.back().ratioEnd;
+            const double r1 = std::exp2((last-n.pitch)/12.);
+            const double slope = std::log(r1/r0)/(b-a);
+            const auto prior = curve->position(a);
+            const double phase = prior.phase;
+            const double endPhase = phase + r0 * (slope ? std::expm1(slope*(b-a))/slope : b-a);
+            PitchCurve::Expression mix{std::lerp(volume0,double(volume),f)/n.velocity,
+                                       std::lerp(pan0,double(pan),f)/100.};
+            curve->segments.push_back({a,b,phase,r0,slope,endPhase,r1,prior.expression,mix});
+        }
+    }
+    return curve;
+}
+
 Plan compile(const Song& s, int rate) {
     if (!s.valid() || rate < 8000 || rate > 192000) throw std::invalid_argument("Invalid song or rate");
     Plan plan{};
@@ -127,6 +224,7 @@ Plan compile(const Song& s, int rate) {
                 plan.events.push_back({end, t, n.pitch, n.id, false});
                 plan.tones.push_back(tone(first, end, t, n.pitch, (plan.gains[t].empty() ? track.gain : 100) * n.velocity / 12700.0));
                 plan.tones.back().velocity = n.velocity;
+                plan.tones.back().glide = glide(n,tick,plan.clock);
             }
         }
     }
@@ -137,7 +235,7 @@ Plan compile(const Song& s, int rate) {
 }
 // Each tone is a closed-form function of its age. Rendering the intersection
 // [first,end) cannot accumulate phase drift, even across arbitrary partitions.
-static void mix(const Tone& n, int pos, int count, float* out, int rate, const GainMap* gain=nullptr) noexcept {
+static void mix(const Tone& n, int pos, int count, float* out, int rate, const GainMap* gain=nullptr, float* sum=nullptr) noexcept {
     const int first = std::max(pos, n.first), end = std::min(pos + count, n.end);
     const double inv = 1.0 / rate;
     const GainTick* segment = nullptr;
@@ -148,7 +246,15 @@ static void mix(const Tone& n, int pos, int count, float* out, int rate, const G
     }
     for (int i = first; i < end; ++i) {
         uint32_t age = uint32_t(i - n.first);
-        double t = age * inv, phase = t * n.radians;
+        double t = age * inv;
+        double l = n.track == 2 ? .82f : 1.f;
+        double r = n.track == 1 ? .92f : 1.f;
+        double phase = t * n.radians;
+        if (n.glide) {
+            const auto at = n.glide->position(int(age));
+            phase = at.phase * inv * n.radians;
+            at.expression.apply(l,r);
+        }
         double x;
         if (n.track == 0) {
             uint32_t r = age * 0x9e3779b9u;
@@ -171,8 +277,14 @@ static void mix(const Tone& n, int pos, int count, float* out, int rate, const G
             if (i >= segment[1].first) ++segment; // One sentinel at song end.
             value *= segment->gain + (i-segment->first)*segment->slope;
         }
-        out[2*(i-pos)] += value * (n.track == 2 ? .82f : 1.f);
-        out[2*(i-pos)+1] += value * (n.track == 1 ? .92f : 1.f);
+        const float left = value * float(l);
+        const float right = value * float(r);
+        out[2*(i-pos)] += left;
+        out[2*(i-pos)+1] += right;
+        if (sum) {
+            sum[2*(i-pos)] += left;
+            sum[2*(i-pos)+1] += right;
+        }
     }
 }
 void render(const Plan& p, int pos, int frames, float* out, bool loop) noexcept {
@@ -187,14 +299,15 @@ void render(const Plan& p, int pos, int frames, float* out, bool loop) noexcept 
         pos = 0; out += count * 2; frames -= count;
     }
 }
-void renderTrack(const Plan& p, int track, int pos, int frames, float* stereo) noexcept {
+void renderTrack(const Plan& p, int track, int pos, int frames, float* stereo,
+                 float* sum) noexcept {
     if (frames <= 0) return;
     std::fill_n(stereo, size_t(frames) * 2, 0.f);
     if (pos < 0 || pos >= p.frames || track < 0 || track >= int(p.gains.size())) return;
     const int count = std::min(frames, p.frames - pos);
     for (const auto& n : p.tones)
         if (n.track == track && n.first < pos + count && n.end > pos)
-            mix(n, pos, count, stereo, p.rate, &p.gains[track]);
+            mix(n, pos, count, stereo, p.rate, &p.gains[track], sum);
 }
 void audition(int track, int pitch, int vel, int age, int count, float* stereo) noexcept {
     mix(tone(0, Rate/5, track, pitch, vel/160.0), age, count, stereo, Rate);

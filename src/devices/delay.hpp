@@ -22,6 +22,14 @@ public:
     void prepare(const Delay&, int rate);
     void reset() noexcept { cursor = valid = 0; }
     bool active() const noexcept { return settings.enabled; }
+    // Transfer the line, not the controls, on a live revision. Different
+    // tap lengths start from silence instead of reading incompatible data.
+    void continueFrom(Echo& old) noexcept {
+        if (!active() || !old.active() || old.line.size() != line.size()) return;
+        line.swap(old.line);
+        cursor = old.cursor;
+        valid = old.valid;
+    }
     void process(const ClockMap&, int first, int frames, float* stereo) noexcept;
 private:
     struct Pair { float l{}, r{}; };

@@ -1,0 +1,9 @@
+<RCC>
+  <qresource prefix="/ayaori/devices">
+    <file alias="dial.png">../../../ayaori-knob.png</file>
+    <file alias="power-on.png">../artwork/power-on.png</file>
+    <file alias="power-off.png">../artwork/power-off.png</file>
+    <file alias="sync-on.png">../artwork/sync-on.png</file>
+    <file alias="sync-off.png">../artwork/sync-off.png</file>
+  </qresource>
+</RCC>

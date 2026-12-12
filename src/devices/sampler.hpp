@@ -18,8 +18,10 @@ private:
         double step, left, right;
         int delay, attack, hold, decay, release;
         double sustain, atOff;
+        std::shared_ptr<const PitchCurve> glide;
+        double atDelay{};
         double envelope(int age) const noexcept;
-        double cursor(int age) const noexcept;
+        double cursor(int age, double phase) const noexcept;
         void mix(const SoundFont& font, const GainMap&, int first, int frames,
                  float* stereo) const noexcept;
     };

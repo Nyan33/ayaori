@@ -39,6 +39,9 @@ class Comp {
 public:
     void prepare(const Compressor&, int sampleRate) noexcept;
     void reset() noexcept { reduction = 0; }
+    void continueFrom(const Comp& old) noexcept {
+        if (enabled && old.enabled) reduction = old.reduction;
+    }
     bool active() const noexcept { return enabled; }
     // Returns the block maximum gain reduction, in dB, before makeup.
     float process(float* stereo, int frames) noexcept;
@@ -64,6 +67,9 @@ class Guard {
 public:
     void prepare(const Limiter&, int sampleRate) noexcept;
     void reset() noexcept { gain = 1; }
+    void continueFrom(const Guard& old) noexcept {
+        if (enabled && old.enabled) gain = old.gain;
+    }
     float process(float* stereo, int frames) noexcept;
 private:
     bool enabled{};

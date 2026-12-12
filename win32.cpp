@@ -498,7 +498,7 @@ struct App {
     void auditionNote(const Note& n) {
         int tick=clip*ClipTicks+n.tick;
         if(!song.value({Param::Mute,track+1},tick))
-            audio.hit(track,n.pitch,n.velocity*song.value({Param::Gain,track+1},tick)/100);
+            audio.hit(song,track,n.pitch,n.velocity*song.value({Param::Gain,track+1},tick)/100);
     }
     void motion(float x,float y) {
         if(drag==Drag::none) return;
@@ -584,7 +584,7 @@ struct App {
         }
         if(right) return;
         if(inside(x,y,13,Top,Piano-15,Bottom-Top)) {
-            audio.hit(track,pitchAt(y),oldVelocity); return;
+            audio.hit(song,track,pitchAt(y),oldVelocity); return;
         }
         if(inside(x,y,Piano,Vel,Right-Piano,Floor-Vel)) {
             float best=stepWidth;
