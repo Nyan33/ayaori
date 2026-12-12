@@ -1,0 +1,71 @@
+name: Windows prototype smoke
+on:
+  push:
+    branches: ['prototype/windows']
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Build and test using MSVC x64
+        shell: pwsh
+        run: |
+          cmake -S . -B build -A x64
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build --config Release --parallel
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ctest --test-dir build -C Release --output-on-failure --no-tests=error
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Exercise the desktop executable without an audio device
+        shell: pwsh
+        run: |
+          $working = (New-Item -ItemType Directory -Force smoke).FullName
+          $exe = (Resolve-Path build/Release/Ayaori.exe).Path
+          $process = Start-Process -FilePath $exe -ArgumentList '--smoke' -WorkingDirectory $working -PassThru
+          if (!$process.WaitForExit(60000)) {
+            Stop-Process -Id $process.Id -Force
+            throw 'Windows smoke test did not exit'
+          }
+          if ($process.ExitCode -ne 0) { throw "Windows smoke test exited $($process.ExitCode)" }
+
+      - name: Verify the drawn note, non-silent stereo export and rendered frame
+        shell: python
+        working-directory: smoke
+        run: |
+          import json, struct, wave, zlib
+          from pathlib import Path
+          project = json.loads(Path("ayaori-smoke.ayaori").read_text())
+          notes = project["tracks"][2]["clips"][0]["notes"]
+          assert any(n[1:] == [1200, 960, 55, 99] for n in notes), "Missing drawn G3"
+          with wave.open("ayaori-smoke.wav") as wav:
+              assert (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) == (48000, 2, 2)
+              assert wav.getnframes() == 768000
+              samples = wav.readframes(768000)
+              assert len(samples) == 3072000 and any(samples), "Empty or truncated WAV"
+          png = Path("ayaori-smoke.png").read_bytes()
+          assert png.startswith(b"\x89PNG\r\n\x1a\n")
+          assert struct.unpack_from(">II", png, 16) == (1280, 800)
+          pos, data = 8, bytearray()
+          while pos < len(png):
+              size, kind = struct.unpack_from(">I4s", png, pos)
+              if kind == b"IDAT":
+                  data.extend(png[pos+8:pos+8+size])
+              pos += size + 12
+          assert len(set(zlib.decompress(data))) > 32, "Blank render"
+          print("G3 edit persisted; 16 s stereo PCM; rendered 1280 x 800 frame.")
+
+      - name: Keep the rendered frame, edited project and WAV for review
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ayaori-windows-smoke
+          path: smoke/ayaori-smoke.*
+          if-no-files-found: error
+          retention-days: 7
