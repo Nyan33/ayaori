@@ -74,3 +74,34 @@ A double-click on a clip dispatches the same transactional editor for all
 targets. On a future Android front end double-tap dispatches that action
 after ruling out multi-touch navigation; long press replaces right-click.
 No mobile UI is implemented here. F7 and F9 are desktop layout switches.
+
+## Built-in device branch · schema 4
+
+The headless device boundary is `src/devices/`. A prepared `Stream` owns an
+immutable `Plan` and a single-consumer `Player`. Stateful effects run on each
+of three track buses and the stereo sum. The master limiter follows the sum
+and all master inserts. Playback and WAV export never share mutable DSP
+state. SF2 bytes are immutable, stored once per loaded asset and shared by
+project edits. No parsing or disk I/O belongs in a render call.
+
+`Transport` accepts live revisions and audition cues in bounded mailboxes.
+The control side publishes only complete streams, coalesces pending edits,
+and reclaims superseded state. A full retirement slot defers adoption,
+never audio. The audio side swaps compatible delay/reverb storage, preserves
+unchanged filter memory and carries linked gain envelopes into a new revision.
+A fixed SPSC queue transfers peaks to the UI; when full, it drops meter
+updates, not audio. Seeking clears tails. Held notes compute phase, level
+and pan at absolute sample age from independently attached slide targets.
+
+`DeviceRack` is an optional Qt Widgets panel for the mixer, not a second
+owner of the song. The standalone `AyaoriRack` lab provides a host, Qt
+Multimedia output and a WAV export worker. Its app logic prepares plans
+and loads assets on the control thread, not in the audio callback. This is
+a prototype bridge to test the devices before desktop integration; large
+bank operations may still stall the control thread. Qt and Blender are
+not required to compile or run headless tests.
+
+The [device guide](src/devices/README.md) describes the schema 4 manifest,
+gesture contract, per-instrument capabilities, limits and reproduction
+commands. Schema 3 belongs to a separate desktop experiment. This branch
+deliberately rejects that schema until a joint migration is implemented.

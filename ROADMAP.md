@@ -37,3 +37,21 @@ All milestones are open. Checked items below refer to the headless prototype onl
 5. **Expand only after evidence:** repeat with Surge XT, then consider a user-supplied licensed Serum installation. Do not redistribute plug-in binaries. Report compatibility per build and device, never for the whole format.
 
 If the bridge is not reliable, keep it out of the default app. Evaluate Linux CLAP and Android AAP independently. VST2 is outside the initial scope.
+
+## Built-in devices experiment
+
+These checks apply to the standalone rack and headless engine, not the
+unified workstation or physical devices.
+
+- [x] Load two original SF2 patches, drive them at 44.1/48 kHz, and reject
+  truncated banks or missing/changed companion assets.
+- [x] Check EQ response, musical-time delay, room decay, stereo dynamics,
+  sample-peak control and real gain-reduction readings against rendered audio.
+- [x] Compare split and contiguous rendering, preserve compatible insert
+  tails on stream replacement, and instrument C++ allocations and frees.
+- [x] Slide one held note across pitch, fine tuning, pan and level without
+  moving its neighbour. Verify state recall and mid-slide seek.
+- [x] Exercise the real rack controls offscreen and compare the playback
+  source against the exported WAV, not just against a second screenshot.
+- [ ] Integrate with the desktop mixer, migrate both experiment formats and
+  verify Android and Windows hardware, device changes, and underrun counts.

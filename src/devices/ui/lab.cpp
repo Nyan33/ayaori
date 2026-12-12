@@ -19,6 +19,8 @@
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <chrono>
+#include <future>
 #include <iostream>
 
 using namespace ayaori;
@@ -66,7 +68,8 @@ class Lab final : public QMainWindow {
     QLabel* position{};
     QLabel* status{};
     QSlider* timeline{};
-    QAction *undo{}, *redo{};
+    QAction *undo{}, *redo{}, *bounce{};
+    std::future<void> rendering;
     const int rate;
     AudioSource source;
     std::unique_ptr<QAudioSink> sink;
@@ -86,6 +89,10 @@ class Lab final : public QMainWindow {
         refreshTitle();
     }
     void refresh() {
+        if (rendering.valid() && rendering.wait_for(std::chrono::seconds(0))==std::future_status::ready) {
+            try { finishExport(); }
+            catch (const std::exception& e) { warning("Could not export WAV",e); }
+        }
         source.transport.collect();
         rack->setMeters(source.transport.meters());
         int tick=source.transport.tick();
@@ -118,6 +125,7 @@ class Lab final : public QMainWindow {
     }
     void install(Song next, QString file = {}) {
         source.transport.stop();
+        rack->setSession(nullptr,{});
         history=History{};
         clean=history.song=std::move(next);
         current=std::move(file);
@@ -169,7 +177,7 @@ class Lab final : public QMainWindow {
         file->addSeparator();
         file->addAction("Save",QKeySequence::Save,this,[this]{save(false);});
         file->addAction("Save As…",QKeySequence::SaveAs,this,[this]{save(true);});
-        file->addAction("Export WAV…",QKeySequence("Ctrl+Shift+R"),this,[this] {
+        bounce=file->addAction("Export WAV…",QKeySequence("Ctrl+Shift+R"),this,[this] {
             auto path=destination(true);
             if (path.isEmpty()) return;
             try { exportTo(path); }
@@ -237,6 +245,11 @@ class Lab final : public QMainWindow {
         setCentralWidget(centre);
     }
     void closeEvent(QCloseEvent* event) override {
+        if (rendering.valid()) {
+            event->ignore();
+            QMessageBox::information(this,"Exporting WAV","Please wait for the export to finish.");
+            return;
+        }
         if (confirm()) event->accept(); else event->ignore();
     }
 public:
@@ -289,7 +302,19 @@ public:
         current=file;
         refreshTitle();
     }
-    void exportTo(const QString& file) { writeWav(compile(history.song,rate),native(file)); }
+    void exportTo(const QString& file) {
+        if (rendering.valid()) throw std::runtime_error("An export is already running");
+        rendering=std::async(std::launch::async,[song=history.song,hz=rate,path=native(file)] {
+            writeWav(compile(song,hz),path);
+        });
+        bounce->setEnabled(false);
+        bounce->setText("Exporting WAV…");
+    }
+    void finishExport() {
+        bounce->setText("Export WAV…");
+        bounce->setEnabled(true);
+        rendering.get();
+    }
     void smoke(const QDir& dir);
     void monitor(const QDir& dir);
 };
@@ -325,6 +350,12 @@ void Lab::smoke(const QDir& dir) {
     loadFrom(project);
     require(history.song==expected && !history.canUndo(),"Reload");
     exportTo(wav);
+    require(!bounce->isEnabled(),"Export in progress");
+    // Editing the live song does not mutate the snapshot on the WAV worker.
+    click("pingPong");
+    undo->trigger();
+    if (rendering.valid()) finishExport();
+    require(history.song==expected && bounce->isEnabled(),"Export state");
     QFile file(wav);
     require(file.open(QIODevice::ReadOnly) && file.seek(44),"WAV data");
     playButton->click();
@@ -361,6 +392,7 @@ void Lab::monitor(const QDir& dir) {
     auto photo=dir.filePath("Device-output.png");
     require(!QFile::exists(wav) && !QFile::exists(photo),"Use an empty output folder");
     exportTo(wav);
+    finishExport();
     buses[Master]->click();
     rack->showDevice(Page::Dynamics);
     playButton->click();

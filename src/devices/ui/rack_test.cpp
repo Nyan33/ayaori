@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "device_rack.hpp"
+#include "audio_source.hpp"
 #include "../studies.hpp"
 #include "../tests/check.hpp"
 #include <QApplication>
@@ -14,6 +15,26 @@
 
 using namespace ayaori;
 using namespace ayaori::devices;
+
+static void floatOutput() {
+    // A real backend can prefer float32 and request a partial frame. Verify
+    // the assembled byte stream, including the leftover tail on each read.
+    auto song=studies();
+    ui::AudioSource source(44100,QAudioFormat::Float);
+    source.transport.publish(song);
+    source.transport.play();
+    Stream reference(song,44100);
+    std::array<float,8192> expected{},actual{};
+    reference.render(0,4096,expected.data());
+    for (auto& sample:expected) sample=std::clamp(sample,-1.f,1.f);
+    char* out=reinterpret_cast<char*>(actual.data());
+    for (size_t n=0;n<sizeof(actual);) {
+        const auto size = std::min(sizeof(actual)-n,n%488+1);
+        CHECK(source.read(out+n,qint64(size))==qint64(size));
+        n+=size;
+    }
+    CHECK(actual==expected && source.transport.tick()==reference.plan.clock.tick(4096));
+}
 
 static void pump() {
     QApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);
@@ -48,6 +69,7 @@ static float feed(DeviceRack& rack, const Song& song) {
 }
 int main(int argc, char** argv) {
     QApplication app(argc,argv);
+    floatOutput();
     History history;
     history.song = studies();
     DeviceRack rack;
@@ -139,7 +161,7 @@ int main(int argc, char** argv) {
     CHECK(history.song.rack.limiter.inputDb10 == 0);
     rack.selectBus(2);
     pump();
-    for (auto size : {QSize(480,480), QSize(360,620)}) {
+    for (auto size : {QSize(320,480), QSize(480,480), QSize(360,620)}) {
         rack.resize(size);
         for (auto tab : {"instrument","utility","eq","delay","room","dynamics"}) {
             click(rack,QString("tab_")+tab);
@@ -152,7 +174,16 @@ int main(int argc, char** argv) {
                     return 2;
                 }
             }
-            if (size.width() < 400) capture("Narrow-"+QString(tab));
+            if (QString(tab)=="delay") {
+                const auto* division=control(rack,"noteDivision");
+                const auto* ping=control(rack,"pingPong");
+                const auto* sync=control(rack,"delaySync");
+                CHECK(sync->geometry().right()<division->geometry().left());
+                CHECK(division->geometry().right()<ping->geometry().left());
+                CHECK(division->width()>=98);
+            }
+            if (size.width() == 320) capture(QString("Small-")+tab);
+            if (size.width() == 360) capture("Narrow-"+QString(tab));
         }
     }
     std::cout << "Live rack passed: preset, cue, EQ drag, delay dial, sync, meter, reset, undo. "

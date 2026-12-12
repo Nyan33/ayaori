@@ -88,7 +88,7 @@ void Plot::eq(QPainter& p) {
     config.enabled = true;
     Eq processor;
     processor.prepare(config, view.rate);
-    hGrid(p,r,-18,18,r.height() < 136 ? 12 : 6);
+    hGrid(p,r,-18,18,r.height() < 136 ? 18 : 6);
     for (int hz : {20,30,40,50,60,70,80,90,100,200,300,400,500,600,700,800,900,
                    1000,2000,3000,4000,5000,6000,7000,8000,9000,10000,20000}) {
         const double x = r.x()+r.width()*logX(hz);

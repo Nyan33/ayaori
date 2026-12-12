@@ -9,7 +9,7 @@ option(AYAORI_RACK_TESTS "Exercise real rack widgets on an offscreen Qt platform
 if(AYAORI_RACK_TESTS)
     find_package(Qt6 6.5 REQUIRED COMPONENTS Test)
     add_executable(ayaori_rack_test rack_test.cpp)
-    target_link_libraries(ayaori_rack_test PRIVATE ayaori_rack Qt6::Test)
+    target_link_libraries(ayaori_rack_test PRIVATE ayaori_rack Qt6::Test Qt6::Multimedia)
     add_test(NAME rack_widget_smoke COMMAND ayaori_rack_test)
     add_test(NAME rack_audio_smoke COMMAND AyaoriRack --smoke)
     set_tests_properties(rack_widget_smoke rack_audio_smoke PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

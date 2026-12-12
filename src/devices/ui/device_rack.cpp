@@ -77,6 +77,8 @@ struct DeviceRack::Private {
     QVBoxLayout* root;
     QWidget* content{};
     QGridLayout* tabRow{};
+    QBoxLayout* eqRow{};
+    std::vector<QBoxLayout*> latches;
     std::array<Button*,7> tab{};
     Button* power{};
     QLabel* status{};
@@ -192,8 +194,11 @@ struct DeviceRack::Private {
     }
     void binary(QHBoxLayout* layout, QString title, bool& value, QString id) {
         auto* b = button(title,Button::Switch,id,[this,&value]{change([&]{ value = !value; });});
-        layout->addWidget(b);
-        layout->addWidget(caption(title,text));
+        auto* pair = row(3);
+        pair->addWidget(b,0,Qt::AlignCenter);
+        pair->addWidget(caption(title,text),0,Qt::AlignCenter);
+        if (page == Page::Delay) latches.push_back(pair);
+        layout->addLayout(pair);
         bindings.emplace_back([b,&value]{ b->light(value); });
     }
     Plot* plot() {
@@ -215,6 +220,11 @@ struct DeviceRack::Private {
         if (graph) graph->update();
         for (auto& sync : bindings) sync();
     }
+    void fitControls(int width) {
+        const auto direction = width < 410 ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight;
+        for (auto* pair : latches) pair->setDirection(direction);
+        if (eqRow) eqRow->setDirection(direction);
+    }
     void layoutTabs() {
         if (!tabRow) return;
         const int columns = compact ? 3 : 6;
@@ -229,6 +239,8 @@ struct DeviceRack::Private {
         rebuilding = true;
         previewTimer.stop();
         bindings.clear();
+        eqRow = nullptr;
+        latches.clear();
         tab.fill(nullptr);
         power = nullptr; tabRow = nullptr; graph = nullptr; meter = nullptr;
         if (content) {
@@ -281,6 +293,7 @@ struct DeviceRack::Private {
         case Page::Dynamics: makeDynamics(); break;
         case Page::Limiter: makeLimiter(); break;
         }
+        fitControls(owner->width());
         root->addWidget(content);
         content->show();
         refresh();
@@ -320,15 +333,22 @@ void DeviceRack::Private::makeInstrument() {
     body->addLayout(files);
     auto* pick = row();
     auto* patches = selector("preset");
-    pick->addWidget(button("Previous preset",Button::ArrowLeft,"previousPreset",[patches] {
+    auto* previous = button("Previous preset",Button::ArrowLeft,"previousPreset",[patches] {
         const int count = patches->count();
         if (count) patches->setCurrentIndex((patches->currentIndex()+count-1)%count);
-    }));
+    });
+    pick->addWidget(previous);
     pick->addWidget(patches,1);
-    pick->addWidget(button("Next preset",Button::ArrowRight,"nextPreset",[patches] {
+    auto* next = button("Next preset",Button::ArrowRight,"nextPreset",[patches] {
         const int count = patches->count();
         if (count) patches->setCurrentIndex((patches->currentIndex()+1)%count);
-    }));
+    });
+    pick->addWidget(next);
+    bindings.emplace_back([previous,next,&inst] {
+        const bool multiple = inst.font && inst.font->presets().size()>1;
+        previous->setEnabled(multiple);
+        next->setEnabled(multiple);
+    });
     QObject::connect(patches,&QComboBox::currentIndexChanged,owner,[this,&inst](int i) {
         if (!inst.font || i < 0 || size_t(i) >= inst.font->presets().size()) return;
         const auto& p = inst.font->presets()[i];
@@ -416,8 +436,10 @@ void DeviceRack::Private::makeEq() {
         decks->addWidget(deck);
     }
     for (const auto& s : filterNames) select->addItem(s);
-    bands->addWidget(select,3);
-    body->addLayout(bands);
+    eqRow = row(4);
+    eqRow->addLayout(bands,7);
+    eqRow->addWidget(select,3);
+    body->addLayout(eqRow);
     body->addWidget(decks,2);
     graphWidget->selectBand = [this](int i){ view.band=i; refresh(); };
     QObject::connect(select,&QComboBox::currentIndexChanged,owner,[this,&eq](int i) {
@@ -575,6 +597,7 @@ int DeviceRack::selectedBus() const noexcept { return d->view.bus; }
 Page DeviceRack::selectedPage() const noexcept { return d->page; }
 void DeviceRack::resizeEvent(QResizeEvent* e) {
     QWidget::resizeEvent(e);
+    d->fitControls(width());
     const bool narrow = width() < 474;
     if (narrow != d->compact) {
         d->compact = narrow;

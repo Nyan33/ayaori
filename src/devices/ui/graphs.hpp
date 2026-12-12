@@ -20,7 +20,7 @@ class Plot final : public QWidget {
 public:
     Plot(Page, Song&, View&, Edits, QWidget* parent = nullptr);
     std::function<void(int)> selectBand;
-    QSize minimumSizeHint() const override { return {220,130}; }
+    QSize minimumSizeHint() const override { return {220,page == Page::Eq ? 105 : 130}; }
     QSize sizeHint() const override { return {400,224}; }
 private:
     Page page;

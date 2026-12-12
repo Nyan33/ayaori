@@ -40,9 +40,7 @@ class Output {
         while (!closing && !failed) {
             if (!retired.load()) {
                 if (auto* newest = pending.exchange(nullptr)) {
-                    if (current && (current->plan.clock.bpm!=newest->plan.clock.bpm ||
-                                    current->plan.clock.boundaries!=newest->plan.clock.boundaries))
-                        pos = newest->plan.clock.frame(current->plan.clock.tick(pos));
+                    if (current) pos = newest->continueFrom(*current,pos);
                     retired.store(current); current = newest;
                     if (!active) position = current->plan.clock.tick(pos);
                 }

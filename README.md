@@ -2,6 +2,28 @@
 
 An eight-bar piano roll with a three-track arrangement and a device-independent C++20 renderer. Open the portable build by extracting the whole folder, then launching **Ayaori.exe**. No plug-ins or downloads are required. The initial song, *Night shuttle*, uses synthesized drums, bass and glass keys.
 
+## Device rack
+
+This branch also builds **AyaoriRack**, an optional standalone Qt 6.5+
+Widgets and Multimedia host for the [instruments and effects](src/devices/README.md).
+It opens a ready-to-play mix with an original two-patch SoundFont. Edit
+track and master inserts, save the project and export a WAV without a plug-in
+host. The rack is not yet embedded in the separate desktop branch or the
+old Win32 piano roll.
+
+```sh
+cmake -S . -B build-rack -DCMAKE_BUILD_TYPE=Release -DAYAORI_DEVICE_RACK=ON
+cmake --build build-rack --parallel
+ctest --test-dir build-rack --output-on-failure
+./build-rack/src/devices/ui/AyaoriRack
+```
+
+Set `CMAKE_PREFIX_PATH` to your Qt installation if it is not discovered.
+Qt Test is used for widget checks; omit it with `-DAYAORI_RACK_TESTS=OFF`.
+On a multi-configuration generator, select the Release configuration for
+build and test; the executable will be in a `Release` subfolder. The original
+Windows prototype below remains separate.
+
 ## Play a first idea
 
 1. Press **Space** to play or pause; **Home** stops and rewinds. Click either ruler to seek. Drag the BPM readout vertically to change tempo (60–200). Playback loops all eight bars.
@@ -54,6 +76,6 @@ The Windows shell is a temporary Win32/GDI+ front end with a polling waveOut wor
 
 The v2 .ayaori format is a restricted, canonical-order JSON manifest: 960 ticks per quarter, 4/4, two independent four-bar placements per track, integer sixteenths, up to 256 notes and 12 simultaneous voices per clip. Each note stores [id, start, duration, MIDI pitch, velocity]. A staging directory alongside the destination protects the previous save. Unknown schemas cannot be overwritten by project saves.
 
-This is not yet a full DAW. No Linux or Android GUI, touch layout, sample import, arbitrary clip placement, launcher, time-signature markers, FX, recording or VST host in this slice. See [architecture](ARCHITECTURE.md) and [roadmap](ROADMAP.md) for the longer-term Qt Quick design.
+This is not yet a full DAW. The standalone rack runs under Linux, but this branch has no integrated Linux arrangement editor, Android GUI, arbitrary clip placement, launcher, time-signature markers, audio recording or VST host. See [architecture](ARCHITECTURE.md) and [roadmap](ROADMAP.md) for the longer-term Qt Quick design.
 
 Original code, built-in demo and [Blender encoder artwork](KNOB.md): [GPL-3.0-only](LICENSE). The renderer and tests need no third-party SDK.
