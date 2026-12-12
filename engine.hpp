@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "automation.hpp"
+#include "src/devices/state.hpp"
 #include <array>
 #include <cstdint>
 #include <vector>
@@ -29,6 +30,7 @@ struct Song {
     int bpm = 120, nextId = 1;
     std::array<Track, 3> tracks;
     std::vector<Automation> automation;
+    devices::State rack;
     const Automation* find(Target) const;
     int value(Target,int tick) const;
     bool create(Target);
@@ -53,6 +55,7 @@ struct Event {
 struct Tone {
     int first, end, track, pitch;
     double level, radians;
+    int velocity = 127;
 };
 struct Plan {
     int rate, frames;
@@ -60,6 +63,7 @@ struct Plan {
     std::vector<Tone> tones;
     ClockMap clock;
     std::array<GainMap,3> gains;
+    devices::State rack;
 };
 int frameAt(int tick, int bpm, int rate);
 Plan compile(const Song&, int rate = Rate);

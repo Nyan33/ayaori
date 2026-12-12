@@ -12,7 +12,12 @@ static void measure(Meters::Bus& bus, const float* audio, int frames) noexcept {
     }
 }
 
-Player::Player(const Plan&) {}
+Player::Player(const Plan& plan) {
+    for (int t = 0; t < Master; ++t) {
+        sampler[t].prepare(plan, t);
+        dryTracks &= !plan.rack.instruments[t].enabled;
+    }
+}
 
 void Player::reset() noexcept {
     next = -1;
@@ -21,11 +26,15 @@ void Player::reset() noexcept {
 
 void Player::process(const Plan& plan, int position, int frames, float* out) noexcept {
     for (int t = 0; t < Master; ++t) {
-        renderTrack(plan, t, position, frames, scratch.data());
+        if (plan.rack.instruments[t].enabled)
+            sampler[t].render(plan.gains[t], position, frames, scratch.data());
+        else renderTrack(plan, t, position, frames, scratch.data());
         measure(levels.bus[t], scratch.data(), frames);
-
+        if (!dryTracks) {
+            for (int i = 0; i < frames * 2; ++i) out[i] += scratch[i];
+        }
     }
-    ayaori::render(plan, position, frames, out);
+    if (dryTracks) ayaori::render(plan, position, frames, out);
     measure(levels.bus[Master], out, frames);
 }
 

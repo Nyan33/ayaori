@@ -19,7 +19,7 @@ void Song::duplicate(int track, int from) {
     clips.at(1 - from) = std::move(copy);
 }
 bool Song::valid() const {
-    if (bpm < 60 || bpm > 200 || nextId < 1 || nextId > 1000000000) return false;
+    if (!rack.valid() || bpm < 60 || bpm > 200 || nextId < 1 || nextId > 1000000000) return false;
     std::set<int> ids;
     auto fresh = [&](int id) { return id > 0 && id < nextId && ids.insert(id).second; };
     if (automation.size() > 7) return false;
@@ -97,6 +97,7 @@ Plan compile(const Song& s, int rate) {
     if (!s.valid() || rate < 8000 || rate > 192000) throw std::invalid_argument("Invalid song or rate");
     Plan plan{};
     plan.rate = rate;
+    plan.rack = s.rack;
     plan.clock = timeline(s,rate);
     plan.frames = plan.clock.frame(SongTicks);
     for (int t = 0; t < 3; ++t) {
@@ -110,6 +111,7 @@ Plan compile(const Song& s, int rate) {
                 plan.events.push_back({first, t, n.pitch, n.id, true});
                 plan.events.push_back({end, t, n.pitch, n.id, false});
                 plan.tones.push_back(tone(first, end, t, n.pitch, (plan.gains[t].empty() ? track.gain : 100) * n.velocity / 12700.0));
+                plan.tones.back().velocity = n.velocity;
             }
         }
     }

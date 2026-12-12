@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
-#include "../../engine.hpp"
+#include "sampler.hpp"
 
 namespace ayaori::devices {
 
-constexpr int Master = 3;
 constexpr int Block = 256;
 
 struct Meters {
@@ -27,6 +26,8 @@ public:
 private:
     void process(const Plan& plan, int position, int frames, float* out) noexcept;
     std::array<float, 2 * Block> scratch{};
+    std::array<Sampler, Master> sampler;
+    bool dryTracks = true;
     Meters levels;
     int next = -1;
 };
