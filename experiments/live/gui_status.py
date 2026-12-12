@@ -62,7 +62,9 @@ def stages(folder):
     after_surface = param and has(launch, r"AyaoriProof: SURFACE_OK side=after matched=\d+ changed=[1-9]\d*$")
     reopen = (param and has(editor, "^VST_VIEW_REMOVED cycle=1$") and
               has(editor, "^REOPEN_OK normalized=1 ") and has(editor, "^VST_VIEW_REMOVED cycle=2$"))
-    flags = dict(sandbox=sandbox, x11=x11, wine_loop=desktop, win32_gdi=win32, win32_x11=projection,
+    vulkan = bool(x11 and has(editor, "^VULKAN_XLIB_OK uid=" + uid.group(1) +
+                     r" formats=[1-9]\d* device=llvmpipe"))
+    flags = dict(sandbox=sandbox, x11=x11, vulkan_xlib=vulkan, wine_loop=desktop, win32_gdi=win32, win32_x11=projection,
                  ui_module=module, attached=attached, editor_ready=frame, android_tap=tap,
                  parameter_changed=param, capture_files=screenshots, surface_before=before_surface,
                  surface_after=after_surface, reopened=reopen, clean_exit=exited)
@@ -72,6 +74,8 @@ def stages(folder):
         failure = "app-or-incomplete-trace"
     elif not x11:
         failure = "x11"
+    elif has(editor, "^EDITOR_FAILED: CreateWindow$") and not win32:
+        failure = "win32-window"
     elif not (win32 or module):
         if has(editor, r"WINE_DESKTOP_EXIT|failed to create desktop window|nodrv_CreateWindow"):
             failure = "wine-desktop"
@@ -98,7 +102,7 @@ def stages(folder):
     errors = []
     for line in editor.splitlines() + launch.splitlines():
         if re.search(r"X11_FAIL|XKB: Failed|Linking lock file|Bad system call|WINE_DESKTOP_EXIT|"
-                     r"WIN32_FAILED|EDITOR_FAILED|VST_STAGE|XWD error|TAP_FAILED|"
+                     r"VULKAN_FAIL|VULKAN_PROBE_FAILED|WIN32_FAILED|EDITOR_FAILED|VST_STAGE|XWD error|TAP_FAILED|"
                      r"failed to create desktop window|nodrv_CreateWindow|Error initializing native "
                      r"libfontconfig|:err:d3d:|:err:d2d:|:err:vulkan:|:err:x11drv:|: TEST_FAILED", line):
             line = re.sub(r"\x1b\[[0-9;]*m", "", line)

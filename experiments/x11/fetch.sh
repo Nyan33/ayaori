@@ -18,6 +18,13 @@ while read -r sha url arch pkg name; do
     fetch "$sha" "$url" "$name"
     dpkg-deb -x "downloads/$name" "root-$arch"
 done < packages.lock
+if [[ ${AYAORI_VULKAN:-0} == 1 ]]; then
+    while read -r sha url arch pkg name; do
+        test "$arch" = aarch64
+        fetch "$sha" "$url" "$name"
+        dpkg-deb -x "downloads/$name" "root-$arch"
+    done < graphics.lock
+fi
 while read -r sha url name pkg; do
     fetch "$sha" "$url" "$name"
     dpkg-deb -x "downloads/$name" root-aarch64

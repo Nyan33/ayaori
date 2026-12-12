@@ -41,6 +41,9 @@ class Stages(unittest.TestCase):
     def test_partial(self):
         self.assertEqual(self.stage(self.x + "failed to create desktop window\n"), "wine-desktop")
         self.assertEqual(self.stage(self.gdi), "vst-module")
+        self.assertEqual(self.stage(self.x + "WINE_DESKTOP_READY\n"
+                                    "UI processor: 41466D9BB0654576B641098F686371B3\n"
+                                    "EDITOR_FAILED: CreateWindow\n"), "win32-window")
         self.assertEqual(self.stage(self.module), "vst-attach")
         self.assertEqual(self.stage(self.attached), "vst-paint")
         self.assertEqual(self.stage(self.frame), "android-input")

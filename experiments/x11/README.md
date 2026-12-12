@@ -71,3 +71,29 @@ The initial probe could map and click an X11 test window but Wine could
 not start its own desktop. No launcher hooks or policy changes are used.
 The native Fontconfig library is part of the signed APK dependency set;
 its source archive is already pinned in packages.lock.
+
+## Optional CPU Vulkan experiment
+
+Use the [lavapipe] commit tag or AYAORI_VULKAN=1 for build-native.sh.
+This adds the pinned, unmodified Termux Vulkan loader, Mesa lavapipe,
+and native dependencies from graphics.lock to this test APK only. The
+additional LLVM library is large. Do not ship this diagnostic package.
+Use a fresh build directory and stage when switching graphics profiles.
+The optional path does not need GLX, an external display app, a driver
+installation or changes to the system Vulkan configuration.
+
+A private per-install manifest names the read-only Mesa ICD in the
+package's native library directory. The native probe checks the identity
+of the CPU device, swapchain extension, Xlib surface, compatible graphics
+queue and surface formats on the same display. Only on success does it
+request WineD3D's built-in Vulkan backend for this session. A successful
+probe alone is **not** a test of Windows presentation or plug-in rendering.
+See [WineD3D renderer selection](https://github.com/GameNative/proton-wine/blob/a6ff158bac0451eb0b9963c3294e5c9ad13e616d/dlls/wined3d/wined3d_main.c#L338-L345)
+and [Wine's X11 surface implementation](https://github.com/GameNative/proton-wine/blob/a6ff158bac0451eb0b9963c3294e5c9ad13e616d/dlls/winex11.drv/vulkan.c#L47-L80).
+
+[This ARM64 run](https://github.com/Nyan33/ayaori/actions/runs/49008029728)
+started a real 640×480 Wine desktop and reached VST controller creation,
+but editor.exe then had no desktop and CreateWindow failed. The new
+worker joins Wine **before** Explorer; it waits for the desktop message
+loop in its private work directory, then initializes the window. Both
+processes run under the same app UID. The test removes no Android restriction.

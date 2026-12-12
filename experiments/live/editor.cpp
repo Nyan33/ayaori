@@ -317,11 +317,34 @@ static int checkboxDelta(const Image& a,const Image& b) {
     return changed;
 }
 
+// Hold one ordinary Wine client while Explorer creates the desktop. This
+// is an app-private, single-run handshake. Do not initialize COM or touch
+// USER32 until the shell has seen the desktop message loop.
+static void awaitDesktop() {
+    HANDLE joined=CreateFileW(L"W:\\editor.waiting",GENERIC_WRITE,0,nullptr,CREATE_NEW,
+                              FILE_ATTRIBUTE_NORMAL,nullptr);
+    check(joined!=INVALID_HANDLE_VALUE,"could not mark the editor ready");
+    CloseHandle(joined);
+    std::cout << "WIN32_AWAIT_DESKTOP pid=" << GetCurrentProcessId() << '\n';
+    const auto until=GetTickCount64()+900000;
+    while(GetFileAttributesW(L"W:\\desktop.ready")==INVALID_FILE_ATTRIBUTES) {
+        check(GetTickCount64()<until,"desktop handshake timed out");
+        Sleep(500);
+    }
+    const HWND desktop=GetDesktopWindow();
+    DWORD owner=0;
+    const DWORD thread=GetWindowThreadProcessId(desktop,&owner);
+    std::cout << "WIN32_DESKTOP hwnd=" << desktop << " owner=" << owner
+              << " thread=" << thread << " client=" << GetCurrentProcessId() << '\n';
+}
+
 int main(int argc, char** argv) try {
     std::cout << std::unitbuf;
-    check(argc == 2 || (argc == 3 && std::string(argv[2]) == "--manual"),
-          "usage: editor note-expression-synth.vst3 [--manual]");
+    const bool android = argc == 3 && std::string(argv[2]) == "--android";
+    check(argc == 2 || android || (argc == 3 && std::string(argv[2]) == "--manual"),
+          "usage: editor note-expression-synth.vst3 [--manual|--android]");
     const bool manual = argc == 3;
+    if (android) awaitDesktop();
     // Windows CI captures into its requested working directory. The Android
     // Activity verifies the private worker's screen readback on its work drive.
     const auto pluginPath = fs::absolute(argv[1]);

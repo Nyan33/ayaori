@@ -39,7 +39,7 @@ wineprefix="$prefix"
 args=
 set --
 if [ "$worker" = editor.exe ]; then
-    args=--manual
+    args=--android
     native="$xlib"
     prefix="$r/usr"
     mkdir -p "$prefix/tmp" "$prefix/bin" "$prefix/share/X11/xkb/compiled"
@@ -66,6 +66,27 @@ if [ "$worker" = editor.exe ]; then
     cat "$prefix/xserver.log"
     set -- "DISPLAY=:0" "XAUTHORITY=$XAUTHORITY" "LD_LIBRARY_PATH=$LD_LIBRARY_PATH" \
         "BOX64_LD_LIBRARY_PATH=$prefix/guestlibs" "FONTCONFIG_FILE=$prefix/etc/ayaori-fonts.conf"
+    if [ -x "$native/libayaorivkprobe.so" ]; then
+        # The app-private Termux loader needs an absolute path because
+        # PackageManager randomizes nativeLibraryDir for each install.
+        [ ! -w "$native/libvulkan_lvp.so" ] && [ -f "$native/libvulkan_lvp.so" ] || exit 1
+        case "$native" in *[!A-Za-z0-9_./=+~-]*) exit 1;; esac
+        icd="$prefix/ayaori-lvp.json"
+        printf '{"file_format_version":"1.0.1","ICD":{"api_version":"1.4.363","library_arch":"64","library_path":"%s/libvulkan_lvp.so"}}\n' \
+            "$native" > "$icd"
+        export VK_DRIVER_FILES="$icd" VK_ICD_FILENAMES="$icd"
+        export LP_NUM_THREADS=1 MESA_SHADER_CACHE_DISABLE=true XDG_RUNTIME_DIR="$TMPDIR"
+        # This is diagnostic only: a missing CPU Vulkan device must not
+        # prevent reporting how far the desktop and VST actually get.
+        if "$native/libayaorivkprobe.so" "$native/libvulkan.so"; then
+            set -- "$@" "VK_DRIVER_FILES=$icd" "VK_ICD_FILENAMES=$icd" \
+                "LP_NUM_THREADS=1" "MESA_SHADER_CACHE_DISABLE=true" "XDG_RUNTIME_DIR=$TMPDIR" \
+                "WINE_D3D_CONFIG=renderer=vulkan"
+            echo VULKAN_RENDERER_REQUESTED
+        else
+            echo VULKAN_PROBE_FAILED
+        fi
+    fi
 fi
 # Installed APK paths include '='. Give toybox a literal command first
 # so it cannot consume a randomized native path as another NAME=VALUE.
@@ -75,10 +96,29 @@ set -- /system/bin/toybox env -i HOME="$r/home/xuser" USER=xuser TMPDIR="$r/tmp"
     BOX64_LOG=0 BOX64_NOBANNER=1 BOX64_DYNAREC=1 WINEPREFIX="$wineprefix" WINEARCH=win64 \
     WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree,mshtml=' \
     "$@"
+"$@" WINEDEBUG=fixme-all /system/bin/sh -c 'exec "$@"' launch "$box" "$r/opt/wine/bin/wine" "$w\\$worker" \
+    "$w\\note-expression-synth.vst3" $args <&4 >&3 &
+pid=$!
+sleep 0.04
+if [ -e "/proc/$pid/status" ]; then
+    who box "$pid" || exit 1
+else
+    wait "$pid" || exit $?
+    exit 1
+fi
 if [ "$worker" = editor.exe ]; then
-    # Box64/Wine can run in this APK, but Wine's own CreateProcess
-    # failed to spawn explorer.exe. Start the unmodified Wine desktop
-    # directly, using the same interpreter, UID, private X server and prefix.
+    # Launch the editor FIRST. An explorer instance started alone can
+    # shut down its desktop and Wine server before the next process opens.
+    # Wait until main() has joined the server, before COM or GUI calls.
+    trap 'kill "$pid" 2>/dev/null || true; kill "$xpid" 2>/dev/null || true' EXIT
+    count=0
+    while [ ! -f editor.waiting ] && [ "$count" -lt 240 ]; do
+        if ! kill -0 "$pid" 2>/dev/null; then echo "EDITOR_EXIT before readiness"; exit 1; fi
+        count=$((count+1))
+        sleep 2
+    done
+    [ -f editor.waiting ] || { echo "EDITOR_WAIT_TIMEOUT"; exit 1; }
+    echo WINE_CLIENT_JOINED
     cmp "$wineprefix/drive_c/windows/system32/explorer.exe" \
         "$r/opt/wine/lib/wine/x86_64-windows/explorer.exe"
     sha256sum "$wineprefix/drive_c/windows/system32/explorer.exe" "$native/libfontconfig.so"
@@ -87,11 +127,11 @@ if [ "$worker" = editor.exe ]; then
         "$box" "$r/opt/wine/bin/wine" 'C:\windows\system32\explorer.exe' \
         '/desktop=Default,640x480,x11' </dev/null >"$desklog" 2>&1 &
     desktop=$!
-    trap 'kill "$desktop" 2>/dev/null || true; kill "$xpid" 2>/dev/null || true' EXIT
+    trap 'kill "$pid" 2>/dev/null || true; kill "$desktop" 2>/dev/null || true; kill "$xpid" 2>/dev/null || true' EXIT
     sleep 1
     who desktop "$desktop" || { tail -30 "$desklog"; exit 1; }
     count=0
-    while [ "$count" -lt 240 ]; do
+    while [ "$count" -lt 360 ]; do
         if grep -Fq 'desktop message loop starting' "$desklog"; then
             echo "WINE_DESKTOP_READY"
             break
@@ -104,18 +144,18 @@ if [ "$worker" = editor.exe ]; then
         count=$((count+1))
         sleep 2
     done
-    # Only the actual VST's visible response to the Android tap can pass.
-    # A missing optional trace is not proof of failure; try the editor too.
     tail -30 "$desklog"
-fi
-"$@" WINEDEBUG=fixme-all /system/bin/sh -c 'exec "$@"' launch "$box" "$r/opt/wine/bin/wine" "$w\\$worker" \
-    "$w\\note-expression-synth.vst3" $args <&4 >&3 &
-pid=$!
-sleep 0.04
-if [ -e "/proc/$pid/status" ]; then
-    who box "$pid" || exit 1
-else
-    wait "$pid" || exit $?
-    exit 1
+    if ! kill -0 "$desktop" 2>/dev/null || ! grep -Fq 'desktop message loop starting' "$desklog"; then
+        echo "WINE_DESKTOP_EXIT before readiness"; exit 1
+    fi
+    printf 'ready\n' > desktop.ready
+    status=0
+    wait "$pid" || status=$?
+    trap 'kill "$desktop" 2>/dev/null || true; kill "$xpid" 2>/dev/null || true' EXIT
+    if ! kill -0 "$desktop" 2>/dev/null; then
+        echo "WINE_DESKTOP_EXIT at worker completion"
+        tail -8 "$desklog"
+    fi
+    exit "$status"
 fi
 wait "$pid"

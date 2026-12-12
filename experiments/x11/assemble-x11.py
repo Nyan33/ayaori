@@ -4,6 +4,7 @@
 from collections import deque
 from pathlib import Path
 import hashlib
+import os
 import re
 import shutil
 import subprocess
@@ -50,7 +51,18 @@ paths += [(a/'bin'/n,NAMES[n]) for n in ('xkbcomp',)]
 # Box64's stock fontconfig wrapper asks Android for this native library.
 # Include its signed ARM64 dependency closure rather than relying solely on
 # emulated x86-64 fontconfig's unavailable glibc-compatible symbol.
-paths += [(a/'lib/libfontconfig.so','libfontconfig.so')]
+# These are runtime loads in Wine, not DT_NEEDED of the X server.
+# Box64 can wrap them natively; keep both X11 and its extensions on
+# the same ABI so native Display* and XCB handles are not mixed.
+paths += [(a/'lib'/name,name) for name in (
+    'libfontconfig.so','libX11-xcb.so','libXcursor.so','libXfixes.so',
+    'libXi.so','libXinerama.so','libXrandr.so','libXrender.so')]
+if os.environ.get('AYAORI_VULKAN') == '1':
+    paths += [(a/'lib/libvulkan.so','libvulkan.so'),
+              (a/'lib/libvulkan_lvp.so','libvulkan_lvp.so'),
+              (root/'libayaorivkprobe.so','libayaorivkprobe.so')]
+    aliases['libvulkan.so.1']='libvulkan.so'
+
 host = stage/'lib/arm64-v8a'
 n = stage_deps(host,deque(paths),a,root/'build-xcb-aarch64/src/.libs/libxcb.so',native=True)
 print('native ARM64:',n)

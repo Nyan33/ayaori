@@ -207,7 +207,7 @@ public final class Proof extends Activity implements Runnable {
                 owner,pid,box.getPath(),"editor",libs.getPath()).directory(root).redirectErrorStream(true)
                 .redirectOutput(editorLog).start();
             boolean exited=false;
-            long deadline=android.os.SystemClock.elapsedRealtime()+1200000;
+            long deadline=android.os.SystemClock.elapsedRealtime()+2400000;
             while(android.os.SystemClock.elapsedRealtime()<deadline) {
                 if(editor.waitFor(2,TimeUnit.SECONDS)) { exited=true;break; }
                 try { display.update(editorLog); }
