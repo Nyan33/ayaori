@@ -3,15 +3,11 @@
 from pathlib import Path
 import os,zipfile
 base=Path("guest")
-before=b"/data/data/com.winlator/files/rootfs"
-after=b"/data/data/dev.ayaoriqa/files/rootfs"
-assert len(before)==len(after)
 modes=[]
-changed=0
 native=0
 # Box64's guest loader requires the Unix owner-execute metadata on its
-# x86-64 inputs. Limit that to the four upstream Wine loader/server files.
-wine_inputs={"opt/wine/bin/wine", "opt/wine/bin/wineserver",
+# x86-64 inputs. Limit that to the three upstream Wine loader/server files.
+wine_inputs={"opt/wine/bin/wineserver",
              "opt/wine/lib/wine/x86_64-unix/wine",
              "opt/wine/lib/wine/x86_64-unix/wine-preloader"}
 guest_modes=[]
@@ -25,14 +21,11 @@ with zipfile.ZipFile("unsigned.apk","a",compression=zipfile.ZIP_DEFLATED,compres
                 modes.append("l\t"+name+"\t"+link)
             elif f.is_file():
                 data=f.read_bytes()
-                if before in data:
-                    assert not name.startswith("work/") and not data.startswith(b"MZ")
-                    data=data.replace(before,after)
-                    changed+=1
                 # AArch64: use PackageManager's read-only nativeLibraryDir. No
                 # chmod, extraction of executable host code or policy changes.
                 if data.startswith(b"\x7fELF") and int.from_bytes(data[18:20],"little")==183:
-                    lib="libayaoribox.so" if name=="usr/local/bin/box64" else f"libayaori{native}.so"
+                    assert name=="usr/bin/box64"
+                    lib="libayaoribox.so"
                     apk.writestr("lib/arm64-v8a/"+lib,data)
                     modes.append("n\t"+name+"\t"+lib)
                     native+=1
@@ -50,4 +43,4 @@ with zipfile.ZipFile("unsigned.apk","a",compression=zipfile.ZIP_DEFLATED,compres
     apk.write("payload.zip","assets/payload.zip",compress_type=zipfile.ZIP_STORED)
     apk.write("experiments/enforcing/run.sh","assets/command.txt")
     assert "lib/arm64-v8a/libayaoribox.so" in apk.namelist()
-print("Relocated private paths in",changed,"Linux files;",native,"native ELF entries in APK")
+print(native,"installed Bionic ARM64 executable; no runtime patches")
