@@ -18,7 +18,7 @@ class DeviceEvidence(unittest.TestCase):
         (self.d/"package.log").write_text(" userId=10126\n maxSdk=35 targetSdk=35\n")
         (self.d/"device.log").write_text("arm64-v8a\nEnforcing\n")
         (self.d/"dexed-windows.json").write_text(json.dumps({
-            "fixture":IDENTITY, "silence":{"peak":0}, "notes":{"peak":4385, "sha256":"c"*64}}))
+            "fixture":IDENTITY, "silence":{"peak":0}, "notes":{"peak":4385, "sha256":"c"*64, "trimmed_sha256":"d"*64}}))
         (self.d/"android-audio.json").write_text(json.dumps({
             "sample_rate_hz":48000, "verified":True, "notes":[{"note":"C4"},{"note":"G4"}],
             "longest_quiet_spans_ms":[128,384,1000]}))
@@ -30,7 +30,7 @@ AyaoriProof: SEND C seq=8 played=23000
 AyaoriProof: SEND - seq=20 played=73000
 AyaoriProof: SEND G seq=28 played=105000
 AyaoriProof: SEND - seq=40 played=160000
-AyaoriProof: TRACK_END played=196608 underruns=3 route=2 sha256="""+"c"*64+"\nAyaoriProof: TEST_OK\n")
+AyaoriProof: TRACK_TRIM gain=4 peak=17540 sha256="""+"d"*64+"""\nAyaoriProof: TRACK_END played=196608 underruns=3 route=2 sha256="""+"c"*64+"\nAyaoriProof: TEST_OK\n")
         for name,pid in (("app",88),("missing",44),("idle",66)):
             text="SELinux context: u:r:untrusted_app:s0:c1,c2\n"+hashes
             for role,n in (("app",33),("launcher",pid-1),("box",pid)):
@@ -59,7 +59,7 @@ STREAM_END batches=48 process=768 events=4
             ("idle.log","10126","10127"),("missing.log","status=1","status=0"),
             ("app.log","pitch=67","pitch=66"),("app.log",MODULE_HASH,"x"*64),
             ("launch.log","played=73000","played=23000"),("launch.log","played=196608","played=196607"),
-            ("launch.log","BLOCKED_PIPE_STOPPED","STOPPED"),("launch.log","TEST_OK","TEST_FAILED"),
+            ("launch.log","peak=17540","peak=0"),("launch.log","BLOCKED_PIPE_STOPPED","STOPPED"),("launch.log","TEST_OK","TEST_FAILED"),
             ("android-audio.json",'"verified": true','"verified": false'),
             ("android-audio.json",'"G4"','"C4"')):
             path=self.d/name

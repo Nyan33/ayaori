@@ -84,7 +84,14 @@ def render(command, notes):
             check(attack.count(target) >= 6 and not attack.count("G" if target=="C" else "C"),
                   f"unexpected {target} attack: {''.join(attack)}")
         check(100 < peak < 32767, "silence or clipping")
-    return {"peak": peak, "windows": "".join(labels), "sha256": hashlib.sha256(output).hexdigest()}
+    # Independent reference for the Activity's fixed +12.04 dB output
+    # trim. Source PCM is still compared before changing the level.
+    check(peak*4<32767, "cannot trim this patch without clipping")
+    trimmed = bytearray(len(output))
+    for pos,(sample,) in enumerate(struct.iter_unpack("<h",output)):
+        struct.pack_into("<h",trimmed,2*pos,sample*4)
+    return {"peak": peak, "windows": "".join(labels), "sha256": hashlib.sha256(output).hexdigest(),
+            "trimmed_sha256": hashlib.sha256(trimmed).hexdigest()}
 
 
 def run(args):

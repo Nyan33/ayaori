@@ -66,6 +66,13 @@ def verify(folder, recovery=False):
               "buffer_frames":int(ready[1]), "underruns":int(stop[2]), "device_type":int(stop[3]),
               "android_pcm_sha256":stop[4], "matches_windows_pcm":stop[4]==reference["notes"]["sha256"],
               "monitor":"C4, quiet, G4 on the virtual sound card", "recovery_verified":False}
+    if recovery or "TRACK_TRIM" in launch:
+        trim = one(launch, r"AyaoriProof: TRACK_TRIM gain=4 peak=(\d+) sha256=([a-f0-9]{64})$")
+        require(0<int(trim[1])<32767, "silent or clipped trim")
+        if report["matches_windows_pcm"]:
+            require(trim[2]==reference["notes"]["trimmed_sha256"] and
+                    int(trim[1])==4*reference["notes"]["peak"], "unexpected device input")
+        report.update(monitor_gain=4, monitor_peak=int(trim[1]), device_input_sha256=trim[2])
     if recovery:
         missing, idle = read(folder,"missing.log"), read(folder,"idle.log")
         first, second = worker(missing,True), worker(idle,True)

@@ -24,12 +24,13 @@ jobs:
         run: |
           t="$ANDROID_HOME/build-tools/35.0.0"
           jar="$ANDROID_HOME/platforms/android-35/android.jar"
-          javac -d "$RUNNER_TEMP/viewport-test" Xwd.java PullSequence.java tests/XwdTest.java tests/PullSequenceTest.java
+          javac -d "$RUNNER_TEMP/viewport-test" Xwd.java PullSequence.java MonitorTrim.java tests/XwdTest.java tests/PullSequenceTest.java tests/MonitorTrimTest.java
           java -cp "$RUNNER_TEMP/viewport-test" dev.ayaoriqa.XwdTest
           java -cp "$RUNNER_TEMP/viewport-test" dev.ayaoriqa.PullSequenceTest
+          java -cp "$RUNNER_TEMP/viewport-test" dev.ayaoriqa.MonitorTrimTest
           javac -d "$RUNNER_TEMP/viewport-test" tests/CaptureProof.java tests/CaptureProofTest.java
           java -Djava.awt.headless=true -cp "$RUNNER_TEMP/viewport-test" dev.ayaoriqa.CaptureProofTest
-          javac -source 8 -target 8 -bootclasspath "$jar:$t/core-lambda-stubs.jar" -d . Proof.java XDisplay.java Xwd.java PullSequence.java WorkerGuard.java FaultCheck.java
+          javac -source 8 -target 8 -bootclasspath "$jar:$t/core-lambda-stubs.jar" -d . Proof.java XDisplay.java Xwd.java PullSequence.java MonitorTrim.java WorkerGuard.java FaultCheck.java
           java -cp "$t/lib/d8.jar" com.android.tools.r8.D8 --min-api 26 --lib "$jar" --output . dev/ayaoriqa/*.class
           "$t/aapt" package -f -M AndroidManifest.xml -I "$jar" -F unsigned.apk
           zip -q unsigned.apk classes.dex

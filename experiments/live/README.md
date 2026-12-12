@@ -194,3 +194,14 @@ stalled command channel, real playback. Equality to the Windows source
 PCM is reported, not required. The watchdog tests also use isolated
 helper processes for no header, a partial packet, lifecycle cancellation
 and a process that ignores a closed pipe.
+
+The first AOSP Dexed run matched Windows PCM but did **not** pass the
+independent output check: the device peak was 104/32767 and only four of
+the required six windows per note qualified. For this single quiet patch,
+the Android lab now applies a fixed 4× (+12.04 dB) track trim after hashing
+the raw worker reply and before AudioTrack, with a second hash checked
+against the independently scaled Windows result. Reject, rather than clip,
+out-of-range samples. No system volume changes or detector relaxations.
+The Dexed lab requests a four-batch AudioTrack buffer to absorb startup
+jitter. This is a functional test, not a low-latency target. If a short
+failed device capture is retained, it is labelled unverified-device.wav.

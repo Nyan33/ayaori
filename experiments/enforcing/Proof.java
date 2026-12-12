@@ -22,7 +22,9 @@ public final class Proof extends Activity implements Runnable {
     private volatile WorkerGuard active;
     private static final long AUDIO_START=1200000, EDITOR_START=2400000;
     private WorkerGuard watch(java.lang.Process child,long timeout) throws IOException {
-        WorkerGuard guard=new WorkerGuard(child,timeout);
+        // Emulated Wine cleanup alone took 24 seconds on one AOSP TCG run.
+        // Leave time after an idle timeout to observe the child's real exit.
+        WorkerGuard guard=new WorkerGuard(child,timeout,90000);
         active=guard;
         if(disposed) {
             guard.close();
@@ -54,12 +56,13 @@ public final class Proof extends Activity implements Runnable {
     }
     // A single outstanding pull, not a decoded file or an offline score.
     // The test driver issues each new event while the AudioTrack is playing.
-    private void play(java.lang.Process child,WorkerGuard guard,boolean integrated) throws Exception {
+    private void play(java.lang.Process child,WorkerGuard guard,boolean integrated,boolean dexed) throws Exception {
         PullSequence sequence=new PullSequence(integrated);
         DataInputStream in=guard.open(sequence.header());
         OutputStream commands=child.getOutputStream();
         guard.arm("AudioTrack setup",120000);
         final int hz=48000, frames=4096;
+        MonitorTrim trim=dexed?new MonitorTrim():null;
         int min=AudioTrack.getMinBufferSize(hz,AudioFormat.CHANNEL_OUT_STEREO,AudioFormat.ENCODING_PCM_16BIT);
         check(min>0,"invalid AudioTrack minimum");
         AudioTrack track=new AudioTrack.Builder()
@@ -67,7 +70,7 @@ public final class Proof extends Activity implements Runnable {
                 .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
             .setAudioFormat(new AudioFormat.Builder().setSampleRate(hz)
                 .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
-            .setTransferMode(AudioTrack.MODE_STREAM).setBufferSizeInBytes(Math.max(min,frames*8)).build();
+            .setTransferMode(AudioTrack.MODE_STREAM).setBufferSizeInBytes(Math.max(min,frames*(dexed?16:8))).build();
         try {
             check(track.getState()==AudioTrack.STATE_INITIALIZED,"AudioTrack init");
             AudioManager audio=(AudioManager)getSystemService(AUDIO_SERVICE);
@@ -75,6 +78,7 @@ public final class Proof extends Activity implements Runnable {
                 " musicVol="+audio.getStreamVolume(AudioManager.STREAM_MUSIC));
             byte[] pcm=new byte[frames*4];
             MessageDigest hash=MessageDigest.getInstance("SHA-256");
+            MessageDigest output=dexed?MessageDigest.getInstance("SHA-256"):null;
             int lastHead=0,armHead=0;
             while(!sequence.done()) {
                 int i=sequence.count();
@@ -96,6 +100,10 @@ public final class Proof extends Activity implements Runnable {
                     Log.i(TAG,"TRACK_EDIT seq="+i+" played="+head+" bypass=1");
                 }
                 hash.update(pcm);
+                if(trim!=null) {
+                    trim.apply(pcm);
+                    output.update(pcm);
+                }
                 for(int pos=0;pos<pcm.length;) {
                     int n=track.write(pcm,pos,pcm.length-pos,AudioTrack.WRITE_BLOCKING);
                     check(n>0,"AudioTrack.write "+n);
@@ -119,6 +127,11 @@ public final class Proof extends Activity implements Runnable {
                 Thread.sleep(25);
             int played=track.getPlaybackHeadPosition();
             AudioDeviceInfo route=track.getRoutedDevice();
+            if(trim!=null) {
+                StringBuilder proof=new StringBuilder(64);
+                for(byte b:output.digest()) proof.append(Integer.toHexString((b&255)|256).substring(1));
+                Log.i(TAG,"TRACK_TRIM gain="+MonitorTrim.GAIN+" peak="+trim.peak()+" sha256="+proof);
+            }
             StringBuilder hex=new StringBuilder(64);
             for(byte b:hash.digest()) hex.append(Integer.toHexString((b&255)|256).substring(1));
             Log.i(TAG,"TRACK_END played="+played+" underruns="+track.getUnderrunCount()+
@@ -245,7 +258,7 @@ public final class Proof extends Activity implements Runnable {
                     owner,pid,box.getPath(),dexed?"dexed":"stream").directory(root).redirectError(log).start();
                 try(WorkerGuard guard=watch(child,AUDIO_START)) {
                     try {
-                        play(child,guard,false);
+                        play(child,guard,false,dexed);
                         check(child.waitFor(90,TimeUnit.SECONDS) && child.exitValue()==0,"audio worker exit");
                     } finally { guard.check(); }
                 } catch(Exception failure) {
@@ -271,7 +284,7 @@ public final class Proof extends Activity implements Runnable {
             java.lang.Process editor=builder.start();
             boolean exited=false;
             try(WorkerGuard guard=watch(editor,EDITOR_START)) {
-                FutureTask<Void> player=new FutureTask<>(()->{ play(editor,guard,true); return null; });
+                FutureTask<Void> player=new FutureTask<>(()->{ play(editor,guard,true,false); return null; });
                 try {
                     if(integrated) new Thread(player,"Ayaori-track").start();
                     long deadline=android.os.SystemClock.elapsedRealtime()+EDITOR_START;

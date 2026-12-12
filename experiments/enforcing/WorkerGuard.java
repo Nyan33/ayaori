@@ -9,13 +9,18 @@ import java.util.concurrent.TimeUnit;
 // missing first byte and a stopped mid-packet worker, not just waitFor().
 final class WorkerGuard implements AutoCloseable {
     private final Process child;
+    private final long expiryGraceMillis;
     private final Thread watchdog;
     private String phase, expired;
     private long deadline;
     private boolean closed;
 
     WorkerGuard(Process child, long startupMillis) {
+        this(child,startupMillis,4000);
+    }
+    WorkerGuard(Process child,long startupMillis,long expiryGraceMillis) {
         this.child=child;
+        this.expiryGraceMillis=expiryGraceMillis;
         phase="startup";
         deadline=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(startupMillis);
         watchdog=new Thread(this::watch,"Ayaori-VST-watchdog");
@@ -61,7 +66,7 @@ final class WorkerGuard implements AutoCloseable {
         try { child.getOutputStream().close(); }
         catch(IOException ignored) { /* Already closed or broken pipe. */ }
         try {
-            if(child.waitFor(4,TimeUnit.SECONDS)) return;
+            if(child.waitFor(timedOut()?expiryGraceMillis:4000,TimeUnit.MILLISECONDS)) return;
             child.destroy();
             if(!child.waitFor(6,TimeUnit.SECONDS)) child.destroyForcibly();
         } catch(InterruptedException e) {
@@ -96,7 +101,7 @@ final class WorkerGuard implements AutoCloseable {
             notifyAll();
         }
         if(stop) stopChild();
-        try { watchdog.join(12000); }
+        try { watchdog.join(expiryGraceMillis+8000); }
         catch(InterruptedException e) { Thread.currentThread().interrupt(); }
         if(child.isAlive()) child.destroyForcibly();
     }

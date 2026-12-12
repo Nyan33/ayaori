@@ -144,6 +144,10 @@ def measure(raw, output):
             for n, hits in zip(('C4','G4'),phrase):
                 end = min(len(labels),hits[-1]+pad+1,hits[0]+(RATE//WINDOW)*30)
                 cut(output/f'android-output-{n}.wav', raw, max(0,hits[0]-pad),end)
+    elif os.environ.get("DEXED")=="true" and labels and len(labels)*WINDOW<=RATE*30:
+        # Keep a bounded, failed live capture for diagnosis, explicitly
+        # separate from a validated output clip. Never upload idle minutes.
+        cut(output/"unverified-device.wav",raw,0,len(labels))
     evidence = json.dumps(report,indent=2) + '\n'
     (output/'android-audio.json').write_text(evidence)
     print(evidence,end='')
