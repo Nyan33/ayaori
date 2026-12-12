@@ -42,6 +42,8 @@ class Sound final : public QIODevice {
     std::atomic<bool> previewOn{};
     std::unique_ptr<QAudioSink> sink;
     bool testing=false, floating=false;
+    std::array<char,8> fragment{};
+    int pendingBytes=0;
     QByteArray outputId;
     int bufferFrames=1024;
     std::atomic<int> seekTo{-1},cursor{0},note{-1},peak{0};
@@ -51,7 +53,7 @@ class Sound final : public QIODevice {
     qint64 writeData(const char*,qint64) override{return -1;}
 public:
     Monitor monitor;
-    explicit Sound(bool test);
+    explicit Sound(bool test,bool testFloat=false);
     ~Sound() override;
     bool isSequential() const override{return true;}
     qint64 bytesAvailable() const override{return 8192+QIODevice::bytesAvailable();}

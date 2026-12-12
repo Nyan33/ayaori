@@ -8,7 +8,7 @@ struct Preferences {
     QByteArray outputId;
     int bufferFrames=1024;
     int snap=0,velocity=96,initialBpm=120;
-    bool audition=true,ghosts=true,hints=true;
+    bool audition=true,ghosts=true,hints=true,touch=false;
     bool operator==(const Preferences&) const=default;
 };
 // Versioned local application state, never stored in .ayaori song files.

@@ -15,6 +15,18 @@ No wordmark in the editor. Track headers are names and level states, not instrum
 F9 has its own mixer surface. Compact touch mode prioritizes one editor at a time.
 These are design constraints; see the verified workflow in the README for shipped scope.
 
+## Desktop touch layout
+
+In Edit → Preferences → Editing, select **Touch layout**. It switches
+between Arrangement and Piano instead of shrinking two stacked editors.
+The transport stays put. File, Edit, View and Project collapse into **⋯**
+on narrow windows. Taller browser rows support [kinetic scrolling](https://doc.qt.io/qt-6/qscroller.html).
+On the roll, slide a finger vertically over the key strip to change pitch
+range. Spread fingers over the note grid for a closer view or pinch them
+together for context. The first draft is cancelled when a second finger
+joins. The [Qt touch sequence](https://doc.qt.io/qt-6/qtouchevent.html)
+must end before another edit can begin. This does not claim phone support.
+
 ## Per-note slides (when the engine advertises support)
 
 The [FL Studio piano roll](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/pianoroll.htm)

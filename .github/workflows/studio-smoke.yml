@@ -72,7 +72,7 @@ jobs:
           $process = Start-Process -FilePath "$folder/AyaoriStudio.exe" -ArgumentList '--smoke proof' -WorkingDirectory $PWD -PassThru
           if (!$process.WaitForExit(90000)) { $process.Kill(); throw 'Desktop smoke timeout' }
           if ($process.ExitCode) { throw "Desktop smoke exited $($process.ExitCode)" }
-          foreach ($item in 'night.mid','night.ayaori','patterns.png','preferences.png','mixer.png','mixer-compact.png','export-stems.png','export-midi.png','piano.png') {
+          foreach ($item in 'night.mid','night.ayaori','patterns.png','preferences.png','mixer.png','mixer-compact.png','export-stems.png','export-midi.png','piano.png','touch-arrange.png','touch-piano.png','touch-small.png') {
             if ((Get-Item "$proof/$item").Length -lt 64) { throw "Missing proof: $item" }
           }
       - name: Keep the verified test folder

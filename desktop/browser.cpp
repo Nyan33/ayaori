@@ -5,6 +5,7 @@
 #include <QDrag>
 #include <QMimeData>
 #include <QSettings>
+#include <QScroller>
 #include <QStandardPaths>
 #include <QStyledItemDelegate>
 #include <QFutureWatcher>
@@ -75,7 +76,7 @@ class FileRow final : public QStyledItemDelegate {
     Browser& panel;
 public:
     explicit FileRow(Browser& b):QStyledItemDelegate(&b),panel(b){}
-    QSize sizeHint(const QStyleOptionViewItem&,const QModelIndex&) const override{return {90,rowHeight};}
+    QSize sizeHint(const QStyleOptionViewItem&,const QModelIndex&) const override{return {90,panel.w.prefs.touch?44:rowHeight};}
     void paint(QPainter* painter,const QStyleOptionViewItem& o,const QModelIndex& index) const override {
         auto& p=*painter;p.save();p.setClipRect(o.rect);
         auto r=o.rect;bool selected=o.state&QStyle::State_Selected;
@@ -97,6 +98,24 @@ public:
         p.restore();
     }
 };
+}
+void Browser::applyDensity(){
+    bool touch=w.prefs.touch;
+    setMinimumWidth(touch?222:192);
+    back->parentWidget()->setFixedHeight(touch?44:32);
+    favorite->parentWidget()->setFixedHeight(touch?52:40);
+    search->parentWidget()->setFixedHeight(touch?52:40);
+    autoListen->parentWidget()->setFixedHeight(touch?44:32);
+    listen->parentWidget()->setFixedHeight(touch?44:34);
+    search->setMinimumHeight(touch?44:0);
+    locations->setMinimumHeight(touch?44:0);
+    if(touch)QScroller::grabGesture(view->viewport(),QScroller::TouchGesture);
+    else QScroller::ungrabGesture(view->viewport());
+    // Drop the view's cached uniform height when restoring desktop density.
+    view->setUniformRowHeights(false);
+    view->doItemsLayout();
+    view->setUniformRowHeights(true);
+    view->doItemsLayout();
 }
 Browser::Browser(Window& owner,const QString& path):w(owner) {
     setObjectName("browser");setAccessibleName("File browser");setMinimumWidth(192);setMaximumWidth(440);

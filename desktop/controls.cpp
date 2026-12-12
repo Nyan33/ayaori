@@ -130,12 +130,12 @@ void Button::paintEvent(QPaintEvent*) {
     if(hasFocus() && testAttribute(Qt::WA_KeyboardFocusChange)){
         p.setPen(amber);p.setBrush(Qt::NoBrush);p.drawRoundedRect(r,3,3);
     }
-    const int size=std::min({width()-6,height()-6,20});
+    const int size=std::min({width()-6,height()-6,height()>=44?23:20});
     glyph(p,symbol,QRectF((width()-size)*.5,(height()-size)*.5+isDown(),size,size),
           !isEnabled()?QColor("#656b75"):active?amber:hover||hardware?ink:dim);
 }
 Button* button(QBoxLayout* box,G g,const QString& title,std::function<void()> cb,int w,bool hw) {
-    auto b=new Button(g,title,hw);b->setFixedWidth(w);box->addWidget(b);
+    auto b=new Button(g,title,hw);b->desktopWidth=w;b->setFixedWidth(w);box->addWidget(b);
     QObject::connect(b,&QToolButton::clicked,b,[cb]{cb();});
     return b;
 }

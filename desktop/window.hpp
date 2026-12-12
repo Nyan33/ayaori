@@ -39,7 +39,13 @@ struct Arrangement:Pane {
 };
 struct Roll:Pane {
     using Pane::Pane;
-    static constexpr int rows=25;
+    int rows=25;
+    struct Scroll {int pressY,base;};
+    std::optional<Scroll> keyScroll;
+    struct Pinch { double heightSpan,anchorPitch; };
+    std::optional<Pinch> pinch;
+    bool finger=false;
+    bool event(QEvent*) override;
     int bases[3]={25,29,49};
     int activeSlide=-1;
     int selected=-1,velocity=96,length=4,step=1;
@@ -120,6 +126,7 @@ struct Mixer:Pane {
 };
 struct Window final:QWidget {
     explicit Window(bool test=false,QString settingsFile={},QString folder={});
+    ~Window() override;
     bool testing;
     Preferences prefs;
     QString settingsPath;
@@ -149,14 +156,16 @@ struct Window final:QWidget {
     QComboBox *clips,*gridSnap;
     QLabel *time,*elapsed,*status=nullptr,*values;
     Browser* browser;
-    Button* browseButton;
+    Button *browseButton,*touchMenu;
     bool browserOpen[4]={true,false,false,false};
     QTimer pulse;
     QWidget* peakDisplay;
     int level=0;
-    QAction *undoAction,*redoAction;
+    QAction *undoAction,*redoAction,*duplicateAction;
     bool compact=false;
     void applyPreferences(const Preferences&);
+    void applyDensity();
+    void arrangeTransport();
     void settings();
     void signature(int tick);
     void buildMenus();

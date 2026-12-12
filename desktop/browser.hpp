@@ -34,6 +34,7 @@ struct Browser final : QWidget {
     QString current;
     QStringList recent,stars;
     explicit Browser(Window& owner,const QString& path);
+    void applyDensity();
     void browse(QString path,bool remember=true);
     void setFavorite();
     void refreshLocations();

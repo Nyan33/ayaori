@@ -17,7 +17,10 @@
 #include <QPushButton>
 #include <QKeyEvent>
 #include <QMouseEvent>
+#include <QTouchEvent>
+#include <QPointingDevice>
 #include <cstdio>
+#include <cstring>
 
 namespace ui {
 static void sendMouse(QWidget* widget,QPoint p,QEvent::Type type,Qt::MouseButton b=Qt::LeftButton){
@@ -51,6 +54,30 @@ int smoke(const QString& dir) {
     QImage fader(":/console/branding/fader.png");
     CHECK(fader.size()==QSize(128,192) && fader.hasAlphaChannel() && fader.pixelColor(0,0).alpha()==0);
     CHECK(fader.pixelColor(64,96).red()>200 && fader.pixelColor(64,96).blue()<210);
+    for(bool fp:{false,true}){
+        Sound backend(true,fp);
+        auto plan=compile(demo());
+        std::array<float,8192> reference{};
+        render(plan,0,4096,reference.data());
+        backend.publish(std::move(plan));CHECK(backend.start());
+        QByteArray received;
+        int target=fp?32768:16384;
+        constexpr int sizes[]={1,3,7,13,513,4097,199,8191};
+        for(int i=0;received.size()<target;++i){
+            auto n=std::min(qsizetype(sizes[i%8]),target-received.size());
+            auto part=backend.read(n);CHECK(part.size()==n);received+=part;
+        }
+        CHECK(backend.position()==4096);
+        for(int i=0;i<8192;++i){
+            if(fp){
+                float actual;std::memcpy(&actual,received.data()+4*i,4);
+                CHECK(actual==std::clamp(reference[i],-1.f,1.f));
+            }else{
+                int16_t actual;std::memcpy(&actual,received.data()+2*i,2);
+                CHECK(actual==quantize(reference[i]));
+            }
+        }
+    }
     QTemporaryDir isolated;
     CHECK(isolated.isValid());
     const QString prefsPath=isolated.filePath("local/preferences.json");
@@ -103,6 +130,29 @@ int smoke(const QString& dir) {
     QApplication::processEvents();
     CHECK(w.mode==View::Piano && w.track==2 && !w.arrange->isVisible()&&!b->isVisible());
     key(w,Qt::Key_F7);CHECK(w.mode==View::Arrange && w.arrange->isVisible());
+    key(w,Qt::Key_N,Qt::ControlModifier);CHECK(w.song.bpm==120);
+    tap(w.arrange,w.arrange->cell(1,0).center());
+    CHECK(w.track==1&&w.slot==0 && !w.copy->isEnabled());
+    for(int i=0;i<4;i++)tap(w.roll,w.roll->noteRect({0,i*16*Step,Step,39+i,96}).center());
+    auto four=w.clip();CHECK(four.notes.size()==4 && w.copy->isEnabled());
+    key(w,Qt::Key_D,Qt::ControlModifier);
+    CHECK(w.slot==1 && w.clip().notes.size()==4 && w.clip().id!=four.id);
+    for(int i=0;i<4;i++)CHECK(w.clip().notes[i].id!=four.notes[i].id);
+    auto ending=w.roll->noteRect(w.clip().notes.back()).center();
+    auto high=w.roll->noteRect({0,48*Step,4*Step,47,96}).center();
+    drag(w.roll,ending,high);
+    CHECK(w.clip().notes.back().pitch==47 && w.song.tracks[1].clips[0]==four);
+    auto bass=w.song;
+    key(w,Qt::Key_Z,Qt::ControlModifier);CHECK(w.clip().notes.back().pitch==42);
+    key(w,Qt::Key_Y,Qt::ControlModifier);CHECK(w.song==bass);
+    CHECK(w.saveAs(isolated.filePath("bass.ayaori")));
+    QFile damaged(isolated.filePath("damaged.ayaori"));
+    CHECK(damaged.open(QIODevice::WriteOnly));damaged.write("{");damaged.close();
+    w.openFile(damaged.fileName());CHECK(w.song==bass && w.file.endsWith("bass.ayaori"));
+    CHECK(!w.saveAs(damaged.fileName()) && w.file.endsWith("bass.ayaori"));
+    CHECK(readSong(pathOf(w.file))==bass);
+    w.openFile(library+"/Night shuttle.ayaori");
+    CHECK(w.song==demo());w.select(2,0);
     auto before=w.song;
     auto where=w.roll->noteRect({0,5*Step,Step,55,96}).center();
     tap(w.roll,where);
@@ -375,6 +425,7 @@ int smoke(const QString& dir) {
             d->findChild<QSpinBox*>("velocity")->setValue(84);
             d->findChild<QSpinBox*>("defaultBpm")->setValue(143);
             d->findChild<QCheckBox*>("ghosts")->setChecked(false);
+            d->findChild<QCheckBox*>("touch")->setChecked(true);
             d->findChild<QDialogButtonBox*>()->button(accept?QDialogButtonBox::Ok:QDialogButtonBox::Cancel)->click();
         });
         key(w,Qt::Key_Comma,Qt::ControlModifier);
@@ -383,12 +434,72 @@ int smoke(const QString& dir) {
     configure(false);CHECK(settingsShot&&w.prefs==Preferences{}&&!QFile::exists(prefsPath));
     configure(true);CHECK(w.sound.requestedBuffer()==512 && !w.prefs.audition && !w.roll->ghost);
     CHECK(w.roll->step==2 && w.roll->velocity==84 && w.song==changed);
+    CHECK(w.prefs.touch && !w.roll->isVisible() && w.arrange->isVisible());
+    w.resize(1136,710);w.seek(7*PPQ);QApplication::processEvents();
+    auto focus=visibleFile("Night shuttle.ayaori");
+    CHECK(focus.isValid());b->view->setCurrentIndex(focus);QApplication::processEvents();
+    CHECK(b->view->visualRect(focus).height()>=44 && w.play->size()==QSize(44,44));
+    CHECK(capture("touch-arrange"));
+    auto tile=w.arrange->cell(2,0);
+    int end=w.arrange->left()+(w.arrange->width()-w.arrange->left())*5/8;
+    drag(w.arrange,{tile.right()-14,tile.center().y()},{end,tile.center().y()});
+    CHECK(w.song.tracks[2].placements[0].length==20*PPQ);
+    w.undoButton->click();CHECK(w.song==changed);
+    sendMouse(w.arrange,w.arrange->cell(2,0).center(),QEvent::MouseButtonDblClick);
+    QApplication::processEvents();
+    CHECK(w.roll->isVisible() && w.roll->rows==16 && !w.arrange->isVisible() && !b->isVisible());
+    int pitch=w.roll->bases[2];auto grid=w.roll->gridRect();
+    int scroll=grid.height()*3/w.roll->rows;
+    drag(w.roll,{32,170},{32,170+scroll});
+    CHECK(w.roll->bases[2]==pitch+3 && w.song==changed);
+    drag(w.roll,{32,170+scroll},{32,170});
+    CHECK(w.roll->bases[2]==pitch && w.song==changed);
+    CHECK(capture("touch-piano"));
+    // Send real Qt touch sequences, not mouse clicks standing in for pinch.
+    QPointingDevice pad("Touch fixture",901,QInputDevice::DeviceType::TouchScreen,
+                        QPointingDevice::PointerType::Finger,QInputDevice::Capability::Position,5,0);
+    using State=QEventPoint::State;
+    auto contact=[&](int id,QPoint p,State s){
+        return QEventPoint(id,s,w.roll->mapTo(&w,p),w.roll->mapToGlobal(p));
+    };
+    auto send=[&](QEvent::Type kind,QList<QEventPoint> points){
+        QTouchEvent ev(kind,&pad,Qt::NoModifier,points);
+        QApplication::sendEvent(w.roll,&ev);
+        return ev.isAccepted();
+    };
+    auto a=w.roll->noteRect({0,2*Step,Step,pitch+2,84}).center();
+    auto other=a+QPoint(160,0);auto spread=a+QPoint(280,0);
+    CHECK(send(QEvent::TouchBegin,{contact(1,a,State::Pressed)}) && w.roll->drag);
+    CHECK(send(QEvent::TouchUpdate,{contact(1,a,State::Stationary),contact(2,other,State::Pressed)}));
+    CHECK(!w.roll->drag && w.roll->pinch);
+    CHECK(send(QEvent::TouchUpdate,{contact(1,a,State::Stationary),contact(2,spread,State::Updated)}));
+    CHECK(w.roll->rows<16);
+    CHECK(send(QEvent::TouchUpdate,{contact(1,a,State::Stationary),contact(2,spread,State::Released)}));
+    CHECK(send(QEvent::TouchEnd,{contact(1,a,State::Released)}));
+    CHECK(!w.roll->drag && !w.roll->pinch && w.song==changed && !w.history.canUndo());
+    auto mark=w.roll->noteRect({0,0,Step,w.roll->bases[2]+2,84}).center();
+    CHECK(send(QEvent::TouchBegin,{contact(1,mark,State::Pressed)}) && w.roll->drag);
+    CHECK(send(QEvent::TouchCancel,{}));
+    CHECK(!w.roll->drag && w.song==changed);
+    CHECK(send(QEvent::TouchBegin,{contact(1,mark,State::Pressed)}));
+    CHECK(send(QEvent::TouchEnd,{contact(1,mark,State::Released)}));
+    CHECK(w.clip().notes.size()==changed.tracks[2].clips[0].notes.size()+1);
+    w.undoButton->click();CHECK(w.song==changed);
+    w.resize(820,520);QApplication::processEvents();
+    CHECK(w.touchMenu->isVisible() && !w.menus->isVisible() && w.touchMenu->menu()->actions().size()==4);
+    CHECK(w.views[3]->mapTo(&w,w.views[3]->rect().topRight()).x()<w.width());
+    w.views[0]->click();QApplication::processEvents();
+    CHECK(w.arrange->isVisible() && !w.roll->isVisible());
+    CHECK(capture("touch-small"));
     key(w,Qt::Key_N,Qt::ControlModifier);CHECK(w.song.bpm==143);
     {
         Window restarted(true,prefsPath,library);
         CHECK(restarted.browser->stars.contains(library));
         CHECK(restarted.prefs==w.prefs && restarted.roll->step==2 && !restarted.roll->ghost);
         CHECK(restarted.sound.requestedBuffer()==512 && restarted.song.bpm==120);
+        CHECK(restarted.prefs.touch && restarted.rollBox->isHidden());
+        restarted.applyPreferences(Preferences{});
+        CHECK(restarted.roll->rows==25 && !restarted.rollBox->isHidden() && restarted.play->size()==QSize(42,32));
     }
     QFile settingsFile(prefsPath);
     auto replace=[&](QByteArray bytes){

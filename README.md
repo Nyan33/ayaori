@@ -31,6 +31,11 @@ or deploy the runtime with `windeployqt`. Neither requires Blender at runtime.
 - **Project settings** changes the initial meter. Right-click the arrangement
   ruler for a marker. **F8** opens automation, double-click for detailed
   point values. **Ctrl+,** opens preferences.
+- **Edit → Preferences → Editing → Touch layout** keeps one editor in view,
+  gives toolbar icons and file rows 44 logical pixels, and folds the menus
+  into **⋯** on a narrow screen. Double-tap a clip to edit; swipe the piano
+  keys to scroll or pinch in the grid to change the pitch range. A second
+  finger cancels the draft note. This is a desktop tablet layout, not an APK.
 - **F9** opens the separate mixer. Drag a rotary balance control vertically
   or ride a channel/master fader. Shift-drag for precision, Esc cancels,
   double-click resets. The original 0–100 linear gain is displayed in dB.

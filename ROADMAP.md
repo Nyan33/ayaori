@@ -1,6 +1,24 @@
 # Ayaori · Roadmap
 
-All milestones are open. Checked items below refer to the headless prototype only. The native workstation and the optional Windows plug-in experiment can progress independently. Each milestone ends with a reproducible demonstration, not a feature count.
+All cross-platform milestones are open. Checked items record specific prototype tests, not product readiness. The native workstation and the optional Windows plug-in experiment can progress independently. Each milestone ends with a reproducible demonstration, not a feature count.
+
+## Studio branch evidence
+
+Run the [Studio test commands](README.md#build-the-studio). The optional Qt
+test drives the same executable as a musician. `--smoke DIR` writes actual
+workspace, browser, automation, piano, mixer, compact and touch captures,
+a project and a Type 1 MIDI file. It uses Qt input events and a memory audio
+sink, not physical speakers or a touchscreen.
+
+- [x] Reopen the edited project and an embedded sample without its source WAV.
+- [x] Check a two-bar source repeated for five bars, mixed signatures, Undo and
+  the final partial repeat in the rendered audio.
+- [x] Exercise transport, editor navigation, file preview and browser shortcuts.
+- [x] Verify touch press, second-contact cancellation, pinch, release without
+  a stray note, and one-finger creation via synthetic Qt touch events.
+- [x] Render aligned stems and MIDI with the same range and tempo clock.
+- [x] Test fragmented PCM16 and float playback reads against a reference render.
+- [ ] Repeat gestures on real hardware and check the negotiated audio route.
 
 ## M0 · Hear the same bar everywhere
 
@@ -12,10 +30,10 @@ All milestones are open. Checked items below refer to the headless prototype onl
 
 ## M1 · Finish an eight-bar idea
 
-- [ ] At 120 BPM in 4/4, create Drums, Bass and Lead. Draw Bass A in bars 1–4, duplicate it into bars 5–8, and change the ending. The first four bars must stay untouched.
+- [x] At 120 BPM in 4/4, create Drums, Bass and Lead. Draw Bass A in bars 1–4, duplicate it into bars 5–8, and change the ending. The first four bars must stay untouched.
 - [ ] Write the lead over read-only bass ghosts. Audition, snap, resize and edit velocity. Undo a full drag in one step and redo it. Repeat with touch, including a two-finger zoom that creates no stray note.
 - [ ] Save on Android, reopen on Linux and Windows, then export stereo WAV. Check note IDs, timing, velocity and levels. With tails disabled, eight bars must be exactly 16 seconds (768,000 frames at 48 kHz).
-- [ ] Simulate a failed save and verify that the previous project still opens. Confirm a malformed file cannot replace the active session.
+- [x] Simulate a failed save and verify that the previous project still opens. Confirm a malformed file cannot replace the active session.
 
 **Pass:** complete the workflow offline with built-in sounds, without hand-editing files. Compare repeated renders of the same fixture on the same build.
 

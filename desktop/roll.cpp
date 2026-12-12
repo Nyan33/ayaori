@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "window.hpp"
 #include <QMouseEvent>
+#include <QTouchEvent>
+#include <QLineF>
 #include <QWheelEvent>
 #include <algorithm>
 #include <QKeyEvent>
@@ -105,7 +107,8 @@ void Roll::changeTool(Tool next){
     w.sync();setFocus();updatePointer(mapFromGlobal(QCursor::pos()));
 }
 void Roll::cancel(){
-    drag.reset();seeking=false;sourcePreview=-1;update();
+    drag.reset();keyScroll.reset();pinch.reset();finger=false;
+    seeking=false;sourcePreview=-1;update();
 }
 int Roll::pitchAt(QPoint p) const {
     auto g=gridRect();
@@ -119,7 +122,7 @@ int Roll::hit(QPoint p,bool velocities)const {
         auto r=noteRect(notes[i]);
         if(!velocities){if(r.contains(p))return i;continue;}
         int dx=std::abs(p.x()-r.x()-3);
-        if(dx>9)continue;
+        if(dx>(w.prefs.touch?14:9))continue;
         int y=height()-5-(height()-gridRect().bottom()-16)*notes[i].velocity/127;
         double d=dx*40+std::abs(p.y()-y);
         if(d<score){score=d;best=i;}
@@ -154,7 +157,7 @@ void Roll::updatePointer(QPoint pos){
     else if(tool==Glide)icon=Pointer::Point;
     else if(int i=hit(pos);i>=0){
         auto r=noteRect(w.clip().notes[i]);
-        icon=r.right()-pos.x()<std::min(7,r.width()/3)?Pointer::Trim:Pointer::Move;
+        icon=r.right()-pos.x()<std::min(w.prefs.touch?15:7,r.width()/3)?Pointer::Trim:Pointer::Move;
     }else if(tool==Draw)icon=Pointer::Pencil;
     if(hover!=icon){hover=icon;setCursor(pointer(icon,devicePixelRatioF()));}
 }
@@ -223,10 +226,58 @@ void Roll::keyPressEvent(QKeyEvent* e){
     default:QWidget::keyPressEvent(e);
     }
 }
+bool Roll::event(QEvent* e){
+    const auto kind=e->type();
+    if(kind==QEvent::TouchCancel){cancel();e->accept();return true;}
+    if((kind!=QEvent::TouchBegin && kind!=QEvent::TouchUpdate && kind!=QEvent::TouchEnd) ||
+       !testAttribute(Qt::WA_AcceptTouchEvents))return QWidget::event(e);
+    auto* touch=static_cast<QTouchEvent*>(e);
+    const auto& points=touch->points();
+    e->accept();
+    if(kind==QEvent::TouchBegin)cancel();
+    if(points.isEmpty()){cancel();return true;}
+    auto local=[&](int i){return mapFromGlobal(points[i].globalPosition());};
+    if(points.size()>1 || pinch){
+        // A second finger cancels the draft, even if both contacts lift in
+        // the same frame. Never reinterpret the last finger as a new note.
+        if(kind==QEvent::TouchEnd){cancel();return true;}
+        if(points.size()<2)return true;
+        const auto g=gridRect();
+        double y=((local(0).y()+local(1).y())*.5-g.top())/g.height();
+        double span=std::max(24.,double(QLineF(local(0),local(1)).length()));
+        auto& base=bases[w.track];
+        if(!pinch){
+            cancel();
+            pinch=Pinch{rows*span,base+rows*(1.-y)};
+            w.sync();
+        }else if(points[0].state()!=QEventPoint::State::Released &&
+                points[1].state()!=QEventPoint::State::Released){
+            rows=std::clamp(int(std::lround(pinch->heightSpan/span)),8,32);
+            base=std::clamp(int(std::lround(pinch->anchorPitch-rows*(1.-y))),24,96-rows);
+            for(auto& low:bases)low=std::clamp(low,24,96-rows);
+            update();
+        }
+        return true;
+    }
+    const bool begin=kind==QEvent::TouchBegin,end=kind==QEvent::TouchEnd;
+    if(!begin&&!finger)return true;
+    QMouseEvent pointer(begin?QEvent::MouseButtonPress:end?QEvent::MouseButtonRelease:QEvent::MouseMove,
+                        local(0),points[0].globalPosition(),begin||end?Qt::LeftButton:Qt::NoButton,
+                        end?Qt::NoButton:Qt::LeftButton,touch->modifiers());
+    if(begin){mousePressEvent(&pointer);finger=true;}
+    else if(end){mouseReleaseEvent(&pointer);finger=false;}
+    else mouseMoveEvent(&pointer);
+    return true;
+}
 void Roll::mouseMoveEvent(QMouseEvent* e){
     auto g=gridRect();
     auto pos=e->position().toPoint();
     int edge=g.x()+g.width()*w.song.tracks[w.track].placements[w.slot].source/ClipTicks;
+    if(keyScroll){
+        int dy=int(std::lround((pos.y()-keyScroll->pressY)*double(rows)/g.height()));
+        bases[w.track]=std::clamp(keyScroll->base+dy,24,96-rows);
+        update();return;
+    }
     if(sourcePreview>0){sourcePreview=sourceAt(pos);update();return;}
     if(pos.y()<g.y() && std::abs(pos.x()-edge)<11){
         hover=Pointer::Trim;setCursor(pointer(hover,devicePixelRatioF()));return;
@@ -301,7 +352,12 @@ void Roll::mousePressEvent(QMouseEvent* e){
     if(seeking){mouseMoveEvent(e);return;}
     bool velocities=pos.y()>g.bottom();
     int pitch=pitchAt(pos);
-    if(pos.x()<g.x()){if(!velocities)w.preview(pitch,velocity);return;}
+    if(pos.x()<g.x()){
+        if(!velocities && w.prefs.touch && e->button()==Qt::LeftButton)
+            keyScroll=Scroll{pos.y(),bases[w.track]};
+        else if(!velocities)w.preview(pitch,velocity);
+        return;
+    }
 #ifdef AYAORI_HAS_NOTE_SLIDES
     if(!velocities && canGlide() && startSlide(pos,e->button()==Qt::RightButton||tool==Erase))return;
 #endif
@@ -318,7 +374,7 @@ void Roll::mousePressEvent(QMouseEvent* e){
         else if(e->modifiers().testFlag(Qt::ControlModifier)){action=Action::Copy;n.id=w.song.nextId;}
         else {
             auto r=noteRect(n);
-            action=r.right()-pos.x()<std::min(7,r.width()/3)?Action::Trim:Action::Move;
+            action=r.right()-pos.x()<std::min(w.prefs.touch?15:7,r.width()/3)?Action::Trim:Action::Move;
         }
     }else if(!velocities && !remove && tool==Draw){
         int tick=(pos.x()-g.x())*64/g.width()/step*step*Step;
@@ -333,6 +389,12 @@ void Roll::mousePressEvent(QMouseEvent* e){
 }
 void Roll::mouseReleaseEvent(QMouseEvent* e){
     seeking=false;
+    if(keyScroll){
+        mouseMoveEvent(e);
+        int y=keyScroll->pressY;keyScroll.reset();
+        if(std::abs(e->position().y()-y)<9)w.preview(pitchAt({0,y}),velocity);
+        return;
+    }
     if(sourcePreview>0){
         auto end=sourcePreview;sourcePreview=-1;
         w.edit([&]{w.song.tracks[w.track].placements[w.slot].source=end;});
@@ -356,7 +418,7 @@ void Roll::mouseReleaseEvent(QMouseEvent* e){
     updatePointer(e->position().toPoint());
 }
 void Roll::wheelEvent(QWheelEvent* e){
-    if(drag)return;
+    if(drag||keyScroll)return;
     auto& pitch=bases[w.track];pitch=std::clamp(pitch+(e->angleDelta().y()>0?3:-3),24,96-rows);
     update();e->accept();
 }

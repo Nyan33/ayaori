@@ -10,6 +10,30 @@ Desktop favors keyboard shortcuts and precise pointer edits. On a phone, open th
 
 Use a matte graphite grid, clear bar lines and amber focus. Reserve physical depth for knobs, meters and faders. Bake lighting and materials in Blender; draw changing indicators in 2D. No runtime 3D dependency by default.
 
+## Current Studio boundary
+
+`-DAYAORI_DESKTOP=ON` selects a Qt Widgets test host; it is not the proposed
+Qt Quick Android client. The widget tree is disposable: clip, placement,
+mix, meter and embedded sample data belong to Song and use one History.
+[Wire versions](desktop/FORMAT.md) reject unsupported device project files.
+Per-machine options, pinned folders and gesture state stay out of the song.
+
+Playback pulls an immutable plan through a single-producer/single-consumer
+mailbox. The UI collects retired objects and replaces unconsumed edits.
+If a retired plan is awaiting collection the audio side keeps its current
+plan. The Qt stream retains incomplete stereo frames across byte reads.
+The mixer observes bounded analysis blocks; it can drop a display update,
+not an audio frame. The UI owns FFT, painting and widget teardown. Exports
+run against a snapshot, off the audio callback, and share the placement
+visitor and musical clock. See [interchange](desktop/EXPORT.md).
+
+The desktop touch preference changes layout, not the edit model. A single
+finger uses the same note transaction as a pointer. A second finger cancels
+that draft and controls a pitch-centred viewport until all contacts lift.
+A cancelled touch never commits. The file list independently accepts kinetic
+scrolling. Hardware touch, tablet audio routes and Android lifecycle tests
+are outstanding.
+
 ## Ownership and data flow
 
 | Boundary | Responsibility |

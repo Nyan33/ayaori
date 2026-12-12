@@ -8,18 +8,20 @@
 
 namespace ui {
 using namespace ayaori;
-Sound::Sound(bool test):testing(test){open(QIODevice::ReadOnly|QIODevice::Unbuffered);}
+Sound::Sound(bool test,bool testFloat):testing(test),floating(test&&testFloat){open(QIODevice::ReadOnly|QIODevice::Unbuffered);}
 Sound::~Sound(){if(sink)sink->stop();sink.reset();close();}
 bool Sound::configure(QByteArray device,int frames){
     if(device==outputId && frames==bufferFrames)return false;
     pause();stopPreview();note.store(-2);
     if(sink){sink->stop();sink.reset();}
+    pendingBytes=0;
     outputId=std::move(device);bufferFrames=frames;return true;
 }
 bool Sound::openOutput(){
     if(testing)return true;
     if(sink && sink->state()!=QAudio::StoppedState)return true;
     if(sink){sink->stop();sink.reset();}
+    pendingBytes=0;
     auto device=QMediaDevices::defaultAudioOutput();
     if(!outputId.isEmpty()){
         device=QAudioDevice{};
@@ -102,17 +104,32 @@ qint64 Sound::readData(char* bytes,qint64 count) {
     float stereo[block*2];
     int16_t pcm[block*2];
     int width=floating ? 8 : 4;
-    qint64 written=0;
-    while(count>=width){
-        int n=int(std::min<qint64>(count/width,block));
-        pull(stereo,n);
-        if(floating)std::memcpy(bytes,stereo,n*width);
-        else{
-            for(int i=0;i<n*2;++i)pcm[i]=quantize(stereo[i]);
-            std::memcpy(bytes,pcm,n*width);
-        }
-        written+=n*width;bytes+=n*width;count-=n*width;
+    if(count<=0)return 0;
+    const auto requested=count;
+    // QIODevice requests bytes; not every backend read ends on a stereo
+    // frame. Retain the last partial frame instead of dropping or replaying it.
+    if(pendingBytes){
+        int n=int(std::min<qint64>(pendingBytes,count));
+        std::memcpy(bytes,fragment.data()+width-pendingBytes,n);
+        bytes+=n;count-=n;pendingBytes-=n;
     }
-    return written;
+    while(count>0){
+        int bytesNow=int(std::min<qint64>(count,block*width));
+        int n=(bytesNow+width-1)/width;
+        pull(stereo,n);
+        const char* data;
+        if(floating){
+            for(int i=0;i<n*2;++i)stereo[i]=std::clamp(stereo[i],-1.f,1.f);
+            data=reinterpret_cast<const char*>(stereo);
+        }else{
+            for(int i=0;i<n*2;++i)pcm[i]=quantize(stereo[i]);
+            data=reinterpret_cast<const char*>(pcm);
+        }
+        std::memcpy(bytes,data,bytesNow);
+        pendingBytes=n*width-bytesNow;
+        if(pendingBytes)std::memcpy(fragment.data()+width-pendingBytes,data+bytesNow,pendingBytes);
+        count-=bytesNow;bytes+=bytesNow;
+    }
+    return requested;
 }
 }

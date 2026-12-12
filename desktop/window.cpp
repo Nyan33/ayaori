@@ -87,6 +87,13 @@ Window::Window(bool test,QString settingsFile,QString folder):testing(test),sett
     applyPreferences(readPreferences(settingsPath));
     changeView(View::Arrange);
 }
+Window::~Window(){
+    // QWidget would hide the children after this object's sound member was
+    // destroyed. Browser and mixer hide handlers must run while it is alive.
+    pulse.stop();
+    hide();sound.stop();
+    delete body;
+}
 void Window::buildMenus() {
     menus=new QMenuBar;menus->setNativeMenuBar(false);
     transport->addWidget(menus);menus->setSizePolicy(QSizePolicy::Maximum,QSizePolicy::Preferred);
@@ -109,7 +116,7 @@ void Window::buildMenus() {
     editMenu->addAction("Copy note",QKeySequence::Copy,this,[this]{if(roll->isVisible())roll->copySelected(false);});
     editMenu->addAction("Cut note",QKeySequence::Cut,this,[this]{if(roll->isVisible())roll->copySelected(true);});
     editMenu->addAction("Paste note at playhead",QKeySequence::Paste,this,[this]{if(roll->isVisible())roll->paste();});
-    editMenu->addAction("Duplicate clip into other slot",QKeySequence("Ctrl+D"),this,[this]{duplicate();});
+    duplicateAction=editMenu->addAction("Duplicate clip into other slot",QKeySequence("Ctrl+D"),this,[this]{duplicate();});
     editMenu->addAction("Delete selected note",QKeySequence::Delete,this,[this]{
         if(roll->isVisible())roll->removeSelected();
     });
@@ -161,6 +168,11 @@ void Window::buildMenus() {
 void Window::buildTransport(QBoxLayout* box){
     transport=row(bar(box,50),5);
     buildMenus();
+    touchMenu=button(transport,G::More,"Main menu",[]{});
+    auto popup=new QMenu(touchMenu);
+    for(auto menu:{fileMenu,editMenu,viewMenu,projectMenu})popup->addMenu(menu);
+    touchMenu->setPopupMode(QToolButton::InstantPopup);touchMenu->setMenu(popup);
+    touchMenu->hide();
     gap(transport,6);
     undoButton=button(transport,G::Undo,"Undo\tCtrl+Z",[this]{undo();},31);
     redoButton=button(transport,G::Redo,"Redo\tCtrl+Y",[this]{undo(true);},31);
@@ -237,12 +249,49 @@ void Window::buildTools(QBoxLayout* box){
     });
     expand->setObjectName("expand");
 }
-void Window::resizeEvent(QResizeEvent*) {
-    compact=width()<1090;
+void Window::applyDensity(){
+    bool touch=prefs.touch;
+    for(auto control:findChildren<QToolButton*>()){
+        if(auto b=dynamic_cast<Button*>(control))
+            b->setFixedSize(touch?44:b->desktopWidth,touch?44:32);
+    }
+    transport->parentWidget()->setFixedHeight(touch?56:50);
+    tools->parentWidget()->setFixedHeight(touch?52:42);
+    time->parentWidget()->setFixedHeight(touch?44:34);
+    tempo->setMinimumHeight(touch?44:0);
+    clips->setMinimumHeight(touch?44:0);
+    gridSnap->setMinimumHeight(touch?44:0);
+    menus->setStyleSheet(touch?"QMenuBar::item {padding: 12px 9px;}":"");
+    for(auto menu:{fileMenu,editMenu,viewMenu,projectMenu,touchMenu->menu()})
+        menu->setStyleSheet(touch?"QMenu::item {padding:13px 26px 13px 12px;}":"");
+    browser->applyDensity();
+    // Preserve the vertical pitch centre. When all the notes will fit,
+    // start the touch view with none of the active clip cropped away.
+    int rows=touch?16:25;
+    for(int t=0;t<3;++t){
+        int& base=roll->bases[t];
+        base=std::clamp(base+roll->rows/2-rows/2,24,96-rows);
+        if(touch){
+            int lo=96,hi=23;
+            for(const auto& n:song.tracks[t].clips[slot].notes){
+                lo=std::min(lo,n.pitch);hi=std::max(hi,n.pitch);
+            }
+            if(hi>=lo && hi-lo<rows)base=std::clamp(base,hi-rows+1,lo);
+        }
+    }
+    roll->rows=rows;
+    roll->setAttribute(Qt::WA_AcceptTouchEvents,touch);
+    arrangeTransport();changeView(mode);
+}
+void Window::resizeEvent(QResizeEvent*) {arrangeTransport();}
+void Window::arrangeTransport(){
+    bool folded=prefs.touch&&width()<1040;
+    touchMenu->setVisible(folded);menus->setVisible(!folded);
+    compact=width()<(prefs.touch?1210:1090);
     elapsed->setVisible(!compact);
     peakDisplay->setVisible(!compact);
-    undoButton->setVisible(width()>=960);
-    redoButton->setVisible(width()>=960);
+    undoButton->setVisible(width()>=(prefs.touch?900:960));
+    redoButton->setVisible(width()>=(prefs.touch?900:960));
 }
 void Window::toggleBrowser(){
     auto& show=browserOpen[int(mode)];show=!show;
@@ -254,6 +303,7 @@ void Window::changeView(View v) {
     browser->setVisible(browserOpen[int(v)]);browseButton->setChecked(browserOpen[int(v)]);
     split->setVisible(v==View::Arrange||v==View::Piano);
     arrange->setVisible(v==View::Arrange);
+    rollBox->setVisible(v==View::Piano || (v==View::Arrange&&!prefs.touch));
     lanes->setVisible(v==View::Automation);
     mixer->setVisible(v==View::Mixer);
     for(int i=0;i<4;i++)views[i]->setChecked(v==View(i));
@@ -264,7 +314,10 @@ void Window::changeView(View v) {
         "Click + to create an automation clip        •        Double-click a clip to edit points",
         "Click channel name    Inspect        •        Right-click gain or mute    Automation        •        Shift-drag    Fine        •        Double-click    Reset"
     };
-    status->setText(hints[int(v)]);sync();if(roll->isVisible())roll->setFocus();else setFocus();
+    if(prefs.touch && v==View::Arrange)status->setText("Drag the right edge to loop     •     Double-tap a clip for the piano roll     •     Project menu for signature markers");
+    else if(prefs.touch && v==View::Piano)status->setText("Swipe keys to scroll     •     Pinch to zoom pitch     •     Drag the ruler corner to set the loop end");
+    else status->setText(hints[int(v)]);
+    sync();if(roll->isVisible())roll->setFocus();else setFocus();
 }
 void Window::select(int t,int s) {
     roll->cancel();track=t;slot=s;roll->activeSlide=roll->selected=-1;sync();
@@ -320,6 +373,7 @@ void Window::sync(){
 #endif
     selectTool->setChecked(roll->tool==Roll::Select);
     pencil->setChecked(roll->tool==Roll::Draw);rubber->setChecked(roll->tool==Roll::Erase);
+    copy->setEnabled(!clip().notes.empty());duplicateAction->setEnabled(copy->isEnabled());
     copy->setToolTip("Replace "+clipName(track,1-slot)+" with a copy of "+clipName(track,slot)+" (Ctrl+D)");
     auto& notes=clip().notes;
     auto it=std::find_if(notes.begin(),notes.end(),[this](const auto& n){return n.id==roll->selected;});
@@ -356,10 +410,10 @@ void Window::undo(bool redo){
     roll->cancel();roll->activeSlide=-1;lanes->draft.reset();arrange->resizeTrack=-1;if(redo?history.redo():history.undo())publish();
 }
 void Window::duplicate(){
-    if(!clip().notes.empty()||!song.tracks[track].clips[1-slot].notes.empty()){
-        edit([this]{song.duplicate(track,slot);});
-        select(track,1-slot);
-    }
+    if(clip().notes.empty())return;
+    auto before=song;
+    song.duplicate(track,slot);
+    if(commit(before))select(track,1-slot);
 }
 void Window::mute(int t) {
     Target target{Param::Mute,t+1};

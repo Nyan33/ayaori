@@ -24,6 +24,7 @@ void line(QPainter&,int x,int y,int x2,int y2,QColor);
 struct Button : QToolButton {
     G symbol;
     bool hardware;
+    int desktopWidth=34;
     Button(G,const QString& title,bool hardware=false);
     void paintEvent(QPaintEvent*) override;
 };

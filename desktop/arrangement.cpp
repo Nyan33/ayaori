@@ -62,15 +62,15 @@ void Arrangement::paintEvent(QPaintEvent*) {
         }
         p.fillRect(0,r.top(),3,r.height()-1,color);
         text(p,QRect(14,r.top(),left()-61,r.height()),trackName[t],ink,14,true);
-        auto mute=QRect(left()-42,r.center().y()-12,30,24);
+        auto mute=w.prefs.touch?QRect(left()-54,r.center().y()-22,44,44):QRect(left()-42,r.center().y()-12,30,24);
         p.fillRect(mute,muted?amber:t==w.track?grid:slab);
         text(p,mute,"M",muted?seam:dim,12,true,Qt::AlignCenter);
-        if(w.song.find({Param::Mute,t+1}))p.fillRect(mute.x(),mute.bottom()-1,30,2,amber);
+        if(w.song.find({Param::Mute,t+1}))p.fillRect(mute.x(),mute.bottom()-1,mute.width(),2,amber);
         for(int s=0;s<2;++s){
             auto clip=cell(t,s).adjusted(0,0,-1,-1);
             if(clip.width()<=0)continue;
             bool active=w.track==t&&w.slot==s;
-            int title=std::min(19,clip.height()/3+1);
+            int title=std::min(w.prefs.touch?26:19,clip.height()/3+1);
             p.save();p.setClipRect(clip);
             QColor body=muted?QColor("#94999e"):color;
             p.fillRect(clip,body);
@@ -135,7 +135,7 @@ void Arrangement::mouseMoveEvent(QMouseEvent* e) {
     if(x>=left()&&y>=head){
         for(int t=0;t<3;t++)for(int s=0;s<2;s++){
             auto r=cell(t,s);
-            if(r.contains(pos)&&r.right()-x<8){
+            if(r.contains(pos)&&r.right()-x<(w.prefs.touch?18:8)){
                 setCursor(pointer(Pointer::Trim,devicePixelRatioF()));return;
             }
         }
@@ -150,7 +150,7 @@ void Arrangement::mousePressEvent(QMouseEvent* e){
         return;
     }
     int t=std::clamp(((y-head+1)*3-1)/(height()-head),0,2);
-    if(x>=left()-46 && x<left()){
+    if(x>=left()-(w.prefs.touch?58:46) && x<left()){
         if(e->button()==Qt::RightButton)w.automation({Param::Mute,t+1});
         else w.mute(t);
         return;
@@ -160,7 +160,7 @@ void Arrangement::mousePressEvent(QMouseEvent* e){
         auto r=cell(t,s);
         if(!r.contains(x,y))continue;
         w.select(t,s);
-        if(r.right()-x<8){
+        if(r.right()-x<(w.prefs.touch?18:8)){
             resizeTrack=t;resizeSlot=s;resizeLength=w.song.tracks[t].placements[s].length;
         }
         return;

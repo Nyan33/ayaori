@@ -58,6 +58,7 @@ Preferences readPreferences(const QString& path){
     p.ghosts=o.value("ghosts").toBool(defaults.ghosts);
     p.audition=o.value("audition").toBool(defaults.audition);
     p.hints=o.value("hints").toBool(defaults.hints);
+    p.touch=o.value("touch").toBool(defaults.touch);
     auto id=o.value("outputId").toString().toLatin1();
     if(id.size()<=2048)p.outputId=QByteArray::fromBase64(id,QByteArray::AbortOnBase64DecodingErrors);
     return p;
@@ -70,14 +71,16 @@ bool writePreferences(const QString& path,const Preferences& p) {
     if(!f.open(QIODevice::WriteOnly))return false;
     QJsonObject o{{"version",1},{"outputId",QString::fromLatin1(p.outputId.toBase64())},
                   {"bufferFrames",p.bufferFrames},{"velocity",p.velocity},{"snap",p.snap},
-                  {"newBpm",p.initialBpm},{"ghosts",p.ghosts},{"audition",p.audition},{"hints",p.hints}};
+                  {"newBpm",p.initialBpm},{"ghosts",p.ghosts},{"audition",p.audition},{"hints",p.hints},{"touch",p.touch}};
     auto data=QJsonDocument(o).toJson();
     return f.write(data)==data.size()&&f.commit();
 }
 void Window::applyPreferences(const Preferences& options) {
     auto wasPlaying=sound.playing();
     bool changed=sound.configure(options.outputId,options.bufferFrames);
+    bool densityChanged=options.touch!=prefs.touch;
     prefs=options;
+    if(densityChanged)applyDensity();
     if(changed && wasPlaying && !sound.start())
         status->setText("The selected audio output is unavailable. Select another output in Preferences.");
     roll->ghost=prefs.ghosts;ghost->setChecked(prefs.ghosts);
@@ -115,11 +118,12 @@ void Window::settings(){
     auto velocity=number(editing,"velocity","Note velocity",1,127,prefs.velocity);
     auto ghosts=option(editing,"ghosts","Show ghost notes",prefs.ghosts);
     auto hints=option(editing,"hints","Show workflow hints",prefs.hints);
+    auto touch=option(editing,"touch","Touch layout • larger targets, one editor at a time",prefs.touch);
     auto buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel|QDialogButtonBox::RestoreDefaults);
     connect(buttons,&QDialogButtonBox::accepted,&d,&QDialog::accept);
     connect(buttons,&QDialogButtonBox::rejected,&d,&QDialog::reject);
     connect(buttons->button(QDialogButtonBox::RestoreDefaults),&QAbstractButton::clicked,&d,[&]{
-        Preferences p;device->setCurrentIndex(0);frames->setCurrentIndex(frames->findData(p.bufferFrames));
+        Preferences p;touch->setChecked(p.touch);device->setCurrentIndex(0);frames->setCurrentIndex(frames->findData(p.bufferFrames));
         audition->setChecked(p.audition);snap->setCurrentIndex(p.snap);velocity->setValue(p.velocity);
         bpm->setValue(p.initialBpm);hints->setChecked(p.hints);ghosts->setChecked(p.ghosts);
     });
@@ -128,6 +132,7 @@ void Window::settings(){
     Preferences next;
     next.outputId=device->currentData().toByteArray();next.bufferFrames=frames->currentData().toInt();
     next.audition=audition->isChecked();next.snap=snap->currentIndex();next.initialBpm=bpm->value();
+    next.touch=touch->isChecked();
     next.velocity=velocity->value();next.ghosts=ghosts->isChecked();next.hints=hints->isChecked();
     if(!writePreferences(settingsPath,next)){
         error("Cannot safely save preferences. Check access or move the incompatible preferences file first.");return;
