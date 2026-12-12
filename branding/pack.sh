@@ -4,17 +4,11 @@
 set -eu
 dest="${1:?Supply the Blender output folder}"
 here=$(cd "$(dirname "$0")" && pwd)
-# Small masters adjust the geometry, not just the downsampling filter.
-test "$(magick identify -format '%wx%h' "$dest/B-Front.png")" = 768x768
-for s in 16 32; do
-    test "$(magick identify -format '%wx%h' "$dest/B$s-Front.png")" = 256x256
-done
+# Use the approved orthographic master at every size: the three cut
+# sections and the central detent are part of the silhouette.
+source_png="$dest/A-Front.png"
+test "$(magick identify -format '%wx%h' "$source_png")" = 512x512
 for size in 16 20 24 32 40 48 64 128 256; do
-    case "$size" in
-        16) source_png="$dest/B16-Front.png" ;;
-        20|24|32) source_png="$dest/B32-Front.png" ;;
-        *) source_png="$dest/B-Front.png" ;;
-    esac
     # Discard 1–2/255 Lanczos halos in empty corners without hardening the edge.
     magick "$source_png" -filter Lanczos -resize "${size}x$size" \
       -channel RGB -unsharp 0x0.72+0.65+0.01 +channel \
