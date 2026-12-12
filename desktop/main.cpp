@@ -7,6 +7,10 @@ int main(int argc,char** argv){
     QApplication app(argc,argv);
     app.setOrganizationName("Ayaori");
     app.setApplicationName("Ayaori Studio");
+    QIcon mark(":/studio/ayaori.png");
+    mark.addFile(":/studio/ayaori-16.png",QSize(16,16));
+    mark.addFile(":/studio/ayaori-32.png",QSize(32,32));
+    app.setWindowIcon(mark);
     ui::style();
     auto args=app.arguments();
 #ifdef AYAORI_HAS_NOTE_SLIDES

@@ -7,6 +7,7 @@
 #include <QDir>
 #include <QFile>
 #include <QDialog>
+#include <QLineEdit>
 #include <QPainter>
 #include <QDialogButtonBox>
 #include <QCheckBox>
@@ -44,6 +45,7 @@ static void key(QWidget& w,int k,Qt::KeyboardModifiers m=Qt::NoModifier) {
 #define CHECK(x) do{if(!(x)){std::fprintf(stderr,"desktop workflow:%d: %s\n",__LINE__,#x);return 1;}}while(false)
 int smoke(const QString& dir) {
     CHECK(!dir.isEmpty()&&QDir().mkpath(dir));
+    CHECK(!QApplication::windowIcon().pixmap(32,32).isNull());
     QTemporaryDir isolated;
     CHECK(isolated.isValid());
     const QString prefsPath=isolated.filePath("local/preferences.json");
@@ -250,6 +252,36 @@ int smoke(const QString& dir) {
     key(w,Qt::Key_Z,Qt::ControlModifier);CHECK(w.song==curveBefore);
     w.seek(7*PPQ);CHECK(capture("automation"));w.load(changed);w.changeView(View::Arrange);
     bool settingsShot=false;
+    bool exportShot=false;
+    CHECK(w.saveAs(isolated.filePath("Night shuttle.ayaori")));
+    const auto stemFolder=isolated.filePath("Night shuttle - Stems");
+    auto exporter=w.findChild<QAction*>("fileExport");
+    CHECK(exporter && w.fileMenu->actions().contains(exporter));
+    QTimer watchdog;watchdog.setSingleShot(true);
+    QObject::connect(&watchdog,&QTimer::timeout,&w,[&]{
+        if(auto d=qobject_cast<QDialog*>(QApplication::activeModalWidget()))d->reject();
+    });
+    watchdog.start(12000);
+    QTimer::singleShot(0,&w,[&]{
+        auto d=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if(!d)return;
+        d->findChild<QComboBox*>("source")->setCurrentIndex(1);
+        d->findChild<QComboBox*>("format")->setCurrentIndex(2);
+        d->findChild<QComboBox*>("range")->setCurrentIndex(2);
+        d->findChild<QSpinBox*>("firstBar")->setValue(2);d->findChild<QSpinBox*>("lastBar")->setValue(4);
+        auto path=d->findChild<QLineEdit*>("destination");
+        path->setText("Night shuttle - Stems");path->setCursorPosition(0);
+        d->adjustSize();QApplication::processEvents();
+        exportShot=d->grab().save(dir+"/export-stems.png");
+        d->findChild<QPushButton*>("render")->click();
+    });
+    exporter->trigger();watchdog.stop();
+    CHECK(exportShot && w.status->text().startsWith("Exported ") && w.song==changed);
+    for(auto name:{"/01 Drums.wav","/02 Bass.wav","/03 Lead.wav"}){
+        auto audio=readWav(pathOf(stemFolder+name));
+        CHECK(audio->rate==48000 && audio->pcm.size()==size_t(2*(w.clock.frame(16*PPQ)-w.clock.frame(4*PPQ))));
+    }
+    w.activateWindow();w.setFocus();QApplication::processEvents();
     auto configure=[&](bool accept){
         w.activateWindow();w.setFocus();QApplication::processEvents();
         QTimer::singleShot(0,&w,[&,accept]{
@@ -317,14 +349,88 @@ int slidesSmoke(const QString& dir){
     std::array<float,2048> a{},b{};
     render(compile(song),2*Rate-2048,1024,a.data());render(plan,2*Rate-2048,1024,b.data());
     CHECK(a!=b);
-    CHECK(w.grab().save(dir+"/slides.png"));
+    CHECK(w.roll->hitSlide(point(6,67)) && !w.roll->hitSlide(point(6,64)));
     auto saved=w.song;
     key(w,Qt::Key_Z,Qt::ControlModifier);CHECK(w.song==song);
     key(w,Qt::Key_Y,Qt::ControlModifier);CHECK(w.song==saved);
     CHECK(w.saveAs(tmp.filePath("slides.ayaori")));
     w.load(Song{});w.openFile(tmp.filePath("slides.ayaori"));CHECK(w.song==saved);
     CHECK(w.song.tracks[2].clips[0].notes[1].slides.empty());
-    std::puts("S gesture: real engine, two held voices, one glide, no retrigger, undo/redo and reopen OK");
+    key(w,Qt::Key_F7);
+    w.select(2,0);
+    // Hit the slide instead of its owner, both with the regular pointer and
+    // the slide tool. The press position within the rectangle is preserved.
+    key(*w.roll,Qt::Key_V);
+    drag(w.roll,point(6,67),point(8,66));
+    CHECK(w.clip().notes[0].slides[0].offset==6*Step && w.clip().notes[0].slides[0].pitch==66);
+    auto edge=w.roll->slideRect(w.clip().notes[0],0);
+    drag(w.roll,QPoint(edge.right()-2,edge.center().y()),point(15,66));
+    CHECK(w.clip().notes[0].slides[0].length==10*Step);
+    CHECK(w.clip().notes[0].tick==0 && w.clip().notes[0].length==16*Step && w.clip().notes[1]==notes[1]);
+    tap(w.roll,point(7,66),Qt::RightButton);CHECK(w.song==song);
+    key(w,Qt::Key_Z,Qt::ControlModifier);CHECK(w.clip().notes[0].slides.size()==1);
+    key(w,Qt::Key_Z,Qt::ControlModifier);key(w,Qt::Key_Z,Qt::ControlModifier);CHECK(w.song==saved);
+#ifdef AYAORI_HAS_SLIDE_EXPRESSION
+    bool editedProps=false;
+    QTimer::singleShot(0,&w,[&]{
+        auto d=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if(!d)return;
+        auto fill=[&](QString id,int value){
+            auto toggle=d->findChild<QCheckBox*>(id+"Use");
+            auto spin=d->findChild<QSpinBox*>(id);
+            if(!toggle || !spin || toggle->isChecked() || spin->isEnabled())return false;
+            toggle->click();spin->setValue(value);
+            return spin->value()==value && spin->isEnabled();
+        };
+        editedProps=fill("fine",35) && fill("pan",-24) && fill("volume",74)
+                    && d->grab().save(dir+"/slide-properties.png");
+        d->accept();
+    });
+    sendMouse(w.roll,point(5,67),QEvent::MouseButtonDblClick);
+    CHECK(editedProps);
+    auto target=w.clip().notes[0].slides.front();
+    CHECK(target.pitch==67 && target.fine==35 && target.pan==-24 && target.volume==74);
+    CHECK(w.clip().notes[0].velocity==106 && w.clip().notes[1]==notes[1]);
+    auto expression=w.song;
+    auto expressive=compile(expression);
+    CHECK(expressive.events.size()==4 && expressive.tones[0].glide && !expressive.tones[1].glide);
+    render(expressive,2*Rate-2048,1024,a.data());CHECK(a!=b);
+    CHECK(w.saveAs(tmp.filePath("expression.ayaori")));
+    CHECK(readSong(pathOf(w.file))==expression);
+    bool keep=false;
+    QTimer::singleShot(0,&w,[&]{
+        auto d=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if(!d)return;
+        for(auto id:{"pitchUse","fineUse","volumeUse"})d->findChild<QCheckBox*>(id)->click();
+        d->findChild<QSpinBox*>("pan")->setValue(0);
+        keep=d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->isEnabled();
+        d->accept();
+    });
+    sendMouse(w.roll,point(5,67),QEvent::MouseButtonDblClick);
+    auto panOnly=w.clip().notes[0].slides.front();
+    CHECK(keep && panOnly.pitch==-1 && !panOnly.fine && panOnly.pan==0 && !panOnly.volume);
+    CHECK(w.roll->hitSlide(point(5,60)) && !w.roll->hitSlide(point(5,67)));
+    tap(w.roll,point(5,60),Qt::RightButton);CHECK(w.song==song);
+    w.undo();w.undo();CHECK(w.song==expression);
+#endif
+    // A musical phrase, not a painted mockup. Each additional flag below is
+    // another gesture through the real piano-roll tool.
+    w.edit([&]{
+        auto put=[&](int at,int len,int pitch,int vel){
+            w.clip().notes.push_back({w.song.nextId++,at*Step,len*Step,pitch,vel});};
+        put(16,3,69,82);put(19,1,67,61);put(20,8,64,98);put(28,4,62,81);
+        put(16,12,53,74);put(28,4,55,61);put(32,16,57,79);put(32,4,64,89);
+        put(36,4,65,91);put(40,8,64,107);put(48,3,62,82);put(51,1,60,78);
+        put(48,8,55,76);put(52,12,60,95);put(56,8,52,84);
+    });
+    for(auto line:{std::array{22,64,23,26,69},std::array{41,64,42,45,72},std::array{54,60,56,61,64}}){
+        key(*w.roll,Qt::Key_V);tap(w.roll,point(line[0],line[1]));
+        key(*w.roll,Qt::Key_S);drag(w.roll,point(line[2],line[4]),point(line[3],line[4]));
+        CHECK(w.roll->hitSlide(point(line[2],line[4])));
+    }
+    tap(w.roll,point(7,67));CHECK(w.roll->activeSlide==0);
+    CHECK(w.grab().save(dir+"/slide-rectangles.png"));
+    std::puts("Slide rectangles: draw/move/resize/delete, expression, undo/redo, save/reopen, real voice isolation OK");
     return 0;
 }
 #endif

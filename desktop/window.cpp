@@ -98,7 +98,7 @@ void Window::buildMenus() {
     fileMenu->addAction("&Save",QKeySequence::Save,this,[this]{save();});
     fileMenu->addAction("Save &as…",QKeySequence::SaveAs,this,[this]{save(true);});
     fileMenu->addSeparator();
-    fileMenu->addAction("&Export WAV…",QKeySequence("Ctrl+Shift+R"),this,[this]{exportFile();});
+    fileMenu->addAction("&Export audio…",QKeySequence("Ctrl+Shift+R"),this,[this]{exportFile();})->setObjectName("fileExport");
     fileMenu->addSeparator();
     fileMenu->addAction("Quit",QKeySequence("Ctrl+Q"),this,[this]{close();});
     editMenu=menus->addMenu("&Edit");
@@ -249,7 +249,7 @@ void Window::toggleBrowser(){
     browser->setVisible(show);browseButton->setChecked(show);
 }
 void Window::changeView(View v) {
-    roll->cancel();lanes->draft.reset();arrange->resizeTrack=-1;mode=v;
+    roll->cancel();roll->activeSlide=-1;lanes->draft.reset();arrange->resizeTrack=-1;mode=v;
     browser->setVisible(browserOpen[int(v)]);browseButton->setChecked(browserOpen[int(v)]);
     split->setVisible(v==View::Arrange||v==View::Piano);
     arrange->setVisible(v==View::Arrange);
@@ -266,7 +266,7 @@ void Window::changeView(View v) {
     status->setText(hints[int(v)]);sync();if(roll->isVisible())roll->setFocus();else setFocus();
 }
 void Window::select(int t,int s) {
-    roll->cancel();track=t;slot=s;roll->selected=-1;sync();
+    roll->cancel();track=t;slot=s;roll->activeSlide=roll->selected=-1;sync();
 }
 void Window::stop(){sound.stop();level=0;refresh();}
 void Window::togglePlay() {
@@ -321,10 +321,13 @@ void Window::sync(){
     pencil->setChecked(roll->tool==Roll::Draw);rubber->setChecked(roll->tool==Roll::Erase);
     copy->setToolTip("Replace "+clipName(track,1-slot)+" with a copy of "+clipName(track,slot)+" (Ctrl+D)");
     auto& notes=clip().notes;
-    auto it=std::find_if(notes.begin(),notes.end(),[this](auto n){return n.id==roll->selected;});
-    if(it==notes.end())roll->selected=-1;
+    auto it=std::find_if(notes.begin(),notes.end(),[this](const auto& n){return n.id==roll->selected;});
+    if(it==notes.end())roll->activeSlide=roll->selected=-1;
     values->setText((it!=notes.end()?noteName(it->pitch)+"    ":QString())+
         QString("Length  %1/16     Velocity  %2").arg(it!=notes.end()?it->length/Step:roll->length).arg(it!=notes.end()?it->velocity:roll->velocity));
+#ifdef AYAORI_HAS_NOTE_SLIDES
+    if(it!=notes.end())roll->updateSlideReadout(*it);
+#endif
     refresh();
 }
 void Window::publish(bool keepTime){
@@ -348,7 +351,7 @@ void Window::edit(const std::function<void()>& operation){
     Song before=song;operation();commit(before);
 }
 void Window::undo(bool redo){
-    roll->cancel();lanes->draft.reset();arrange->resizeTrack=-1;if(redo?history.redo():history.undo())publish();
+    roll->cancel();roll->activeSlide=-1;lanes->draft.reset();arrange->resizeTrack=-1;if(redo?history.redo():history.undo())publish();
 }
 void Window::duplicate(){
     if(!clip().notes.empty()||!song.tracks[track].clips[1-slot].notes.empty()){
@@ -387,7 +390,7 @@ bool Window::discard(){
 }
 void Window::load(Song content,QString path){
     roll->cancel();sound.stop();history=History{};saved=song=std::move(content);file=path;
-    roll->selected=-1;track=2;slot=0;publish(false);
+    roll->activeSlide=roll->selected=-1;track=2;slot=0;publish(false);
 }
 void Window::openFile(QString path){
     if(path.isEmpty())path=QFileDialog::getOpenFileName(this,"Open project",file,"Ayaori projects (*.ayaori)");
@@ -396,11 +399,4 @@ void Window::openFile(QString path){
     catch(const std::exception& e){error(QString::fromUtf8(e.what()));}
 }
 void Window::closeEvent(QCloseEvent* e){if(discard())e->accept();else e->ignore();}
-void Window::exportFile(){
-    QString name=QFileDialog::getSaveFileName(this,"Export WAV",{},"WAVE audio (*.wav)");
-    if(name.isEmpty())return;
-    if(!name.endsWith(".wav",Qt::CaseInsensitive))name+=".wav";
-    try{writeWav(compile(song),pathOf(name));status->setText("Exported "+name);}
-    catch(const std::exception& e){error(QString::fromUtf8(e.what()));}
-}
 }

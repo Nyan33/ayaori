@@ -14,3 +14,19 @@ Keep depth on tactile controls and leave the browser, timeline and note grid fla
 No wordmark in the editor. Track headers are names and level states, not instrument cards.
 F9 has its own mixer surface. Compact touch mode prioritizes one editor at a time.
 These are design constraints; see the verified workflow in the README for shipped scope.
+
+## Per-note slides (when the engine advertises support)
+
+The [FL Studio piano roll](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/pianoroll.htm)
+informs the target-note grammar: a separate rectangle at the target pitch,
+duration given by its width, triangle in the lower-right corner. Ayaori binds
+the rectangle to exactly one held note instead of applying a channel bend or
+pitching an entire chord. Select the held note, press S, drag the target, then
+move it, resize the right edge, or right-click it to remove it. Adjacent slides
+don't overwrite each other. Shortening a held note stops at its last slide.
+Double-click a target for the supported voice properties. Unchecked means
+inherit, not zero. Volume is a level along the held voice; the velocity lane
+still describes its original attack. Only a vertical drag enables pitch for
+a parameters-only target. Neither slides nor channel-bend fallbacks are
+offered for unsupported instruments. The stand-alone interface branch does
+not bundle the device DSP; run `--smoke-slides DIR` with that API enabled.

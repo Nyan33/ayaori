@@ -41,6 +41,7 @@ struct Roll:Pane {
     using Pane::Pane;
     static constexpr int rows=25;
     int bases[3]={25,29,49};
+    int activeSlide=-1;
     int selected=-1,velocity=96,length=4,step=1;
     enum Tool {Select,Draw,Erase,Glide};
     enum class Action {Move,Draw,Erase,Trim,Velocity,Copy,Slide};
@@ -50,6 +51,10 @@ struct Roll:Pane {
         int track,slot,nextId;
         Note anchor;
         QPoint press;
+#ifdef AYAORI_HAS_NOTE_SLIDES
+        enum SlideOp { Add,Move,Resize } slideOp=Add;
+        int slideIndex=-1;
+#endif
     };
     Tool tool=Draw;
     Pointer hover=Pointer::Count;
@@ -77,7 +82,13 @@ struct Roll:Pane {
     void mouseMoveEvent(QMouseEvent*) override;
     void removeSelected();
 #ifdef AYAORI_HAS_NOTE_SLIDES
+    struct SlideHit { int note,index; bool edge; };
     bool canGlide() const;
+    QRect slideRect(const Note&,int index) const;
+    std::optional<SlideHit> hitSlide(QPoint) const;
+    void mouseDoubleClickEvent(QMouseEvent*) override;
+    void slideProperties(int note,int index);
+    void updateSlideReadout(const Note&);
     void paintSlides(QPainter&,const Clip&);
     bool startSlide(QPoint,bool remove);
     void updateSlide(QPoint);

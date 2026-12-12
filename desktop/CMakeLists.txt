@@ -1,7 +1,15 @@
 find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Multimedia Concurrent)
 add_executable(AyaoriStudio WIN32
-    main.cpp window.cpp slides.cpp cursors.cpp signature.cpp browser.cpp preferences.cpp controls.cpp arrangement.cpp roll.cpp lanes.cpp mixer.cpp sound.cpp smoke.cpp)
-target_include_directories(AyaoriStudio PRIVATE ..)
+    main.cpp window.cpp export_dialog.cpp slides.cpp cursors.cpp signature.cpp browser.cpp preferences.cpp controls.cpp arrangement.cpp roll.cpp lanes.cpp mixer.cpp sound.cpp smoke.cpp)
+target_include_directories(AyaoriStudio PRIVATE .. ../branding)
+qt_add_resources(AyaoriStudio studio_icons
+    PREFIX "/studio" BASE "${CMAKE_CURRENT_SOURCE_DIR}/../branding"
+    FILES "${CMAKE_CURRENT_SOURCE_DIR}/../branding/ayaori.png"
+          "${CMAKE_CURRENT_SOURCE_DIR}/../branding/ayaori-16.png"
+          "${CMAKE_CURRENT_SOURCE_DIR}/../branding/ayaori-32.png")
+if(WIN32)
+    target_sources(AyaoriStudio PRIVATE ../branding/ayaori.rc)
+endif()
 target_link_libraries(AyaoriStudio PRIVATE ayaori_core Qt6::Widgets Qt6::Multimedia Qt6::Concurrent)
 target_compile_definitions(AyaoriStudio PRIVATE NOMINMAX)
 if(MSVC)

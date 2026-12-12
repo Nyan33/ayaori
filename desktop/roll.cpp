@@ -72,7 +72,7 @@ void Roll::paintEvent(QPaintEvent*){
     }
     for(auto& n:display.notes){
         auto r=noteRect(n).adjusted(1,1,-1,-1);
-        p.setPen(Qt::NoPen);p.setBrush(n.id==selected?amber:color);
+        p.setPen(Qt::NoPen);p.setBrush(n.id==selected && activeSlide<0?amber:color);
         p.drawRoundedRect(r,2,2);
         if(r.width()>26 && r.height()>=11)
             text(p,r.adjusted(4,0,0,0),noteName(n.pitch),seam,11,true);
@@ -101,7 +101,7 @@ void Roll::paintEvent(QPaintEvent*){
 }
 void Roll::changeTool(Tool next){
     cancel();tool=next;
-    if(tool==Glide)w.status->setText("Drag above or below the selected note to set its slide. Right-click a slide to remove it.");
+    if(tool==Glide)w.status->setText("Drag across a held note’s time to slide    •    Double-click target    Properties    •    Right-click    Delete slide");
     w.sync();setFocus();updatePointer(mapFromGlobal(QCursor::pos()));
 }
 void Roll::cancel(){
@@ -135,13 +135,22 @@ void Roll::updatePointer(QPoint pos){
         case Action::Trim: icon=Pointer::Trim;break;
         case Action::Velocity: icon=Pointer::Velocity;break;
         case Action::Draw: icon=Pointer::Pencil;break;
-        case Action::Slide: icon=Pointer::Point;break;
+        case Action::Slide:
+#ifdef AYAORI_HAS_NOTE_SLIDES
+            icon=drag->slideOp==Drag::Move?Pointer::Move:drag->slideOp==Drag::Resize?Pointer::Trim:Pointer::Point;
+#else
+            icon=Pointer::Point;
+#endif
+            break;
         default:icon=Pointer::Move;
         }
     }else if(pos.y()<g.top())icon=pos.x()<g.left()?Pointer::Listen:Pointer::Seek;
     else if(pos.y()>g.bottom())icon=Pointer::Velocity;
     else if(pos.x()<g.x())icon=Pointer::Listen;
     else if(tool==Erase)icon=Pointer::Eraser;
+#ifdef AYAORI_HAS_NOTE_SLIDES
+    else if(auto s=hitSlide(pos))icon=s->edge?Pointer::Trim:Pointer::Move;
+#endif
     else if(tool==Glide)icon=Pointer::Point;
     else if(int i=hit(pos);i>=0){
         auto r=noteRect(w.clip().notes[i]);
@@ -151,9 +160,19 @@ void Roll::updatePointer(QPoint pos){
 }
 void Roll::removeSelected(){
     cancel();
+#ifdef AYAORI_HAS_NOTE_SLIDES
+    if(activeSlide>=0){
+        int index=activeSlide;activeSlide=-1;
+        w.edit([&]{for(auto& n:w.clip().notes)if(n.id==selected&&index<int(n.slides.size()))
+            n.slides.erase(n.slides.begin()+index);});
+        return;
+    }
+#endif
     if(selected>=0)w.edit([&]{std::erase_if(w.clip().notes,[this](auto n){return n.id==selected;});});
 }
 void Roll::copySelected(bool cut){
+    // Slides are part of the parent note, never independent Note Ons.
+    if(activeSlide>=0){w.status->setText("Select the held note to copy it with all its slides.");return;}
     for(auto& n:w.clip().notes)if(n.id==selected){
         copied=n;if(cut)removeSelected();return;
     }
@@ -161,6 +180,7 @@ void Roll::copySelected(bool cut){
 void Roll::paste(){
     if(!copied)return;
     cancel();
+    activeSlide=-1;
     auto n=*copied;int unit=step*Step;
     n.tick=std::clamp(localTime()/unit*unit,0,ClipTicks-n.length);
     n.id=selected=w.song.nextId;
@@ -170,6 +190,16 @@ void Roll::changeSelected(int deltaTick,int deltaPitch){
     if(drag)return;
     for(auto& n:w.clip().notes)if(n.id==selected){
         auto next=n;
+#ifdef AYAORI_HAS_NOTE_SLIDES
+        if(activeSlide>=0 && activeSlide<int(n.slides.size())){
+            auto& g=next.slides[activeSlide];
+            int lo=activeSlide?next.slides[activeSlide-1].offset+next.slides[activeSlide-1].length:0;
+            int hi=activeSlide+1<int(next.slides.size())?next.slides[activeSlide+1].offset:next.length;
+            g.offset=std::clamp(g.offset+deltaTick,lo,hi-g.length);
+            if(deltaPitch)g.pitch=std::clamp(pitchAt(slideRect(n,activeSlide).center())+deltaPitch,24,95);
+            w.edit([&]{n=next;});return;
+        }
+#endif
         next.tick=std::clamp(n.tick+deltaTick,0,ClipTicks-n.length);
         next.pitch=std::clamp(n.pitch+deltaPitch,24,95);
         w.edit([&]{n=next;});
@@ -213,7 +243,7 @@ void Roll::mouseMoveEvent(QMouseEvent* e){
     int dx=int(std::lround((pos.x()-d.press.x())*double(ClipTicks)/g.width()/unit))*unit;
     auto& notes=d.draft.notes;
     if(d.action==Action::Erase){
-        std::erase_if(notes,[&](auto n){return noteRect(n).contains(pos);});update();return;
+        std::erase_if(notes,[&](auto& n){return noteRect(n).contains(pos);});update();return;
     }
     auto it=std::find_if(notes.begin(),notes.end(),[this](auto n){return n.id==selected;});
     if(it==notes.end())return;
@@ -225,7 +255,13 @@ void Roll::mouseMoveEvent(QMouseEvent* e){
         if(n.pitch!=newPitch){n.pitch=newPitch;w.preview(n.pitch,n.velocity);}
         break;
     }
-    case Action::Trim:n.length=std::clamp(d.anchor.length+dx,Step,ClipTicks-d.anchor.tick);break;
+    case Action::Trim:{
+        int minLength=Step;
+#ifdef AYAORI_HAS_NOTE_SLIDES
+        if(!n.slides.empty())minLength=n.slides.back().offset+n.slides.back().length;
+#endif
+        n.length=std::clamp(d.anchor.length+dx,minLength,ClipTicks-d.anchor.tick);break;
+    }
     case Action::Draw:
         if(std::abs(pos.x()-d.press.x())>4){
             int end=unit*int(std::lround((pos.x()-g.x())*double(ClipTicks)/g.width()/unit));
@@ -239,7 +275,7 @@ void Roll::mouseMoveEvent(QMouseEvent* e){
     }
     case Action::Slide:
 #ifdef AYAORI_HAS_NOTE_SLIDES
-        updateSlide(pos);
+        updateSlide(pos);updateSlideReadout(n);update();return;
 #endif
         break;
     case Action::Erase:break;
@@ -267,8 +303,9 @@ void Roll::mousePressEvent(QMouseEvent* e){
     int pitch=pitchAt(pos);
     if(pos.x()<g.x()){if(!velocities)w.preview(pitch,velocity);return;}
 #ifdef AYAORI_HAS_NOTE_SLIDES
-    if(!velocities && tool==Glide && canGlide() && startSlide(pos,e->button()==Qt::RightButton))return;
+    if(!velocities && canGlide() && startSlide(pos,e->button()==Qt::RightButton||tool==Erase))return;
 #endif
+    activeSlide=-1;
     bool remove=e->button()==Qt::RightButton || tool==Erase;
     int i=hit(pos,velocities);
     auto& clip=w.clip();auto& notes=clip.notes;

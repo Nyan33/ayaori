@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "project.hpp"
+#include "atomic_file.hpp"
 #include "sample_codec.hpp"
 #include <charconv>
 #include <fstream>
@@ -209,7 +210,7 @@ Song readSong(const fs::path& path,int* schema) {
     check(bool(f.read(in.data(), len))); return decode(in,schema);
 }
 // Stage in an exclusively created sibling directory. Never truncate the target.
-template<class Write> static void replace(const fs::path& path, Write write) {
+void io::writeAtomic(const fs::path& path, const std::function<void(std::ostream&)>& write) {
     fs::path stage = path; stage += ".saving";
     if (!fs::create_directory(stage)) throw std::runtime_error("Staging directory exists");
     fs::path tmp = stage / "part";
@@ -233,10 +234,10 @@ template<class Write> static void replace(const fs::path& path, Write write) {
 void saveSong(const Song& song, const fs::path& path) {
     if (fs::exists(path)) (void)readSong(path); // Protect newer/unknown schemas.
     auto data = encode(song);
-    replace(path, [&](auto& o) { o << data; });
+    io::writeAtomic(path, [&](auto& o) { o << data; });
 }
 void writeWav(const Plan& plan, const fs::path& path) {
-    replace(path, [&](auto& o) {
+    io::writeAtomic(path, [&](auto& o) {
         auto put = [&](uint32_t x, int n) { while (n--) { o.put(char(x & 255)); x >>= 8; } };
         o << "RIFF"; put(36 + plan.frames*4,4); o << "WAVEfmt "; put(16,4);
         put(1,2); put(2,2); put(plan.rate,4); put(plan.rate*4,4); put(4,2); put(16,2);
