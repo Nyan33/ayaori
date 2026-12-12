@@ -215,7 +215,10 @@ int main(int argc, char** argv) try {
     if (!module) throw std::runtime_error("VST3 module load: " + error);
     const auto& factory = module->getFactory();
     factory.setHostContext(context.get());
-    const VST3::UID processorId(0x6EE65CD1,0xB83A4AF4,0x80AA7929,0xAEA6B8A0);
+    // This bundle registers two processors. The headless class used for
+    // audio deliberately has no editor. Select ProcessorWithUIController.
+    const VST3::UID processorId(0x41466D9B,0xB0654576,0xB641098F,0x686371B3);
+    std::cout << "UI processor: " << processorId.toString() << '\n';
     Session s;
     s.component = factory.createInstance<IComponent>(processorId);
     check(s.component != nullptr,"reference VST3 component not found");
@@ -229,7 +232,8 @@ int main(int argc, char** argv) try {
     s.ei = true;
     check(s.controller->setComponentHandler(s.handler.get()) == kResultOk,"setComponentHandler");
     s.view = owned(s.controller->createView(ViewType::kEditor));
-    check(s.view && s.view->isPlatformTypeSupported(kPlatformTypeHWND) == kResultTrue,
+    check(s.view != nullptr,"IEditController::createView returned null");
+    check(s.view->isPlatformTypeSupported(kPlatformTypeHWND) == kResultTrue,
           "no VST3 HWND editor");
     ViewRect size{};
     check(s.view->getSize(&size) == kResultOk && size.getWidth() > 0 && size.getHeight() > 0,

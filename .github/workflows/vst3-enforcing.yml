@@ -7,6 +7,7 @@ permissions:
   actions: read
 jobs:
   build:
+    if: "!contains(github.event.head_commit.message, '[editor only]')"
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
@@ -113,6 +114,7 @@ jobs:
           path: screenshots/
           retention-days: 7
   stock:
+    if: "!contains(github.event.head_commit.message, '[editor only]')"
     needs: [build, workers]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 65
