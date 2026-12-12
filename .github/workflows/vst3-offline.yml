@@ -1,0 +1,82 @@
+name: Windows x64 VST3 offline control
+on:
+  push:
+    branches: ['experiment/vst3-offline']
+permissions:
+  contents: read
+
+jobs:
+  control:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: steinbergmedia/vst3sdk
+          ref: 3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96 # v3.8.1_build_84
+          path: upstream
+          persist-credentials: false
+
+      - name: Fetch pinned SDK components and build only the host and official synth
+        shell: pwsh
+        run: |
+          git -C upstream submodule update --init --depth 1 --jobs 4 base cmake pluginterfaces public.sdk vstgui4
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git -C upstream submodule status
+          $sdk = (Resolve-Path upstream).Path
+          cmake -S experiments/vst3-offline -B vst-build -A x64 "-DVST3_SDK=$sdk" -DSMTG_CREATE_BUNDLE_FOR_WINDOWS=ON
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build vst-build --config Release --target host note-expression-synth --parallel 4
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Package the exact Windows binaries and source notices
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory portable,portable/licenses,portable/host-source | Out-Null
+          Copy-Item vst-build/Release/host.exe portable/
+          Copy-Item vst-build/VST3/Release/note-expression-synth.vst3 portable/ -Recurse -Force
+          $module = "portable/note-expression-synth.vst3/Contents/x86_64-win/note-expression-synth.vst3"
+          if (!(Test-Path -PathType Leaf $module)) { throw "Missing VST3 x64 module" }
+          $dir = "experiments/vst3-offline"
+          Copy-Item "$dir/notes.csv","$dir/README.md","$dir/verify.py" portable/
+          Copy-Item "$dir/host.cpp","$dir/CMakeLists.txt" portable/host-source/
+          Copy-Item .github/workflows/vst3-offline.yml portable/host-source/
+          Copy-Item LICENSE portable/licenses/Ayaori-GPL-3.0-only.txt
+          Copy-Item upstream/LICENSE.txt portable/licenses/VST3-SDK-MIT.txt
+          foreach ($part in @("base","cmake","pluginterfaces","public.sdk")) {
+            Copy-Item "upstream/$part/LICENSE.txt" "portable/licenses/$part.txt"
+          }
+          Copy-Item upstream/vstgui4/LICENSE portable/licenses/VSTGUI.txt
+          $third = "upstream/vstgui4/vstgui/thirdparty"
+          Copy-Item "$third/miniz/LICENSE" portable/licenses/miniz.txt
+          Copy-Item "$third/rapidjson/license.txt" portable/licenses/rapidjson.txt
+          Copy-Item "$third/expat/expat.h","$third/stb_textedit.h" portable/licenses/
+          git rev-parse HEAD | Out-File portable/REVISIONS.txt
+          git -C upstream rev-parse HEAD | Out-File portable/REVISIONS.txt -Append
+          git -C upstream submodule status | Out-File portable/REVISIONS.txt -Append
+
+      - name: Reject missing module, check all 8 offsets, silence, envelope and fresh-process repeat
+        shell: pwsh
+        working-directory: portable
+        run: |
+          python verify.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $files = Get-ChildItem -File -Recurse | Sort-Object FullName
+          $files | ForEach-Object {
+            $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLower()
+            $name = [IO.Path]::GetRelativePath($pwd.Path, $_.FullName).Replace('\','/')
+            "$hash  $name"
+          } | Set-Content -Encoding utf8 SHA256SUMS
+          Get-Content SHA256SUMS
+
+      - name: Keep the exact control bundle for VM replay
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ayaori-vst3-windows-x64
+          path: portable/
+          if-no-files-found: error
+          retention-days: 7

@@ -1,0 +1,5 @@
+# At 48 kHz: start sample, release sample, MIDI key (channel 1), velocity
+12037,30281,60,92
+48073,66561,64,78
+84141,103221,67,86
+120193,139067,72,100
