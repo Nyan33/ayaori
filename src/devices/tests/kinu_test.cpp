@@ -114,7 +114,7 @@ void format(){
             REQUIRE(s.create({Param::Gain,t})&&s.create({Param::Mute,t}));
             for(auto id:KinuTargets)REQUIRE(s.create({id,t}));
         }
-        REQUIRE(s.automation.size()==MaxAutomation&&s.valid());
+        REQUIRE(s.automation.size()==LegacyAutomation&&s.valid());
         auto data=encode(s);
         auto restored=decode(data,&schema);
         REQUIRE(schema==7&&restored==s&&encode(restored)==data);

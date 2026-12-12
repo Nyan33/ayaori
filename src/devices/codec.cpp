@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "codec.hpp"
+#include "../../sample_codec.hpp"
+#include <sstream>
 #include "factory_bank.hpp"
 #include <algorithm>
 #include <charconv>
@@ -42,6 +44,12 @@ struct Writer {
     void token(std::string_view text) { out += text; }
     void field(int n) { out += std::to_string(n); }
     void field(Filter type) { field(int(type)); }
+    void field(const SamplePtr& audio) {
+        if(!audio){token("null");return;}
+        token("[");field(audio->rate);token(",");field(audio->channels);token(",\"");
+        std::ostringstream bytes;bytes.exceptions(std::ios::badbit|std::ios::failbit);
+        ayaori::codec::writePcm(bytes,*audio);token(bytes.view());token("\"]");
+    }
     void field(const SoundFont::Ptr& font) {
         token("\""); token(identifier(font)); token("\"");
     }
@@ -65,6 +73,15 @@ struct Reader {
         int n; field(n); require(n == 0 || n == 1); b = n != 0;
     }
     void field(Filter& type) { int n; field(n); type = Filter(n); }
+    void field(SamplePtr& audio) {
+        space();
+        if(in.starts_with("null")){token("null");audio.reset();return;}
+        int sampleRate,channels;
+        token("[");field(sampleRate);token(",");field(channels);token(",\"");
+        const auto n=in.find('"');require(n!=in.npos);
+        audio=ayaori::codec::readPcm(sampleRate,channels,in.substr(0,n));
+        in.remove_prefix(n);token("\"]");
+    }
     void field(SoundFont::Ptr& font) {
         token("\"");
         const auto end = in.find('"');
@@ -153,8 +170,42 @@ void migrate4(Reader& io, State& state) {
     io.token("}");
 }
 
+template<class IO,class P>
+void synthKnobs(IO& io,P& p){
+    row(io,p.morphA,p.tuneA,p.morphB,p.tuneB,p.fineB,p.blend,p.attack,p.decay,
+        p.sustain,p.release,p.cutoff,p.edge,p.sweep,p.rate100,p.depth,p.spread);
+}
+template<class IO,class P>
+void layers(IO& io,P& p){
+    io.token("[");io.field(p.fineA);
+    for(auto& src:p.osc){
+        io.token(",");
+        row(io,src.sample,src.tracking,src.loop,src.gain,src.pan,src.root,src.first,
+            src.last,src.loopIn,src.loopOut,src.fadeMs,src.audio);
+    }
+    io.token(",[");
+    for(int i=0;i<KinuMacros;++i){if(i)io.token(",");io.field(p.macro[i]);}
+    io.token("]");
+    for(auto& r:p.routes){io.token(",");row(io,r.from,r.to,r.amount,r.enabled);}
+    auto& fx=p.fx;
+    io.token(",[");io.field(fx.next);io.token(",");io.field(fx.count);
+    require(fx.count>=0&&fx.count<=KinuFx::capacity);
+    for(int i=0;i<fx.count;++i){
+        auto& slot=fx.slotsByOrder[i];auto& u=slot.params;
+        io.token(",");row(io,slot.id,slot.type,slot.mix,slot.enabled,u[0],u[1],u[2],u[3]);
+    }
+    io.token("]");require(fx.valid());
+    io.token("]");
+}
+template<class IO,class I>
+void onePatch(IO& io,I& instrument){
+    io.token("{\"kinu\":1,\"level\":");io.field(instrument.levelDb10);
+    io.token(",\"knobs\":");synthKnobs(io,*instrument.kinu);
+    io.token(",\"layers\":");layers(io,*instrument.kinu);io.token("}");
+}
+
 template<class IO, class Config>
-void orderedRack(IO& io, Config& state,bool synth) {
+void orderedRack(IO& io, Config& state,int schema) {
     instruments(io,state);
     io.token("],\"chains\":[");
     for (int i=0;i<=Master;++i) {
@@ -180,7 +231,7 @@ void orderedRack(IO& io, Config& state,bool synth) {
         io.token("]");
         require(bus.valid());
     }
-    if(synth){
+    if(schema>=7){
         io.token("],\"kinu\":[");
         for(int i=0;i<Master;++i){
             if(i)io.token(",");
@@ -190,20 +241,41 @@ void orderedRack(IO& io, Config& state,bool synth) {
                 if(!io.in.starts_with("null"))opt.emplace();
             }
             if(!opt){io.token("null");continue;}
-            auto& p=*opt;
-            row(io,p.morphA,p.tuneA,p.morphB,p.tuneB,p.fineB,p.blend,p.attack,p.decay,
-                p.sustain,p.release,p.cutoff,p.edge,p.sweep,p.rate100,p.depth,p.spread);
+            synthKnobs(io,*opt);
         }
         require(state.hasKinu());
+        if(schema>=8){
+            io.token("],\"layers\":[");
+            for(int i=0;i<Master;++i){
+                if(i)io.token(",");
+                auto& opt=state.instruments[i].kinu;
+                if(opt)layers(io,*opt);
+                else io.token("null");
+            }
+        }
     }
     io.token("]}");
 }
 } // namespace
 
-std::string encodeRack(const State& state) {
+std::string encodePatch(const Instrument& instrument){
+    require(instrument.valid()&&instrument.kinu);
+    Writer writer;
+    onePatch(writer,instrument);
+    require(writer.out.size()<=MaxPatchBytes);
+    return std::move(writer.out);
+}
+Instrument decodePatch(std::string_view in){
+    require(in.size()<=MaxPatchBytes);
+    Reader reader{in,nullptr,{}};
+    Instrument result;result.enabled=true;result.kinu.emplace();
+    onePatch(reader,result);reader.space();
+    require(in.empty()&&result.valid());return result;
+}
+std::string encodeRack(const State& state,bool extended) {
     Writer writer;
     require(state.valid());
-    orderedRack(writer,state,state.hasKinu());
+    orderedRack(writer,state,(extended||state.hasExtendedKinu())?8:state.hasKinu()?7:6);
     return std::move(writer.out);
 }
 
@@ -211,7 +283,7 @@ State decodeRack(std::string_view& in, const fs::path* project, int schema) {
     State state;
     Reader reader{in,project,{}};
     if (schema==4) migrate4(reader,state);
-    else { require(schema==6||schema==7); orderedRack(reader,state,schema==7); }
+    else { require(schema>=6&&schema<=8); orderedRack(reader,state,schema); }
     require(state.valid());
     return state;
 }

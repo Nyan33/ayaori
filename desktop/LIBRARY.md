@@ -2,8 +2,10 @@
 
 ## First sound
 
-Open **Examples/Kinu-Studio.ayaori** from the Windows test folder, or set
-up a sound in your own song:
+Open **Examples/Kinu-Hybrid.ayaori** from the Windows test folder, press
+Play and open **F9 → Lead → Instrument → Edit Kinu**. The project already
+contains both oscillator recordings. For a table-only example use
+**Examples/Kinu-Studio.ayaori**. To start from an empty track:
 
 1. Select the track in the arrangement, press **Ctrl+B** if the browser is
    hidden and select **Plug-ins**. Search for **Kinu**, then press Enter.
@@ -18,7 +20,7 @@ up a sound in your own song:
    low-pass shape and its envelope movement. The LFO animates the sound.
    Dragging is a single edit; right-click for a number, Ctrl for fine
    adjustment and Alt to reset a dial. Undo and Redo follow the song.
-4. Choose **Morph A**, **Morph B**, **Blend** or **Cutoff** in the top
+4. Choose **Morph A**, **Morph B**, **Blend**, **Cutoff** or a macro in the top
    automation selector, then click the curve icon. Enter key points in
    **F8**. An automated parameter belongs to its clip; its manual control
    stays disabled. Return via **F9 → Instrument → Edit Kinu**. Use **−**
@@ -28,9 +30,60 @@ up a sound in your own song:
    renders a stereo WAV using the same instrument and inserts. MIDI exports
    note information, not the synth sound or the patch.
 
-This first Kinu editor is a built-in wavetable instrument, **not** a host
-for third-party plug-ins. Choosing WAV here assigns a separate track
-sampler. Effects in this build belong to the mixer channel, not the preset.
+## Turn a WAV into an instrument
+
+Use Kinu's **Sound** tab. Drag a WAV from **Files**, a WAV result in
+**Plug-ins**, or your system file manager onto oscillator A. Alternatively
+click A's folder button. Dropping on a track instead loads the track
+sampler, which is **not** an oscillator. You can leave B as a wavetable,
+load a second recording or turn its Level down to hear A on its own.
+
+- The root key is read from a final note in the filename, e.g.
+  `Rhodes_D#4.wav`, or defaults to C4 (MIDI 60). There is no pitch
+  detector. Choose the root, turn on the keyboard icon, and set Tune
+  and Fine to zero for the original pitch at the root key. Disable
+  tracking for fixed-pitch hits. Tracking follows slides too.
+- Drag the white flags to trim. Turn on the loop button. Set the two
+  amber flags **inside** the white pair to keep a transient out of the
+  repeat. The crossfade control is limited to half the loop. Switch
+  back to **Wavetable** to keep the recording but not play it. The
+  oscillator's × forgets its audio without deleting the original.
+- Use mono or stereo RIFF WAV: PCM 8, 16, 24 or 32 bit or float32 at
+  8–192 kHz, up to 16 MiB, 30 seconds and 2,880,000 channel samples,
+  whichever limit comes first. For example, stereo 96 kHz fits 15 s.
+  This is transposition by playback speed, not independent time stretch.
+
+### Make the sound move
+
+On **Matrix**, set the first row to **Macro 1 → Start A**, depth +50%.
+Turn the first macro and play a fresh note. Start is sampled at note-on,
+so holding one key does not scrub the audio. Assign **Macro 1 → Pan B**
+in another row to hear an immediate change as well. Choose **Macro 1**
+in the automation selector, click the curve icon and draw points in
+**F8**. An automated macro reads the clip instead of its manual dial.
+
+Eight rows can map four macros, LFO, Amplitude, Velocity and Key. Depth
+is signed. Start accepts only macro, velocity and key. Destinations
+include Blend, Cutoff and each source's Level, Pan, Morph or Start.
+The selected oscillator mode determines which destinations apply.
+
+### Keep the effects with the sound
+
+In **FX**, choose an effect and press **+**. Use up/down or drag rows to
+change order. The checkbox bypasses one insert. Its Mix blends the
+output with what **entered that slot**. The display measures a reference
+pluck through the selected slot, not the live channel or whole chain.
+The patch has eight serial slots; Saturator, Chorus, Equalizer, Delay,
+Reverb and Compressor can repeat. The track's F9 chain is downstream
+and independent.
+
+Use the disk button **beside the Sound / Matrix / FX tabs** to save a
+`.kinu` patch. The adjacent folder loads a patch such as
+**Examples/Nacre.kinu**. Both samples, region markers, the matrix,
+manual macro values, instrument level and internal FX travel with it.
+Song automation, MIDI notes and F9 effects stay with the project.
+The newer features require project schema 8; make a copy for older builds.
+This is a built-in instrument, not an external plug-in host.
 
 ## Find sounds on disk
 

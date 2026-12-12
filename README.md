@@ -28,10 +28,13 @@ or deploy the runtime with `windeployqt`. Neither requires Blender at runtime.
   **Plug-ins**, search for Kinu and press Enter. The same browser is in
   **F9 → Instrument → + Instrument** and **Add FX**. Dim external entries
   are inventory only; this Studio build never runs them.
-- [Kinu](desktop/LIBRARY.md) has two morphing oscillators, seven original
-  patches and an audition keyboard. Use the automation selector for Morph A,
-  Morph B, Blend or Cutoff. **Kinu songs require schema 7**: older builds
-  cannot read them. Try `Examples/Kinu-Studio.ayaori` in the test ZIP.
+- [Kinu](desktop/LIBRARY.md) has two independent wavetable/sample
+  oscillators. Drop a WAV onto A or B. **Matrix** routes macros, key,
+  velocity, an envelope or LFO. **FX** adds inserts inside the patch,
+  separate from F9. Try `Examples/Kinu-Hybrid.ayaori` and the portable
+  `Examples/Nacre.kinu` in the test ZIP. Classic table-only projects
+  still write schema 7; hybrid settings or macro lanes require 8.
+  Save copies when using older versions.
 - Double-click a pattern or use **F7** for the piano roll. Choose **B** draw,
   **V** pointer or **E** erase; drag velocity handles, Ctrl-drag copies.
   Set the source endpoint on the roll ruler, then drag a placement's right
@@ -67,6 +70,10 @@ device. Run the same executable with --smoke-fx DIR to exercise ten Delay
 inserts, reopen the project and compare the playback stream to the stereo
 WAV from File → Export. Run `--smoke-library DIR` in a fresh output folder
 for discovery, a Kinu project, screenshots and a verified 16-second bounce.
+Use `--smoke-kinu DIR` to test both oscillator drops, start/loop and
+matrix edits, instrument effects, portable preset recall after removing
+the two original WAVs, and Play versus WAV export of the hybrid song.
+These checks pull from the playback byte stream, not physical speakers.
 The Android app and external plug-in hosting are
 not part of this branch. See [interaction references](desktop/INTERACTION.md) and
 [the original app icon](branding/README.md).

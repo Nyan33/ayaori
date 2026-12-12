@@ -1,7 +1,7 @@
 name: Studio desktop
 on:
   push:
-    branches: ['experiment/studio-fx', 'feature/studio-catalog-synth']
+    branches: ['experiment/studio-fx', 'feature/studio-catalog-synth', 'feature/kinu-sampler-fx']
   workflow_dispatch:
 permissions:
   contents: read
@@ -41,7 +41,7 @@ jobs:
           $dest = (New-Item -ItemType Directory -Force AyaoriStudio).FullName
           $exe = Join-Path $dest AyaoriStudio.exe
           Copy-Item build/desktop/Release/AyaoriStudio.exe $exe
-          Copy-Item LICENSE,README.md,desktop/THIRD_PARTY.md,desktop/LIBRARY.md $dest
+          Copy-Item LICENSE,README.md,desktop/THIRD_PARTY.md,desktop/LIBRARY.md,desktop/KINU-DESIGN.md,desktop/FORMAT.md $dest
           $platforms = New-Item -ItemType Directory -Force "$dest/platforms"
           Copy-Item "$env:SDK/plugins/platforms/qwindows.dll" $platforms.FullName
           $multimedia = New-Item -ItemType Directory -Force "$dest/multimedia"
@@ -111,6 +111,34 @@ jobs:
           if ((Get-Item "$proof/Kinu-Studio.wav").Length -ne 3072044) { throw 'Incorrect stereo master length' }
           $examples = New-Item -ItemType Directory -Force "$folder/Examples"
           Copy-Item "$proof/Kinu-Studio.ayaori" $examples.FullName
+      - name: Exercise sampled Kinu, internal FX and a portable preset in the packaged editor
+        shell: pwsh
+        run: |
+          $env:PATH = "$env:SystemRoot\system32;$env:SystemRoot"
+          $env:QT_PLUGIN_PATH = ''
+          $env:QT_QPA_PLATFORM = 'windows'
+          $env:QT_MEDIA_BACKEND = 'windows'
+          $folder = (Resolve-Path AyaoriStudio).Path
+          $proof = (New-Item -ItemType Directory -Force proof-kinu).FullName
+          $process = Start-Process -FilePath "$folder/AyaoriStudio.exe" -ArgumentList '--smoke-kinu proof-kinu' -WorkingDirectory $PWD -PassThru -RedirectStandardOutput "$proof/workflow.log" -RedirectStandardError "$proof/errors.log"
+          if (!$process.WaitForExit(90000)) { $process.Kill(); throw 'Kinu smoke timeout' }
+          Get-Content "$proof/workflow.log","$proof/errors.log"
+          if ($process.ExitCode) { throw "Kinu smoke exited $($process.ExitCode)" }
+          foreach ($item in 'Nacre.kinu','Kinu-Hybrid.ayaori','Kinu-sound.png','Kinu-FX.png','Kinu-matrix.png','Kinu-macro-lane.png','Kinu-touch.png') {
+            if ((Get-Item "$proof/$item").Length -lt 64) { throw "Missing hybrid proof: $item" }
+          }
+          if ((Get-Item "$proof/Kinu-Hybrid.wav").Length -ne 3072044) { throw 'Incorrect stereo master length' }
+          Copy-Item "$proof/Nacre.kinu","$proof/Kinu-Hybrid.ayaori" "$folder/Examples"
+      - name: Keep Kinu media and FX proof separately
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: AyaoriStudio-Kinu-proof
+          path: |
+            proof-kinu/
+            build/desktop/proof-kinu/
+          if-no-files-found: warn
+          retention-days: 7
       - name: Keep catalog and Kinu proof separately
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()

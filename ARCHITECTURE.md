@@ -34,9 +34,15 @@ Kinu stores its validated patch on the instrument. Plan construction makes
 a bounded 24-lane schedule per enabled instance and primes the common
 harmonic tables before audio runs. Notes use integrated phase for slides;
 filter, envelopes and oscillator morph are evaluated from note age and
-the project clock. Four sparse per-track automation targets compile into
-per-tick segments only when used. Neither live rendering nor offline export
-depends on Qt widgets or a library worker.
+the project clock. Eight sparse per-track targets, including four macros,
+compile to per-tick segments only when used. A WAV is decoded outside the
+callback. Each oscillator holds its own immutable recording and region.
+Macro, key and velocity can set sample start at note-on, while continuous
+routes update independently. An instrument owns eight serial insert slots
+after voice summation and before the independent mixer chain. Portable
+preset loading does not replace mixer inserts or project automation.
+The same offline and live signal path runs without Qt widgets or a worker.
+See [Kinu design decisions](desktop/KINU-DESIGN.md).
 
 Playback pulls an immutable plan with an audio-thread-owned Player through a
 single-producer/single-consumer mailbox. Both are prepared off the callback.

@@ -95,6 +95,9 @@ CatalogView::CatalogView(Window& window,CatalogUse purpose,int channel,bool repl
     results=new QListView;results->setObjectName("catalogResults");results->setAccessibleName("Device results");
     results->setModel(proxy);results->setItemDelegate(new Item(results,w));results->setMouseTracking(true);
     results->setUniformItemSizes(true);results->setFrameShape(QFrame::NoFrame);
+    if(use==CatalogUse::Sidebar){
+        results->setDragDropMode(QAbstractItemView::DragOnly);results->setDefaultDropAction(Qt::CopyAction);
+    }
     results->setEditTriggers(QAbstractItemView::NoEditTriggers);
     results->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     results->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);

@@ -14,6 +14,11 @@ namespace {
 constexpr int head=32,left=188;
 constexpr Target targets[]={Tempo,{Param::Gain,1},{Param::Mute,1},{Param::Gain,2},{Param::Mute,2},
                             {Param::Gain,3},{Param::Mute,3}};
+bool tablePaused(const Song& song,Target t){
+    if(t.owner<1||t.owner>3||(t.param!=Param::MorphA&&t.param!=Param::MorphB))return false;
+    const auto& patch=song.rack.instruments[t.owner-1].kinu;
+    return patch&&patch->osc[t.param==Param::MorphB?1:0].sample;
+}
 QString title(Target t){
     if(isKinu(t.param))return QString::fromWCharArray(describe(t)->name);
     return t==Tempo?"Tempo":trackName[t.owner-1]+(t.param==Param::Gain?" · Gain":" · Mute");
@@ -32,8 +37,8 @@ Lanes::Lanes(Window& w):Pane(w){
     connect(groups,&QComboBox::activated,this,[this](int i){switchGroup(groups->itemData(i).toInt());});
     sync();
 }
-int Lanes::rows() const{return group?int(KinuTargets.size()):int(std::size(targets));}
-Target Lanes::targetAt(int i)const{return group?Target{KinuTargets[i],group}:targets[i];}
+int Lanes::rows() const{return group?int(KinuParams.size()):int(std::size(targets));}
+Target Lanes::targetAt(int i)const{return group?Target{KinuParams[i],group}:targets[i];}
 void Lanes::sync(){
     int mask=0;
     for(int i=0;i<3;++i)if(w.song.rack.instruments[i].kinu)mask|=1<<i;
@@ -61,6 +66,9 @@ void Window::automationMenu(QWidget* widget,Target target){
     });
 }
 void Window::automation(Target t){
+    if(tablePaused(song,t)&&!song.find(t)){
+        status->setText("Switch the oscillator to Wavetable to automate Morph.");return;
+    }
     auto before=song;
     Song after=before;
     if(!after.find(t) && !after.create(t))return;
@@ -152,13 +160,13 @@ void Lanes::paintEvent(QPaintEvent*){
     for(int i=0;i<rows();i++){
         int y=head+(height()-head)*i/rows();
         int h=head+(height()-head)*(i+1)/rows()-y-1;
-        auto t=targetAt(i);auto c=color(t);
+        auto t=targetAt(i);const bool held=tablePaused(w.song,t);auto c=held?dim:color(t);
         p.fillRect(0,y,left-1,h,deck);p.fillRect(0,y,3,h,c);
         p.fillRect(left,y,width()-left,h,bed);
-        text(p,QRect(14,y+3,left-56,h/2),title(t),ink,13,true);
-        text(p,QRect(14,y+h/2-3,left-56,h/2),valueText(t,w.song.value(t,w.tick())),c,12,false);
+        text(p,QRect(14,y+3,left-56,h/2),title(t),held?dim:ink,13,true);
+        text(p,QRect(14,y+h/2-3,left-56,h/2),held?QString("Sample mode"):valueText(t,w.song.value(t,w.tick())),c,12,false);
         auto a=draft&&i==lane?&*draft:w.song.find(t);
-        glyph(p,a?G::Draw:G::Add,QRectF(left-33,y+h/2-10,20,20),a?c:dim);
+        if(a||!held)glyph(p,a?G::Draw:G::Add,QRectF(left-33,y+h/2-10,20,20),a?c:dim);
         for(int tick=0;tick<SongTicks;tick+=Step){
             auto pos=w.song.meter.position(tick);if(pos.part)continue;
             int x=left+(width()-left)*tick/SongTicks;

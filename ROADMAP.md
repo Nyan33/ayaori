@@ -24,6 +24,10 @@ sink, not physical speakers or a touchscreen.
 - [x] Play two edited Kinu instances, slides and automation. Reopen the
   project; compare 768,000 stereo PCM16 frames from the live byte stream
   and File → Export with `--smoke-library DIR`. No physical audio device.
+- [x] Drop two WAVs onto Kinu, edit loop and modulation, reorder effects
+  inside the patch, delete the source WAVs, then reopen the project and
+  recall the patch on another channel without changing its mixer effects.
+  `--smoke-kinu DIR` compares Play and File → Export for the hybrid song.
 - [x] Add ten independent delays in F9; edit two, bypass one, set another to
   30% Mix, change their order, undo/redo and reopen. Check both device-only
   and mixed projects, full and compact layouts and playback versus PCM16 export

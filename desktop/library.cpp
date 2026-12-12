@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "library.hpp"
+#include <QMimeData>
+#include <QUrl>
 #include "../src/devices/fx.hpp"
 #include <QFutureWatcher>
 #include <QtConcurrent/QtConcurrentRun>
@@ -7,7 +9,7 @@
 namespace ui {
 QList<Entry> builtins(){
     QList<Entry> out;
-    out.append({"kinu","Kinu","Wavetable","Dual oscillator · spectral filter · LFO",{},Role::Instrument,Device::Kinu,{}});
+    out.append({"kinu","Kinu","Synth","Wavetable · Sample · Filter · LFO",{},Role::Instrument,Device::Kinu,{}});
     out.append({"native","Track source","Instrument","Restore the original track sound",{},Role::Instrument,Device::Native,{}});
     out.append({"factory","Thread Studies","SoundFont","Two factory patches",{},Role::Instrument,Device::Factory,{}});
     auto asText=[](std::string_view s){return QString::fromUtf8(s.data(),qsizetype(s.size()));};
@@ -19,6 +21,17 @@ QList<Entry> builtins(){
 }
 Library::Library(QObject* parent):QAbstractListModel(parent),items(builtins()){}
 Library::~Library(){if(running)running->store(true);}
+Qt::ItemFlags Library::flags(const QModelIndex& idx) const{
+    auto base=QAbstractListModel::flags(idx);
+    auto e=entry(idx.row());
+    return e&&e->available()&&e->device==Device::Wave?base|Qt::ItemIsDragEnabled:base;
+}
+QMimeData* Library::mimeData(const QModelIndexList& indexes) const {
+    if(indexes.size()!=1||!flags(indexes.front()).testFlag(Qt::ItemIsDragEnabled))return nullptr;
+    auto data=new QMimeData;
+    data->setUrls({QUrl::fromLocalFile(entry(indexes.front().row())->location)});
+    return data;
+}
 QVariant Library::data(const QModelIndex& idx,int role) const {
     auto item=entry(idx.row());
     if(!idx.isValid() || !item)return {};

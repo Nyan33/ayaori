@@ -10,6 +10,8 @@ class KinuPlayer {
         int first,off,end,silence;
         double hz,gain;
         std::shared_ptr<const PitchCurve> expression;
+        double velocity,key;
+        std::array<double,KinuMacros> onset{};
     };
     KinuSignal signal;
     KinuPatch patch;

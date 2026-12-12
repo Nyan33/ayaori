@@ -37,6 +37,10 @@ struct State {
         for (auto& i : instruments) if (!i.valid()) return false;
         return true;
     }
+    bool hasExtendedKinu() const noexcept {
+        for(const auto& item:instruments)if(item.kinu&&item.kinu->expanded())return true;
+        return false;
+    }
     bool hasKinu() const noexcept {
         for(const auto& item:instruments)if(item.kinu)return true;
         return false;

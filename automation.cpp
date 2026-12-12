@@ -50,6 +50,7 @@ int Song::value(Target t,int tick) const {
         if(t.param==Param::MorphA)return preset->morphA;
         if(t.param==Param::MorphB)return preset->morphB;
         if(t.param==Param::Cutoff)return preset->cutoff;
+        if(isMacro(t.param))return preset->macro[int(t.param)-int(Param::Macro1)];
         return preset->blend;
     }
     return t.param==Param::Gain ? tracks[t.owner-1].gain : int(tracks[t.owner-1].mute);
@@ -97,8 +98,8 @@ ClockMap timeline(const Song& s,int rate) {
 }
 KinuControls controls(const Song& s,int track,const ClockMap& clock){
     KinuControls result{};
-    for(size_t n=0;n<KinuTargets.size();++n){
-        auto* clip=s.find({KinuTargets[n],track+1});
+    for(size_t n=0;n<KinuParams.size();++n){
+        auto* clip=s.find({KinuParams[n],track+1});
         if(!clip)continue;
         auto& out=result[n];out.reserve(SongTicks+1);
         for(int tick=0;tick<SongTicks;++tick){

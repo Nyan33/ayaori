@@ -1,5 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "window.hpp"
+#include "browser.hpp"
+#include "kinu_region.hpp"
+#include "kinu_matrix.hpp"
+#include "kinu_fx_panel.hpp"
+#include "src/devices/codec.hpp"
+#include <QFileDialog>
+#include <QFutureWatcher>
+#include <QSaveFile>
+#include <QStandardItemModel>
+#include <QStackedWidget>
+#include <QTabBar>
+#include <QtConcurrent/QtConcurrentRun>
 #include "src/devices/ui/controls.hpp"
 #include <QDialog>
 #include <QDoubleSpinBox>
@@ -75,7 +87,9 @@ class Scope final:public QWidget {
         }else if(mode==Chart::Output){
             caption="A3";
             for(int i=1;i>=0;--i)draw(i?violet:sea,1.5,[&](double t){
-                const auto v=sig.oscillators(t*3.,220.,frame);return .88*(i?v.right:v.left);
+                const int age=int(t*3.*Rate/220.);
+                const auto v=patch.expanded()?sig.at(age*220./Rate,220.,age,Rate,frame):sig.oscillators(t*3.,220.,frame);
+                return .88*(i?v.right:v.left);
             });
         }else if(mode==Chart::Envelope){
             const int gate=Rate*(patch.attack+patch.decay+200)/1000;
@@ -91,7 +105,14 @@ class Scope final:public QWidget {
             source.tuneA=source.spread=0;sig.prepare(source,Rate);
             frame.blend=0;
             std::array<double,N> sample{};
-            for(int i=0;i<N;++i)sample[i]=sig.oscillators(i/double(N),220.,frame).left;
+            if(patch.osc[0].sample||patch.osc[1].sample){
+                caption="A3  ·  mix";frame.blend=patch.blend;sig.prepare(patch,Rate);
+                for(int i=0;i<N;++i){
+                    int age=Rate*patch.attack/1000+i;
+                    auto y=sig.at(age*220./Rate,220.,age,4*Rate,frame);
+                    sample[i]=.5*(y.left+y.right);
+                }
+            }else for(int i=0;i<N;++i)sample[i]=sig.oscillators(i/double(N),220.,frame).left;
             for(int k=1;k<=bins;++k){
                 double re=0.,im=0.;
                 for(int i=0;i<N;++i){
@@ -180,16 +201,243 @@ class KinuEditor final : public QDialog {
     QVector<hardware::Dial*> knobs;
     QTimer previewTimer;
     bool editing=false;
+    struct Layer {
+        KinuSourcePanel* panel=nullptr;
+        QComboBox *mode=nullptr,*root=nullptr;
+        QStackedWidget* screen=nullptr;
+        KinuRegion* wave=nullptr;
+        Button *loop=nullptr,*track=nullptr,*clear=nullptr;
+        QSpinBox* fade=nullptr;
+        hardware::Dial *morph=nullptr,*start=nullptr;
+        int offset=0;
+        quint64 ticket=0;
+    };
+    Layer layers[2];
+    KinuMatrix* matrix=nullptr;
+    KinuFxPanel* fx=nullptr;
+    QLabel* notice=nullptr;
+    QTimer clearNotice;
+    QString patchDir;
+    void message(const QString& words,bool error=false){
+        notice->setStyleSheet(error?"color:#f98680":"color:#aab1bb");
+        notice->setText(QFontMetrics(notice->font()).elidedText(words,Qt::ElideMiddle,
+                                                                 std::max(120,notice->width())));
+        notice->setToolTip(words.toHtmlEscaped());clearNotice.start(error?7500:4200);
+    }
+    void applyWave(int n,const QString& path,const SamplePtr& clip){
+        if(!source().kinu||!clip||!clip->valid()){message("Cannot read this WAV. Choose a mono or stereo file up to 30 seconds.",true);return;}
+        const int root=wavKey(path);
+        w.edit([&]{source().kinu->osc[n].load(clip,root);});
+        message(QFileInfo(path).fileName()+"   ·   "+keyLabel(root));
+    }
+    void readWave(int n,const QString& path){
+        if(!source().kinu||path.isEmpty())return;
+        auto& layer=layers[n];const auto ticket=++layer.ticket;
+        auto prior=source().kinu->osc[n];
+        auto guard=w.libraryTicket[bus];
+        auto task=new QFutureWatcher<SamplePtr>(this);
+        message("Reading "+QFileInfo(path).fileName());
+        connect(task,&QFutureWatcher<SamplePtr>::finished,this,[this,n,path,ticket,guard,prior,task]{
+            task->deleteLater();
+            if(ticket!=layers[n].ticket||!isVisible()||!source().kinu||w.libraryTicket[bus]!=guard)return;
+            if(source().kinu->osc[n]!=prior||editing){
+                message("Oscillator changed while reading. Drop the WAV again.",true);return;
+            }
+            applyWave(n,path,task->result());
+        });
+        task->setFuture(QtConcurrent::run([path]{
+            try{
+                QFileInfo f(path);
+                if(f.isFile()&&!f.isSymLink()&&f.suffix().compare("wav",Qt::CaseInsensitive)==0)
+                    return readWav(pathOf(path));
+            }catch(...){}
+            return SamplePtr{};
+        }));
+    }
+    bool receive(int n,const QMimeData& data,bool apply){
+        if(!source().kinu||editing)return false;
+        if(data.hasFormat("application/x-ayaori-sample")){
+            bool valid=false;
+            auto id=data.data("application/x-ayaori-sample").toUInt(&valid);
+            if(!valid||id!=w.browser->sequence||!w.browser->sample)return false;
+            if(apply){++layers[n].ticket;applyWave(n,w.browser->selection,w.browser->sample);}
+            return true;
+        }
+        const auto files=data.urls();
+        if(files.size()!=1||!files.front().isLocalFile()||!files.front().host().isEmpty())return false;
+        auto path=files.front().toLocalFile();
+        if(!QDir::isAbsolutePath(path)||path.startsWith("//")||!path.endsWith(".wav",Qt::CaseInsensitive))return false;
+        if(apply)readWave(n,path);
+        return true;
+    }
+    void openSample(int n){
+        QFileDialog dialog(this,"Load oscillator WAV",w.browser->current,"Wave files (*.wav *.WAV)");
+        if(w.testing)dialog.setOption(QFileDialog::DontUseNativeDialog);
+        dialog.setFileMode(QFileDialog::ExistingFile);
+        if(dialog.exec()==QDialog::Accepted&&!dialog.selectedFiles().isEmpty())readWave(n,dialog.selectedFiles().first());
+        refresh();
+    }
+    void patchFile(bool save){
+        if(!source().kinu||editing)return;
+        QFileDialog dialog(this,save?"Save Kinu sound":"Load Kinu sound",
+                           patchDir.isEmpty()?w.browser->current:patchDir,"Kinu patch (*.kinu)");
+        if(w.testing)dialog.setOption(QFileDialog::DontUseNativeDialog);
+        dialog.setObjectName("kinuFile");
+        dialog.setFileMode(save?QFileDialog::AnyFile:QFileDialog::ExistingFile);
+        dialog.setAcceptMode(save?QFileDialog::AcceptSave:QFileDialog::AcceptOpen);
+        dialog.setDefaultSuffix("kinu");
+        if(dialog.exec()!=QDialog::Accepted||dialog.selectedFiles().isEmpty())return;
+        const QString path=dialog.selectedFiles().first();
+        const QFileInfo f(path);
+        if(f.suffix().compare("kinu",Qt::CaseInsensitive)!=0||f.isSymLink()){
+            message("Choose a .kinu file, not a link.",true);return;
+        }
+        try {
+            auto open=[&]{
+                QFile file(path);
+                if(!f.isFile()||f.size()<=0||f.size()>qint64(devices::MaxPatchBytes)||!file.open(QIODevice::ReadOnly))
+                    throw std::runtime_error("Bad patch");
+                const auto bytes=file.read(qint64(devices::MaxPatchBytes)+1);
+                if(bytes.size()!=f.size())throw std::runtime_error("Incomplete patch");
+                return devices::decodePatch({bytes.constData(),size_t(bytes.size())});
+            };
+            if(save){
+                if(f.exists())(void)open(); // Never overwrite unknown or newer formats.
+                auto blob=devices::encodePatch(source());
+                QSaveFile file(path);
+                if(!file.open(QIODevice::WriteOnly)||file.write(blob.data(),qint64(blob.size()))!=qint64(blob.size())||
+                   !file.commit())throw std::runtime_error("Could not save");
+            }else{
+                auto loaded=open();
+                ++layers[0].ticket;++layers[1].ticket;
+                w.edit([&]{source()=std::move(loaded);});
+            }
+            patchDir=f.absolutePath();message((save?"Saved  ":"Loaded  ")+f.fileName());
+        }catch(...){message(save?"Could not save. Check the destination or try a new name.":"Cannot open this Kinu patch.",true);}
+    }
+    void syncLayer(int n){
+        auto& layer=layers[n];auto& src=patch.osc[n];
+        const QSignalBlocker mode(layer.mode),root(layer.root),fade(layer.fade);
+        layer.mode->setCurrentIndex(int(src.sample));layer.screen->setCurrentIndex(int(src.sample));
+        layer.root->setCurrentIndex(src.root);layer.fade->setValue(src.fadeMs);
+        layer.track->setChecked(src.tracking);layer.loop->setChecked(src.loop);
+        layer.root->setEnabled(src.tracking);layer.clear->setVisible(bool(src.audio));
+        layer.root->setVisible(src.sample);layer.track->setVisible(src.sample);
+        layer.loop->setVisible(src.sample);layer.fade->setVisible(src.sample&&src.loop);
+        layer.start->setVisible(src.sample);layer.morph->setVisible(!src.sample);
+        if(src.sample&&src.audio)layer.offset=qRound(1000.*src.first/std::max(1,src.last-1));
+        layer.morph->setEnabled(!src.sample&&!w.song.find({n?Param::MorphB:Param::MorphA,bus+1}));
+        if(src.sample)layer.morph->setToolTip("Table morph is retained while this oscillator plays a WAV.");
+        layer.wave->update();
+    }
+    void makeLayer(QBoxLayout* row,int n){
+        auto& layer=layers[n];auto& src=patch.osc[n];
+        const QString code=n?"B":"A",id="kinu"+code;
+        const auto color=n?violet:sea;
+        auto* panel=layer.panel=new KinuSourcePanel;
+        panel->setObjectName(id+"Panel");row->addWidget(panel,1);
+        panel->accept=[this,n](const QMimeData& data,bool apply){return receive(n,data,apply);};
+        auto body=column(panel,6,3);
+        auto head=new QHBoxLayout;head->setSpacing(4);body->addLayout(head);
+        label(head,code,color,16,true);
+        auto mode=layer.mode=new QComboBox;
+        mode->setObjectName(id+"Mode");mode->setAccessibleName("Oscillator "+code+" source");
+        mode->addItems({"Wavetable","Sample"});mode->setMinimumWidth(94);
+        head->addWidget(mode);
+        button(head,G::Folder,"Load WAV in "+code+" or drop it anywhere on this oscillator",
+               [this,n]{openSample(n);},28)->setObjectName(id+"Browse");
+        layer.clear=button(head,G::Clear,"Remove WAV from "+code,[this,n]{
+            ++layers[n].ticket;
+            w.edit([&]{
+                auto& s=source().kinu->osc[n];int gain=s.gain,pan=s.pan;
+                s={};s.gain=gain;s.pan=pan;
+            });
+        },26);layer.clear->setObjectName(id+"Clear");
+        head->addStretch();
+        auto root=layer.root=new QComboBox;root->setObjectName(id+"Root");
+        root->setToolTip("Root note • C4 is MIDI 60");root->setAccessibleName("Root note "+code);
+        for(int i=0;i<128;++i)root->addItem(keyLabel(i));
+        root->setFixedWidth(65);head->addWidget(root);
+        layer.track=button(head,G::Piano,"Pitch follows keys and slides",[this,n]{
+            w.edit([&]{auto& src=source().kinu->osc[n];src.tracking=!src.tracking;});
+        },28);layer.track->setCheckable(true);layer.track->setObjectName(id+"Tracking");
+        layer.loop=button(head,G::Loop,"Loop region",[this,n]{
+            w.edit([&]{auto& src=source().kinu->osc[n];src.loop=!src.loop;});
+        },28);layer.loop->setCheckable(true);layer.loop->setObjectName(id+"Loop");
+        auto fade=layer.fade=new QSpinBox;fade->setRange(0,250);fade->setSuffix(" ms");
+        fade->setToolTip("Crossfade length • limited to half the loop");
+        fade->setAccessibleName("Loop crossfade "+code);fade->setObjectName(id+"Fade");
+        fade->setKeyboardTracking(false);fade->setFixedWidth(79);head->addWidget(fade);
+        connect(mode,&QComboBox::currentIndexChanged,this,[this,n](int index){
+            if(index==1&&!patch.osc[n].audio){openSample(n);return;}
+            ++layers[n].ticket;
+            w.edit([&]{source().kinu->osc[n].sample=index==1;});
+        });
+        connect(root,&QComboBox::currentIndexChanged,this,[this,n](int key){
+            if(key>=0)w.edit([&]{source().kinu->osc[n].root=key;});
+        });
+        connect(fade,&QSpinBox::valueChanged,this,[this,n](int v){w.edit([&]{source().kinu->osc[n].fadeMs=v;});});
+        auto screen=layer.screen=new QStackedWidget;screen->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Expanding);
+        auto scope=new Scope(patch,n?Chart::B:Chart::A,color,"Table position");plots.push_back(scope);
+        screen->addWidget(scope);
+        auto wave=layer.wave=new KinuRegion(src,color);wave->setObjectName(id+"Wave");
+        wave->setAccessibleName("WAV region "+code);
+        wave->begin=[this]{editing=true;};
+        wave->updateDraft=[this]{redraw();if(!previewTimer.isActive())previewTimer.start();};
+        wave->finish=[this](bool ok){finish(ok);};
+        screen->addWidget(wave);body->addWidget(screen,9);
+        auto strip=new QHBoxLayout;strip->setSpacing(1);body->addLayout(strip,8);
+        KinuPatch init;
+        dial(strip,"Morph"+code,n?patch.morphB:patch.morphA,{"Morph "+code,0,100,n?init.morphB:init.morphA,1," %"});
+        layer.morph=knobs.back();
+        hardware::Edits events{
+            [this]{editing=true;},
+            [this,n]{
+                auto& s=patch.osc[n];if(!s.audio)return;
+                const bool full=s.loopIn==s.first&&s.loopOut==s.last;
+                s.first=qRound(layers[n].offset*.001*(s.last-1));
+                s.loopIn=full&&!s.loop?s.first:std::max(s.first,s.loopIn);
+                s.loopOut=std::max(s.loopOut,s.loopIn+1);
+                redraw();if(!previewTimer.isActive())previewTimer.start();
+            },
+            [this]{finish(true);},[this]{finish(false);}
+        };
+        auto* start=layer.start=new hardware::Dial(layer.offset,{"Start",0,1000,0,10," %"},std::move(events));
+        start->setObjectName("kinuStart"+code);start->setMinimumSize(61,94);
+        start->setToolTip("Start as a percentage of the region up to End");
+        start->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Ignored);
+        knobs.push_back(start);strip->addWidget(start,1);
+        dial(strip,"Tune"+code,n?patch.tuneB:patch.tuneA,{"Tune",-24,24,n?init.tuneB:init.tuneA,1," st"});
+        dial(strip,"Fine"+code,n?patch.fineB:patch.fineA,{"Fine",-100,100,n?init.fineB:init.fineA,1," ct"});
+        dial(strip,"Gain"+code,src.gain,{"Level",0,100,100,1," %"});
+        dial(strip,"Pan"+code,src.pan,{"Pan",-100,100,0,1,"",false,[](int pan){
+            return pan?QString::number(std::abs(pan))+(pan<0?" L":" R"):QString("C");
+        }});
+    }
     devices::Instrument& source() const{return w.song.rack.instruments[bus];}
-    Target target() const {return {KinuTargets[parameter->currentIndex()],bus+1};}
+    Target target() const {return {KinuParams[parameter->currentIndex()],bus+1};}
     void syncAutomation(){
+        // Never invite a new lane for an inaudible table in Sample mode.
+        // Existing lanes stay editable/removable and resume on switching back.
+        const QSignalBlocker block(parameter);
+        auto* choices=qobject_cast<QStandardItemModel*>(parameter->model());
+        for(int i=0;i<2;++i){
+            const bool available=!patch.osc[i].sample||w.song.find({KinuParams[i],bus+1});
+            if(choices&&choices->item(i)){
+                choices->item(i)->setEnabled(available);
+                choices->item(i)->setToolTip(patch.osc[i].sample?"Only audible in Wavetable mode":"");
+            }
+            if(!available&&parameter->currentIndex()==i)parameter->setCurrentIndex(2);
+        }
         const bool active=w.song.find(target());
         automate->setToolTip(active?"Edit automation clip":"Create automation clip");
         automate->setChecked(active);removeLane->setEnabled(active);
-        const std::array<QString,4> names{"kinuMorphA","kinuMorphB","kinuBlend","kinuCutoff"};
-        for(int i=0;i<4;++i){
-            bool controlled=w.song.find({KinuTargets[i],bus+1});
+        const std::array<QString,8> names{"kinuMorphA","kinuMorphB","kinuBlend","kinuCutoff",
+                                          "kinuMacro1","kinuMacro2","kinuMacro3","kinuMacro4"};
+        for(int i=0;i<int(KinuParams.size());++i){
+            bool controlled=w.song.find({KinuParams[i],bus+1});
             auto* knob=findChild<QWidget*>(names[i]);
+            if(i<2&&patch.osc[i].sample){knob->setEnabled(false);continue;}
             knob->setEnabled(!controlled);
             knob->setToolTip(controlled?"Driven by a Kinu automation clip in F8":
                              "Drag or scroll • Ctrl: fine • Alt: reset • Right-click: type");
@@ -199,6 +447,9 @@ class KinuEditor final : public QDialog {
         int index=-1;
         for(int i=0;i<int(KinuPresets.size());++i)if(patch==KinuPresets[i].patch)index=i;
         presets->setCurrentIndex(index);
+        syncLayer(0);syncLayer(1);
+        if(matrix)matrix->refresh();
+        if(fx)fx->refresh();
         for(auto* graph:plots)graph->update();
         for(auto* dial:knobs)dial->update();
         power->setChecked(source().enabled);
@@ -223,15 +474,19 @@ class KinuEditor final : public QDialog {
         }
     }
     bool cancel(){
+        if(matrix&&matrix->cancelGesture())return true;
+        if(fx&&fx->cancelGesture())return true;
+        for(auto& layer:layers)if(layer.wave&&layer.wave->cancelDrag())return true;
         for(auto* dial:knobs)if(dial->cancelGesture())return true;
         return false;
     }
     void setPatch(int index){
         if(index<0||index>=int(KinuPresets.size())||!source().kinu)return;
+        ++layers[0].ticket;++layers[1].ticket;
         w.edit([&]{source().kinu=KinuPresets[index].patch;});
     }
     void reject() override {if(!cancel())QDialog::reject();}
-    void hideEvent(QHideEvent* e)override{cancel();QDialog::hideEvent(e);}
+    void hideEvent(QHideEvent* e)override{++layers[0].ticket;++layers[1].ticket;cancel();QDialog::hideEvent(e);}
     QHBoxLayout* section(QBoxLayout* row,int weight,Chart chart,QColor color,QString name){
         auto panel=new QWidget;panel->setObjectName("instrumentSection");
         panel->setAttribute(Qt::WA_StyledBackground);
@@ -250,6 +505,7 @@ class KinuEditor final : public QDialog {
             [this]{finish(false);}
         };
         auto* knob=new hardware::Dial(field,std::move(spec),std::move(events));
+        knob->setMinimumSize(61,94);knob->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Ignored);
         knob->setObjectName("kinu"+id);knobs.push_back(knob);layout->addWidget(knob,1);
     }
 public:
@@ -281,7 +537,7 @@ public:
         head->addStretch(1);
         parameter=new QComboBox;parameter->setObjectName("kinuTarget");
         parameter->setAccessibleName("Automation target");
-        for(auto id:KinuTargets)parameter->addItem(QString::fromWCharArray(describe({id,1})->name));
+        for(auto id:KinuParams)parameter->addItem(QString::fromWCharArray(describe({id,1})->name));
         parameter->setMinimumWidth(95);head->addWidget(parameter);
         automate=button(head,G::Automation,"Create automation clip",[this]{
             const auto param=this->target();
@@ -301,22 +557,37 @@ public:
         gap(head);
         button(head,G::Stop,"Stop project",[this]{w.stop();redraw();},37,true);
         play=button(head,G::Play,"Play or pause project",[this]{w.togglePlay();redraw();},41,true);
+        auto nav=new QHBoxLayout;nav->setSpacing(4);box->addLayout(nav);
+        auto pages=new QStackedWidget;pages->setObjectName("kinuPages");box->addWidget(pages,1);
+        auto soundPage=new QWidget;
+        auto work=column(soundPage,0,5);pages->addWidget(soundPage);
+        auto tabs=new QTabBar;tabs->setObjectName("kinuTabs");tabs->setAccessibleName("Instrument pages");
+        tabs->setExpanding(false);tabs->setDrawBase(false);
+        tabs->addTab("Sound");tabs->addTab("Matrix");tabs->addTab("FX");nav->addWidget(tabs);gap(nav);
+        connect(tabs,&QTabBar::currentChanged,pages,&QStackedWidget::setCurrentIndex);
+        hardware::Edits gestures{
+            [this]{editing=true;},
+            [this]{redraw();if(!previewTimer.isActive())previewTimer.start();},
+            [this]{finish(true);},
+            [this]{finish(false);}
+        };
+        matrix=new KinuMatrix(patch,gestures);pages->addWidget(matrix);
+        fx=new KinuFxPanel(patch,gestures);pages->addWidget(fx);
+        notice=label(nav,"",dim,12);notice->setTextFormat(Qt::PlainText);
+        notice->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);nav->setStretchFactor(notice,1);
+        clearNotice.setSingleShot(true);
+        connect(&clearNotice,&QTimer::timeout,this,[this]{notice->clear();notice->setToolTip({});});
+        button(nav,G::Folder,"Load a portable Kinu sound",[this]{patchFile(false);},30)->setObjectName("kinuOpen");
+        button(nav,G::Save,"Save a portable Kinu sound with audio",[this]{patchFile(true);},30)->setObjectName("kinuSave");
         auto top=new QHBoxLayout;auto lower=new QHBoxLayout;top->setSpacing(5);lower->setSpacing(5);
-        box->addLayout(top,1);box->addLayout(lower,1);
-        auto a=section(top,24,Chart::A,sea,"Oscillator A");
-        auto b=section(top,34,Chart::B,violet,"Oscillator B");
-        auto mix=section(top,34,Chart::Output,ink,"Stereo mix");
-        auto env=section(lower,40,Chart::Envelope,amber,"Amplitude");
-        auto filter=section(lower,31,Chart::Filter,blue,"Low-pass");
-        auto lfo=section(lower,21,Chart::Motion,sea,"LFO");
+        work->addLayout(top,55);work->addLayout(lower,45);
+        makeLayer(top,0);makeLayer(top,1);
+        auto env=section(lower,4,Chart::Envelope,amber,"Amplitude");
+        auto filter=section(lower,3,Chart::Filter,blue,"Low-pass");
+        auto lfo=section(lower,2,Chart::Motion,sea,"LFO");
+        auto mix=section(lower,3,Chart::Output,ink,"Stereo mix");
         KinuPatch init;
         auto percent=[](QString name,int value){return hardware::DialSpec{name,0,100,value,1," %"};};
-        auto pitch=[](int value){return hardware::DialSpec{"Tune",-24,24,value,1," st"};};
-        dial(a,"MorphA",patch.morphA,percent("Morph A",init.morphA));
-        dial(a,"TuneA",patch.tuneA,pitch(init.tuneA));
-        dial(b,"MorphB",patch.morphB,percent("Morph B",init.morphB));
-        dial(b,"TuneB",patch.tuneB,pitch(init.tuneB));
-        dial(b,"FineB",patch.fineB,{"Fine",-100,100,init.fineB,1," ct"});
         dial(mix,"Blend",patch.blend,percent("Blend",init.blend));
         dial(mix,"Spread",patch.spread,percent("Spread",init.spread));
         dial(mix,"Level",level,{"Level",-600,60,-60,10," dB",false,hardware::signedDb,5});
@@ -346,7 +617,7 @@ public:
         });
         redraw();syncAutomation();
         auto available=w.screen()->availableSize()-QSize(40,70);
-        resize(QSize(976,646).boundedTo(available));
+        resize(QSize(1080,728).boundedTo(available));
     }
     int channel() const{return bus;}
     void refresh(){

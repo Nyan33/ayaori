@@ -25,7 +25,10 @@ static void check(bool ok) {
 // A deliberately narrow JSON profile: canonical key order; arrays of integers.
 // v3 embeds canonical PCM. The device formats accept only a fixed factory
 // bank or digest-addressed, verified companion files beside the manifest.
-static constexpr size_t MaxProject = 24 * 1024 * 1024;
+// v8 permits two oscillator samples per instrument as well as a track
+// source: (3 + 2 * 3) * MaxPcmSamples * 2 * 4/3 + JSON overhead.
+static constexpr size_t LegacyMax = 24 * 1024 * 1024;
+static constexpr size_t MaxProject = 72 * 1024 * 1024;
 std::string encode(const Song& s) {
     check(s.valid());
     std::ostringstream o;
@@ -43,7 +46,9 @@ std::string encode(const Song& s) {
     // force projects using only one extension into the combined format.
     // Kinu rows extend the combined payload. Do not bump unrelated files.
     extended|=s.rack.hasKinu();
-    const int version = s.rack.hasKinu() ? 7 : devicesPresent ? (extended ? 5 : 6) : (extended ? 3 : 2);
+    const bool hybrid=s.rack.hasExtendedKinu() || std::any_of(s.automation.begin(),s.automation.end(),
+        [](const auto& clip){return isMacro(clip.target.param);});
+    const int version = hybrid ? 8 : s.rack.hasKinu() ? 7 : devicesPresent ? (extended ? 5 : 6) : (extended ? 3 : 2);
     auto first=s.meter.points.front();
     o << "{\"schema\":" << version << ",\"ppq\":960,\"meter\":[" << first.numerator
       << ',' << first.denominator << "],\"bpm\":" << s.bpm
@@ -114,7 +119,7 @@ std::string encode(const Song& s) {
         }
     }
     o << "]";
-    if (devicesPresent) o << ",\"rack\":" << devices::encodeRack(s.rack);
+    if (devicesPresent) o << ",\"rack\":" << devices::encodeRack(s.rack,hybrid);
     if (hasSlides) {
         o << ",\"slides\":[";
         bool comma = false;
@@ -138,7 +143,8 @@ std::string encode(const Song& s) {
     return o.str() + "}\n";
 }
 static Song parseSong(std::string_view in, int* schema, const fs::path* path) {
-    check(in.size() <= MaxProject);
+    const auto bytes=in.size();
+    check(bytes <= MaxProject);
     auto space = [&] { in.remove_prefix(std::min(in.size(), in.find_first_not_of(" \n\t\r"))); };
     auto token = [&](std::string_view t) {
         space(); check(in.starts_with(t)); in.remove_prefix(t.size());
@@ -165,9 +171,10 @@ static Song parseSong(std::string_view in, int* schema, const fs::path* path) {
         return {};
     };
     Song s;
-    token("{\"schema\":"); int version=number(); check(version>=1 && version<=7);
-    const bool studio=version==3 || version==5 || version==7;
-    const bool rack=version==4 || version==5 || version==6 || version==7;
+    token("{\"schema\":"); int version=number(); check(version>=1 && version<=8);
+    check(version==8 || bytes<=LegacyMax);
+    const bool studio=version==3 || version==5 || version>=7;
+    const bool rack=version==4 || version==5 || version==6 || version>=7;
     check(studio || in.size()<=(rack?512:256)*1024);
     token(",\"ppq\":960,\"meter\":[");
     auto& first=s.meter.points.front();first.numerator=number();token(",");first.denominator=number();
@@ -208,9 +215,10 @@ static Song parseSong(std::string_view in, int* schema, const fs::path* path) {
         token("],\"automation\":["); space();
         while (!in.starts_with("]")) {
             if (!s.automation.empty()) token(",");
-            check(s.automation.size()<(version==7?MaxAutomation:7));
+            check(s.automation.size()<(version>=8?MaxAutomation:version>=7?LegacyAutomation:7));
             token("["); int id=number(); token(","); int param=number(); token(","); int owner=number();
-            check(version==7||!isKinu(Param(param)));
+            check(version>=7||!isKinu(Param(param)));
+            check(version>=8||!isMacro(Param(param)));
             Automation a{id,{Param(param),owner},{}};
             token(",["); space();
             while (!in.starts_with("]")) {

@@ -222,6 +222,7 @@ void ruler(QPainter&,QRect,int first,int length,const Meter&);
 void cursorLine(QPainter&,QRect,int first,int length,int tick);
 int smoke(const QString& dir);
 int fxSmoke(const QString& dir);
+int kinuSmoke(const QString& dir);
 int librarySmoke(const QString& dir);
 #ifdef AYAORI_HAS_NOTE_SLIDES
 int slidesSmoke(const QString& dir);

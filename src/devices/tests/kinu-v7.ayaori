@@ -1,0 +1,4 @@
+{"schema":7,"ppq":960,"meter":[4,4],"bpm":120,"nextId":8,"tracks":[
+{"id":1,"gain":76,"mute":0,"clips":[{"id":1,"start":0,"notes":[]},{"id":2,"start":15360,"notes":[]}]},
+{"id":2,"gain":76,"mute":0,"clips":[{"id":3,"start":0,"notes":[[7,0,2880,57,112]]},{"id":4,"start":15360,"notes":[]}]},
+{"id":3,"gain":76,"mute":0,"clips":[{"id":5,"start":0,"notes":[]},{"id":6,"start":15360,"notes":[]}]}],"automation":[],"samples":[],"signatures":[],"balance":[50,50,50,100],"rack":{"instruments":[[0,"",0,0,-60],[1,"",0,0,-60],[0,"",0,0,-60]],"chains":[[1,0],[1,0],[1,0],[1,0]],"kinu":[null,[0,0,0,0,0,0,4,75,100,60,18000,0,0,100,0,0],null]}}

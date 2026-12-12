@@ -16,7 +16,16 @@ void KinuPlayer::prepare(const Plan& plan,int track){
     for(const auto& n:plan.tones){
         if(n.track!=track||n.level<=0)continue;
         int end=n.end+signal.releaseFrames();
-        notes.push_back({n.first,n.end,end,end,n.radians/(2*std::numbers::pi),n.level*level,n.glide});
+        notes.push_back({n.first,n.end,end,end,n.radians/(2*std::numbers::pi),n.level*level,n.glide,n.velocity/127.,n.pitch/127.});
+        for(int i=0;i<KinuMacros;++i){
+            auto& lane=plan.controls[track][KinuTargets.size()+i];
+            auto& initial=notes.back().onset[i];
+            initial=patch.macro[i];
+            if(lane.empty())continue;
+            auto at=std::upper_bound(lane.begin(),lane.end(),n.first,
+                [](int first,const ControlTick& tick){return first<tick.first;})-1;
+            initial=at->value+at->slope*(n.first-at->first);
+        }
     }
     std::stable_sort(notes.begin(),notes.end(),[](auto& a,auto& b){return a.first<b.first;});
     for(auto& note:notes){
@@ -42,9 +51,11 @@ void KinuPlayer::mix(const Voice& v,const GainMap& gains,const KinuControls& lan
                                   [](int frame,const auto& tick){return frame<tick.first;})-1);
     const int gate=v.off-v.first;
     KinuFrame controls(patch);
-    double* fields[]={&controls.morphA,&controls.morphB,&controls.blend,&controls.cutoff};
-    static_assert(std::size(fields)==KinuTargets.size());
-    std::array<const ControlTick*,KinuTargets.size()> segments{};
+    controls.velocity=v.velocity;controls.key=v.key;controls.onset=v.onset;
+    double* fields[]={&controls.morphA,&controls.morphB,&controls.blend,&controls.cutoff,
+                      &controls.macro[0],&controls.macro[1],&controls.macro[2],&controls.macro[3]};
+    static_assert(std::size(fields)==KinuParams.size());
+    std::array<const ControlTick*,KinuParams.size()> segments{};
     for(size_t k=0;k<lanes.size();++k)if(!lanes[k].empty()){
         auto it=std::upper_bound(lanes[k].begin(),lanes[k].end(),first,
             [](int frame,const auto& tick){return frame<tick.first;});

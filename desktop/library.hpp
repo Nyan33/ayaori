@@ -41,6 +41,9 @@ public:
     const QStringList& warnings() const {return problems;}
     quint64 revision() const {return finished;}
     int rowCount(const QModelIndex& parent={}) const override {return parent.isValid()?0:int(items.size());}
+    Qt::ItemFlags flags(const QModelIndex& idx) const override;
+    QStringList mimeTypes() const override{return {"text/uri-list"};}
+    QMimeData* mimeData(const QModelIndexList& indexes) const override;
     QVariant data(const QModelIndex&,int role) const override;
     const Entry* entry(int row) const {return row>=0 && row<items.size()?&items[row]:nullptr;}
 };

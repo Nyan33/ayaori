@@ -255,7 +255,7 @@ int librarySmoke(const QString& dir) try {
             dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
         });
         add->click();w.window()->activateWindow();w.setFocus();QApplication::processEvents();
-        CHECK(w.mode==View::Automation&&w.lanes->group==2&&w.lanes->rows()==4);
+        CHECK(w.mode==View::Automation&&w.lanes->group==2&&w.lanes->rows()==int(KinuParams.size()));
         CHECK(w.song.value({KinuTargets[i],2},(i+1)*4*PPQ)==mids[i]);
         if(i==3)CHECK(w.grab().save(dir+"/Kinu-automation.png"));
         w.changeView(View::Mixer);QApplication::processEvents();

@@ -18,12 +18,16 @@ Player::Player(const Plan& plan) {
     for (int t = 0; t < Master; ++t) {
         sampler[t].prepare(plan, t);
         kinu[t].prepare(plan,t);
+        const auto& instrument=plan.rack.instruments[t];
+        if(instrument.enabled&&instrument.kinu)
+            instrumentFx[t].prepare(instrument.kinu->fx,plan.rate);
         dryTracks &= !plan.rack.instruments[t].enabled && !chain[t].audible();
     }
 }
 
 void Player::resetChains() noexcept {
     for (auto& ch : chain) ch.reset();
+    for (auto& ch : instrumentFx) ch.reset();
 }
 
 void Player::reset() noexcept {
@@ -35,6 +39,7 @@ void Player::reset() noexcept {
 void Player::continueFrom(Player& old, int position) noexcept {
     if (old.next != position) return;
     for (size_t i=0; i<chain.size(); ++i) chain[i].continueFrom(old.chain[i]);
+    for(size_t i=0;i<instrumentFx.size();++i)instrumentFx[i].continueFrom(old.instrumentFx[i]);
     next = position;
 }
 
@@ -56,7 +61,11 @@ void Player::process(const Plan& plan, int position, int frames, float* out,
                      std::array<float*,Master> taps) noexcept {
     for (int t = 0; t < Master; ++t) {
         if (plan.rack.instruments[t].enabled) {
-            if(plan.rack.instruments[t].kinu)kinu[t].render(plan.gains[t],plan.controls[t],position,frames,scratch.data());
+            if(plan.rack.instruments[t].kinu){
+                kinu[t].render(plan.gains[t],plan.controls[t],position,frames,scratch.data());
+                // Instance processing belongs before pan, track inserts and Master.
+                instrumentFx[t].process(plan.clock,position,frames,scratch.data());
+            }
             else sampler[t].render(plan.gains[t], position, frames, scratch.data());
             if (plan.balance[t]!=50) {
                 const float l=std::min(1.f,(100-plan.balance[t])/50.f);

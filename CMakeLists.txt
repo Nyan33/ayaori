@@ -17,6 +17,7 @@ target_sources(ayaori_core PRIVATE
     src/devices/factory_bank.cpp
     src/devices/fx_dsp.cpp
     src/devices/kinu.cpp
+    src/devices/kinu_fx_dsp.cpp
     src/devices/kinu_player.cpp
     src/devices/player.cpp
     src/devices/room.cpp
@@ -26,6 +27,7 @@ target_sources(ayaori_core PRIVATE
 )
 configure_file(src/devices/tests/studio-v3.ayaori studio-v3.ayaori COPYONLY)
 configure_file(src/devices/tests/rack-v6.ayaori rack-v6.ayaori COPYONLY)
+configure_file(src/devices/tests/kinu-v7.ayaori kinu-v7.ayaori COPYONLY)
 configure_file(src/devices/tests/v4.ayaori v4.ayaori COPYONLY)
 configure_file(src/devices/tests/v4-slides.ayaori v4-slides.ayaori COPYONLY)
 configure_file(src/devices/tests/v2.ayaori device-v2.ayaori COPYONLY)
@@ -35,6 +37,23 @@ add_executable(ayaori_test tests.cpp)
 target_link_libraries(ayaori_test PRIVATE ayaori_core)
 enable_testing()
 add_test(NAME session_and_render COMMAND ayaori_test)
+add_executable(kinu_hybrid src/devices/tests/kinu_hybrid.cpp)
+target_link_libraries(kinu_hybrid PRIVATE ayaori_core)
+add_test(NAME kinu_sources COMMAND kinu_hybrid modes)
+add_test(NAME kinu_balance COMMAND kinu_hybrid balance)
+add_test(NAME kinu_tracking COMMAND kinu_hybrid tracking)
+add_test(NAME kinu_sample_slides COMMAND kinu_hybrid glides)
+add_test(NAME kinu_trim COMMAND kinu_hybrid trims)
+add_test(NAME kinu_loop COMMAND kinu_hybrid looped)
+add_test(NAME kinu_hybrid_format COMMAND kinu_hybrid formats)
+add_test(NAME kinu_portable COMMAND kinu_hybrid portable)
+add_test(NAME kinu_matrix COMMAND kinu_hybrid matrix)
+add_test(NAME kinu_macros COMMAND kinu_hybrid macros)
+add_test(NAME kinu_fx_chain COMMAND kinu_hybrid chain)
+add_test(NAME kinu_fx_saturator_chorus COMMAND kinu_hybrid toneFx)
+add_test(NAME kinu_fx_processing COMMAND kinu_hybrid rackFx)
+add_test(NAME kinu_fx_order COMMAND kinu_hybrid orderFx)
+
 add_executable(kinu_test src/devices/tests/kinu_test.cpp)
 target_link_libraries(kinu_test PRIVATE ayaori_core)
 add_test(NAME kinu_automation COMMAND kinu_test automation)

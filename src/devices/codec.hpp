@@ -5,7 +5,11 @@
 #include <string_view>
 
 namespace ayaori::devices {
-std::string encodeRack(const State&);
+// One local self-contained patch. No state outside the instrument is read.
+inline constexpr std::size_t MaxPatchBytes=16*1024*1024;
+std::string encodePatch(const Instrument&);
+Instrument decodePatch(std::string_view);
+std::string encodeRack(const State&,bool extended=false);
 State decodeRack(std::string_view& in, const std::filesystem::path* project, int schema);
 void saveBanks(const State&, const std::filesystem::path& project);
 }
