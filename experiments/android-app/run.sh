@@ -8,7 +8,7 @@ who() {
     echo "$1 PID=$2"
     grep -E '^(Uid|CapEff):' "/proc/$2/status"
     tr '\000' ' ' < "/proc/$2/cmdline"; echo
-    grep -Eq "^Uid:[[:space:]]+$uid[[:space:]]+$uid[[:space:]]+$uid[[:space:]]+$uid$" "/proc/$2/status"
+    grep -Eq "^Uid:[[:space:]]+$uid[[:space:]]+$uid[[:space:]]+$uid[[:space:]]+$uid$" "/proc/$2/status" || exit 1
     grep -Eq '^CapEff:[[:space:]]+0+$' "/proc/$2/status"
 }
 who app "$3"
@@ -17,10 +17,10 @@ r=/data/data/dev.ayaoriqa/files/rootfs
 mkdir -p tmp home/xuser
 cd work
 sha256sum host.exe notes.csv note-expression-synth.vst3/Contents/x86_64-win/note-expression-synth.vst3
-for pass in replay silent repeat; do
+w='Z:\work'
+render() {
     extra=''
     if [ "$pass" = silent ]; then extra=--silent; fi
-    w='Z:\data\data\dev.ayaoriqa\files\rootfs\work'
     /system/bin/toybox env -i HOME="$r/home/xuser" USER=xuser TMPDIR="$r/tmp" \
         PATH="$r/opt/wine/bin:$r/usr/local/bin:$r/usr/bin:/system/bin" \
         LD_LIBRARY_PATH="$r/usr/lib" BOX64_LD_LIBRARY_PATH="$r/usr/lib/x86_64-linux-gnu" \
@@ -30,7 +30,19 @@ for pass in replay silent repeat; do
         "$w\\note-expression-synth.vst3" "$w\\notes.csv" "$w\\$pass.wav" $extra &
     pid=$!
     sleep 0.02
-    who box "$pid"
+    who box "$pid" || exit 1
     wait "$pid"
+}
+for pass in replay silent repeat; do
+    code=0
+    render || code=$?
+    if [ "$code" = 53 ] && [ "$pass" = replay ]; then
+        ls -l "$r/home/xuser/prefix/dosdevices"
+        ln -s "$r/work" "$r/home/xuser/prefix/dosdevices/w:"
+        w='W:'
+        render
+    elif [ "$code" != 0 ]; then
+        exit "$code"
+    fi
     cp "$pass.wav" "$out/"
 done
