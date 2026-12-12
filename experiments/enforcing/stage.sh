@@ -5,6 +5,8 @@ set -euo pipefail
 mkdir -p evidence
 if [[ ${DEXED:-false} == true ]]; then
     python3 -B experiments/live/dexed.py fetch instrument
+else
+    python3 -B experiments/live/sample_bundle.py unpack windows.zip control
 fi
 # Unmodified upstream Android builds, not the GameNative GUI or its preload shims.
 curl -fsSL --retry 3 https://github.com/GameNative/proton-wine/releases/download/proton-11.0-3-20261208/proton-11.0-3-x86_64.wcp -o android-x86.wcp
@@ -21,14 +23,9 @@ def verify(name,want):
         h=hashlib.sha256()
         for block in iter(lambda:f.read(1024*1024),b''): h.update(block)
     if h.hexdigest()!=want: raise RuntimeError('invalid SHA256: '+name)
-if not dexed: verify('windows.zip','dbd5c897cada1dabdf48cea01a0b28ce134f898d74f181e01aa1cb7cb479bc3a')
 verify('android-x86.wcp','df380ebcc0baff0b2dff5734b450b68dc28342058b40671b73b39c08895a5e6d')
 verify('android-box.tzst','fcd10730ff899bad829a5e91780d8aae6350a7e152069ff2c90e93922ecad192')
 verify('tools.zip','bd3a4966912eb8b30ed0d00b0cda6b6543b949d5ffe00bea54c04c81e1561d88')
-if not dexed:
-    with zipfile.ZipFile("windows.zip") as z: z.extractall("control")
-    for line in Path('control/SHA256SUMS').read_text().splitlines():
-        digest,name=line.split("  ",1);verify('control/'+name,digest)
 Path('guest').mkdir()
 with zipfile.ZipFile("tools.zip") as z:
     Path('signer.jar').write_bytes(z.read('android-15/lib/apksigner.jar'))

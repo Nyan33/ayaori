@@ -1,8 +1,9 @@
 # Instrument editor and live pull probe
 
 This branch is separate from the [offline reference](https://github.com/Nyan33/ayaori/actions/runs/48986401703).
-Use the push workflow on experiment/vst3-live before the seven-day pinned
-Windows artifact expires. No runtime, SDK, plug-in or combined APK is committed.
+Public reference runs use a short-lived Windows artifact. After it expires,
+use [the private source build](#private-source-build) or the independent
+Dexed lane. No runtime, SDK, plug-in or combined APK is committed.
 See ../enforcing/GAMENATIVE.md for provenance. That document's offline WAV
 checks apply only to the baseline branch.
 
@@ -205,3 +206,50 @@ out-of-range samples. No system volume changes or detector relaxations.
 The Dexed lab requests a four-batch AudioTrack buffer to absorb startup
 jitter. This is a functional test, not a low-latency target. If a short
 failed device capture is retained, it is labelled unverified-device.wav.
+
+
+### Private source build
+
+On a clean Windows x64 desktop with MSVC, CMake 3.25+, Python 3.11+ and
+Git, build the exact SDK source revision privately. Use short paths and
+a new output directory **outside** the source trees. The two editor
+controls move the cursor in this disposable Windows desktop.
+
+    git clone --no-checkout https://github.com/steinbergmedia/vst3sdk.git C:\vst
+    git -C C:\vst checkout --detach 3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96
+    git -C C:\vst submodule update --init --depth 1 --jobs 4 base cmake pluginterfaces public.sdk vstgui4
+    python -B experiments/live/sample_bundle.py build C:\vst C:\aya-private
+
+The command refuses changed sources or unpinned submodules. It builds
+the real plug-in, both hosts, the standalone DSP reference, and the
+same-instance control/edit comparison. Inspect evidence/rebuild.json.
+A rebuild need not have the same PE timestamp/hash as the original.
+The [editor only] [rebuild sample] control uploads **only JSON results**.
+
+For private replay, transfer workers/ and windows.zip from this build into
+a fresh copy of the same Ayaori commit on a disposable Linux ARM64 runner.
+Do not publish the package. Obtain the windows.zip SHA-256 independently
+from the Windows build log, not by accepting an unverified download.
+Set AYAORI_PRIVATE_SAMPLE_SHA256 to that digest for stage.sh only. The
+private override is rejected inside GitHub Actions, where the original
+fixed digest remains mandatory. Use a fresh directory for every run.
+
+The Java shell needs JDK 17+, Android platform 35 and build-tools 35.0.0
+on an x86_64 Linux SDK machine. Run the first command there and copy
+unsigned.apk into the ARM64 checkout. The VM-only steps assume the same
+Ubuntu 24.04 ARM runner dependencies as vst3-enforcing.yml. They install
+build tools on that disposable host, **not** on a phone. Choose the
+integrated selector for sound plus editor, or GUI_ONLY=true alone for
+the window without audio.
+
+    bash experiments/enforcing/build-shell.sh unsigned.apk
+
+    export RUNNER_TEMP="$(mktemp -d)"
+    source experiments/x11/arm-tools.sh
+    AYAORI_X11_STAGE="$PWD/stage" AYAORI_VULKAN=1 bash experiments/x11/build-native.sh
+    AYAORI_PRIVATE_SAMPLE_SHA256="<trusted Windows digest>" bash experiments/enforcing/stage.sh
+    INTEGRATED=true bash experiments/enforcing/boot.sh
+
+Keep signed runtimes and third-party executables private. The entry
+point is a fixed QA activity in a clean virtual device, not a Play Store
+package, an arbitrary plug-in browser, or a hardware performance claim.

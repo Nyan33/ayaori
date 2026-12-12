@@ -7,7 +7,7 @@ permissions:
   actions: read
 jobs:
   build:
-    if: "!contains(github.event.head_commit.message, '[editor only]') || contains(github.event.head_commit.message, '[wine desktop]')"
+    if: "!contains(github.event.head_commit.message, '[editor only]') || contains(github.event.head_commit.message, '[wine desktop]') || contains(github.event.head_commit.message, '[rebuild sample]')"
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
@@ -22,25 +22,47 @@ jobs:
       - name: Compile a no-permission test activity
         working-directory: experiments/enforcing
         run: |
-          t="$ANDROID_HOME/build-tools/35.0.0"
-          jar="$ANDROID_HOME/platforms/android-35/android.jar"
           javac -d "$RUNNER_TEMP/viewport-test" Xwd.java PullSequence.java MonitorTrim.java tests/XwdTest.java tests/PullSequenceTest.java tests/MonitorTrimTest.java
           java -cp "$RUNNER_TEMP/viewport-test" dev.ayaoriqa.XwdTest
           java -cp "$RUNNER_TEMP/viewport-test" dev.ayaoriqa.PullSequenceTest
           java -cp "$RUNNER_TEMP/viewport-test" dev.ayaoriqa.MonitorTrimTest
           javac -d "$RUNNER_TEMP/viewport-test" tests/CaptureProof.java tests/CaptureProofTest.java
           java -Djava.awt.headless=true -cp "$RUNNER_TEMP/viewport-test" dev.ayaoriqa.CaptureProofTest
-          javac -source 8 -target 8 -bootclasspath "$jar:$t/core-lambda-stubs.jar" -d . Proof.java XDisplay.java Xwd.java PullSequence.java MonitorTrim.java WorkerGuard.java FaultCheck.java
-          java -cp "$t/lib/d8.jar" com.android.tools.r8.D8 --min-api 26 --lib "$jar" --output . dev/ayaoriqa/*.class
-          "$t/aapt" package -f -M AndroidManifest.xml -I "$jar" -F unsigned.apk
-          zip -q unsigned.apk classes.dex
-          "$t/aapt" dump badging unsigned.apk
+          bash build-shell.sh unsigned.apk
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: empty-test-shell
           path: experiments/enforcing/unsigned.apk
           retention-days: 1
+  rebuild:
+    if: contains(github.event.head_commit.message, '[rebuild sample]')
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: steinbergmedia/vst3sdk
+          ref: 3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96
+          path: upstream
+          persist-credentials: false
+      - name: Rebuild private source fixture and both hosts, verify live control and changed pitch
+        shell: pwsh
+        run: |
+          git -C upstream submodule update --init --depth 1 --jobs 4 base cmake pluginterfaces public.sdk vstgui4
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B experiments/live/sample_bundle.py build upstream "$env:RUNNER_TEMP/ayaori-private"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: private-rebuild-checks
+          path: ${{ runner.temp }}/ayaori-private/evidence/*.json
+          if-no-files-found: error
+          retention-days: 7
   workers:
+    if: "!contains(github.event.head_commit.message, '[rebuild sample]')"
     runs-on: windows-latest
     timeout-minutes: 18
     steps:
