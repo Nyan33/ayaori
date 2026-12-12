@@ -24,12 +24,14 @@ fi
 docker pull --platform linux/arm64 "$image"
 # Android init requires the privileged container. No network, ADB port,
 # credentials, Docker socket or host volume is shared with the guest.
-docker run -d --privileged "${devices[@]}" --network none --name "$name" "$image" \
+docker run -itd --privileged -v /data "${devices[@]}" --network none --name "$name" "$image" \
     androidboot.use_memfd=1 androidboot.redroid_gpu_mode=guest \
     androidboot.redroid_width=480 androidboot.redroid_height=800 androidboot.redroid_fps=10
 cleanup() {
     if [[ $? != 0 ]]; then
+        docker inspect --format 'status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} error={{.State.Error}}' "$name" || true
         docker logs --tail 70 "$name" || true
+        sudo dmesg | grep -Ei 'init: |binder:|servicemanager:|ueventd:|redroid:|apexd:|libprocessgroup:|logd:|hwservicemanager:' | tail -65 || true
         docker exec "$name" /system/bin/logcat -b crash -d -t 60 || true
     fi
     docker rm -fv "$name" >/dev/null
