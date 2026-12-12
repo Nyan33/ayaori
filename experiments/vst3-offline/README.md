@@ -62,7 +62,7 @@ From the Ayaori repository root in PowerShell:
     git -C upstream checkout --detach 3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96
     git -C upstream submodule update --init base cmake pluginterfaces public.sdk vstgui4
     cmake -S experiments/vst3-offline -B vst-build -A x64 "-DVST3_SDK=$((Resolve-Path upstream).Path)"
-    cmake --build vst-build --config Release --target host note-expression-synth --parallel 4
+    cmake --build vst-build --config Release --target host --parallel 4
 
 The target is not part of Ayaori's default CMake configuration. The SDK
 v3.8.1_build_84 commit above pins these Git submodules:

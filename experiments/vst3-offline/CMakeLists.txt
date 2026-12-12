@@ -23,3 +23,8 @@ if(MSVC)
     target_compile_definitions(host PRIVATE UNICODE _UNICODE NOMINMAX)
     target_link_libraries(host PRIVATE ole32 shell32)
 endif()
+if(WIN32)
+    # Pull the SDK subproject into Visual Studio's solution without linking
+    # the plug-in into the host. It is still a separate runtime-loaded module.
+    add_dependencies(host note-expression-synth)
+endif()

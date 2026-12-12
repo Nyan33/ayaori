@@ -30,7 +30,7 @@ jobs:
           $sdk = (Resolve-Path upstream).Path
           cmake -S experiments/vst3-offline -B vst-build -A x64 "-DVST3_SDK=$sdk" -DSMTG_CREATE_BUNDLE_FOR_WINDOWS=ON
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cmake --build vst-build --config Release --target host note-expression-synth --parallel 4
+          cmake --build vst-build --config Release --target host --parallel 4
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Package the exact Windows binaries and source notices
