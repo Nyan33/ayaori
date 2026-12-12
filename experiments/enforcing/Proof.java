@@ -18,6 +18,7 @@ import java.util.zip.*;
 
 public final class Proof extends Activity implements Runnable {
     private XDisplay display;
+    private LaunchProfile profile;
     private volatile boolean audioMoving,disposed;
     private volatile WorkerGuard active;
     private static final long AUDIO_START=1200000, EDITOR_START=2400000;
@@ -158,7 +159,9 @@ public final class Proof extends Activity implements Runnable {
             Log.i(TAG,"package="+getPackageName()+" target="+getApplicationInfo().targetSdkVersion+
                 " UID="+uid+" PID="+Process.myPid());
             check(uid>=10000 && uid<20000,"ordinary app UID required");
-            check(root.mkdirs(),"clean private root required");
+            check(root.mkdirs(),"This one-shot test requires a clean virtual device.");
+            display.status("Unpacking Windows files");
+            long extracted=0, nextStatus=32L<<20;
             byte[] buf=new byte[65536];
             HashSet<String> guestModes=new HashSet<>();
             try(BufferedReader list=new BufferedReader(new InputStreamReader(
@@ -177,7 +180,15 @@ public final class Proof extends Activity implements Runnable {
                     try(OutputStream target=new FileOutputStream(file)) {
                         if(wineInput) Os.chmod(file.getPath(),0400);
                         int n;
-                        while((n=zip.read(buf))!=-1) target.write(buf,0,n);
+                        while((n=zip.read(buf))!=-1) {
+                            check(!disposed,"activity closed");
+                            target.write(buf,0,n);
+                            extracted+=n;
+                        }
+                    }
+                    if(extracted>=nextStatus) {
+                        display.status("Unpacking Windows files · "+(extracted>>20)+" MiB");
+                        nextStatus=extracted+(32L<<20);
                     }
                     // Restore only the original guest S_IXUSR flag checked by
                     // Box64's FileExist(). These read-only x86-64 inputs are
@@ -207,6 +218,7 @@ public final class Proof extends Activity implements Runnable {
                     else Os.symlink(cells[2],dest.getPath());
                 }
             }
+            display.status("Preparing the private Wine session");
             populate(root,"x86_64-windows","system32");
             populate(root,"i386-windows","syswow64");
             File log=new File(getFilesDir(),"app.log");
@@ -219,20 +231,13 @@ public final class Proof extends Activity implements Runnable {
             String command=new String(cmd.toByteArray(),StandardCharsets.UTF_8);
             String owner=Integer.toString(uid),pid=Integer.toString(Process.myPid());
             Exception soundError=null;
-            boolean dexed=getIntent().getBooleanExtra("dexed",false);
-            boolean dexedWindow=getIntent().getBooleanExtra("dexedWindow",false);
-            if(dexed) {
-                check(!getIntent().getBooleanExtra("guiOnly",false),"conflicting test modes");
-                Log.i(TAG,"DEXED_DSP_ONLY no plugin window requested");
-            }
-            final boolean integrated=getIntent().getBooleanExtra("integrated",false);
-            if(dexedWindow) {
-                check(!dexed && (integrated!=getIntent().getBooleanExtra("guiOnly",false)),
-                      "invalid Dexed window profile");
-                Log.i(TAG,"DEXED_WINDOW real JUCE controller");
-            }
-            if(getIntent().getBooleanExtra("recovery",false)) {
-                check(dexed && !integrated,"recovery requires the Dexed DSP lane");
+            boolean dexed=profile.dexedDSP();
+            final boolean dexedWindow=profile.dexedWindow();
+            final boolean integrated=profile.integrated();
+            if(dexed) Log.i(TAG,"DEXED_DSP_ONLY no plugin window requested");
+            if(dexedWindow) Log.i(TAG,"DEXED_WINDOW real JUCE controller");
+            if(profile==LaunchProfile.DEXED_RECOVERY) {
+                display.status("Checking missing plug-in recovery");
                 File missing=new File(getFilesDir(),"missing.log");
                 try {
                     FaultCheck.missing(new ProcessBuilder("/system/bin/sh","-c",command,"proof",
@@ -240,6 +245,7 @@ public final class Proof extends Activity implements Runnable {
                 } finally { if(missing.length()>0) trace(missing,"MISSING"); }
                 Log.i(TAG,"MISSING_REJECTED");
                 check(!disposed,"activity closed");
+                display.status("Checking stalled worker recovery");
                 File idle=new File(getFilesDir(),"idle.log");
                 try {
                     FaultCheck.stalled(new ProcessBuilder("/system/bin/sh","-c",command,"proof",
@@ -248,12 +254,12 @@ public final class Proof extends Activity implements Runnable {
                 Log.i(TAG,"BLOCKED_PIPE_STOPPED");
                 check(!disposed,"activity closed");
             }
-            check(!(dexed && integrated),"conflicting instrument modes");
             if(integrated) {
                 Log.i(TAG,"INTEGRATED same UI-enabled VST3 instance");
-            } else if(getIntent().getBooleanExtra("guiOnly",false)) {
+            } else if(profile.guiOnly()) {
                 Log.i(TAG,"GUI_ONLY audio not tested");
             } else {
+                display.status("Starting the audio worker");
                 java.lang.Process child=new ProcessBuilder("/system/bin/sh","-c",command,"proof",
                     owner,pid,box.getPath(),dexed?"dexed":"stream").directory(root).redirectError(log).start();
                 try(WorkerGuard guard=watch(child,AUDIO_START)) {
@@ -270,16 +276,17 @@ public final class Proof extends Activity implements Runnable {
             }
             if(dexed) {
                 if(soundError!=null) throw soundError;
+                display.status("Playback finished · checking the device recording separately");
                 Log.i(TAG,"TEST_OK");
                 return;
             }
             // Independent GUI probe. Only actual attach + input + repaint
             // counts as success. Failure must not hide audio measurements.
+            display.status("Starting the private display");
             display.auth();
             File editorLog=new File(getFilesDir(),"editor.log");
-            String profile=dexedWindow?(integrated?"dexed-live":"dexed-window"):(integrated?"integrated":"editor");
             ProcessBuilder builder=new ProcessBuilder("/system/bin/sh","-c",command,"proof",
-                owner,pid,box.getPath(),profile,libs.getPath()).directory(root);
+                owner,pid,box.getPath(),profile.workerMode(),libs.getPath()).directory(root);
             if(integrated) builder.redirectError(editorLog);
             else builder.redirectErrorStream(true).redirectOutput(editorLog);
             java.lang.Process editor=builder.start();
@@ -308,7 +315,10 @@ public final class Proof extends Activity implements Runnable {
             check(display.shown && display.updated,"editor snapshots incomplete");
             if(soundError!=null) throw soundError;
             Log.i(TAG,"TEST_OK");
-        } catch(Throwable e) { Log.e(TAG,"TEST_FAILED "+e,e); }
+        } catch(Throwable e) {
+            Log.e(TAG,"TEST_FAILED "+e,e);
+            display.status("Test stopped · "+(e.getMessage()==null?"see the lab log":e.getMessage()));
+        }
     }
     @Override public void onDestroy() {
         disposed=true;
@@ -318,7 +328,17 @@ public final class Proof extends Activity implements Runnable {
     }
     @Override public void onCreate(Bundle b) {
         super.onCreate(b);
-        display=new XDisplay(this);
-        if(b==null)new Thread(this).start();
+        try(InputStream in=getAssets().open("launch-profile.txt")) {
+            profile=LaunchProfile.read(in);
+        } catch(IOException e) {
+            // An empty CI shell is never a runnable, signed instrument.
+            Log.e(TAG,"TEST_FAILED missing or invalid signed profile",e);
+            finish();
+            return;
+        }
+        Log.i(TAG,"LAUNCH_PROFILE "+profile.name());
+        display=new XDisplay(this,profile);
+        if(b==null) new Thread(this,"Ayaori-lab").start();
+        else display.status("This one-shot test requires a fresh virtual device.");
     }
 }

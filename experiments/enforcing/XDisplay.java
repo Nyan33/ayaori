@@ -6,7 +6,11 @@ import android.graphics.Bitmap;
 import android.util.Log;
 import android.view.MotionEvent;
 import android.view.WindowManager;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
+import android.widget.TextView;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -23,12 +27,15 @@ final class XDisplay {
     final Activity owner;
     final File usr;
     final ImageView view;
+    final TextView message;
+    final String instrument;
     final String lib;
     volatile boolean acceptsTap;
     boolean shown,updated,desktopSeen;
     int[] initial;
-    XDisplay(Activity a) {
-        surface=a.getIntent().getBooleanExtra("dexedWindow",false)?Xwd.DEXED:Xwd.SYNTH;
+    XDisplay(Activity a, LaunchProfile profile) {
+        surface=profile.dexedWindow()?Xwd.DEXED:Xwd.SYNTH;
+        instrument=profile.instrument();
         W=surface.W;
         H=surface.H;
         owner=a;
@@ -37,7 +44,19 @@ final class XDisplay {
         a.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         view=new ImageView(a);
         view.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        a.setContentView(view);
+        view.setContentDescription(instrument+" · Windows VST3");
+        FrameLayout root=new FrameLayout(a);
+        root.setBackgroundColor(0xff17191d);
+        root.addView(view);
+        message=new TextView(a);
+        message.setTextColor(0xffe6e5e2);
+        message.setTextSize(16);
+        message.setGravity(Gravity.CENTER);
+        message.setMaxLines(5);
+        int pad=(int)(24*a.getResources().getDisplayMetrics().density);
+        message.setPadding(pad,pad,pad,pad);
+        root.addView(message);
+        a.setContentView(root);
         view.setOnTouchListener((v,e)->{
             if (!acceptsTap) return false;
             if (e.getActionMasked()==MotionEvent.ACTION_UP) {
@@ -50,6 +69,12 @@ final class XDisplay {
                 }
             }
             return true;
+        });
+    }
+    void status(String text) {
+        owner.runOnUiThread(()->{
+            if(owner.isDestroyed() || view.getDrawable()!=null) return;
+            message.setText(instrument+"\n"+text);
         });
     }
     void auth() throws Exception {
@@ -87,7 +112,7 @@ final class XDisplay {
         "VST_STAGE attach", "VST_VIEW_ATTACHED", "EDITOR_READY name=",
         "DUPLEX_ARMED", "beginEdit id=", "endEdit id=", "EDITOR_OK parameter=",
         "VST_VIEW_REMOVED cycle=1", "REOPEN_OK normalized=", "VST_VIEW_REMOVED cycle=2",
-        "EDITOR_FAILED:"
+        "STATE_CAPTURED processor_bytes=", "STATE_RECALLED id=", "EDITOR_FAILED:"
     };
     private final boolean[] reported=new boolean[STAGES.length];
     private long observedLength;
@@ -102,6 +127,11 @@ final class XDisplay {
             observedLength=length;
             for(int i=0;i<STAGES.length;i++) if(!reported[i] && current.contains(STAGES[i])) {
                 Log.i(TAG,"EDITOR_PROGRESS "+STAGES[i]);
+                if(STAGES[i].equals("X11_OK uid=")) status("Starting the Windows worker");
+                if(STAGES[i].equals("WINE_CLIENT_JOINED")) status("Connecting to the Wine desktop");
+                if(STAGES[i].equals("VST_STAGE load")) status("Loading the plug-in");
+                if(STAGES[i].equals("VST_VIEW_ATTACHED")) status("Waiting for the first paint");
+                if(STAGES[i].equals("EDITOR_READY name=") && integrated) status("Starting playback");
                 reported[i]=true;
             }
         }
@@ -142,6 +172,8 @@ final class XDisplay {
         shown=true;
         updated=after;
         owner.runOnUiThread(()->{
+            // The live frame has no synthetic status or touch overlay.
+            message.setVisibility(View.GONE);
             view.setImageBitmap(frame);
             view.postDelayed(()->{
                 int[] location=new int[2];

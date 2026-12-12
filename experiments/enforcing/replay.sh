@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
 set -euo pipefail
 mkdir -p evidence
+expected=$(python3 -B experiments/enforcing/launch_profile.py test.apk)
+printf '%s\n' "$expected" > evidence/profile.txt
 check_user() {
     test "$(adb shell getenforce | tr -d '\r')" = Enforcing
     test "$(adb shell getprop ro.product.cpu.abi | tr -d '\r')" = arm64-v8a
@@ -77,25 +79,6 @@ done
 check_user
 adb shell dumpsys package dev.ayaoriqa | grep -E 'userId=|targetSdk=|versionCode=' | tee evidence/package.log
 grep -F 'targetSdk=35' evidence/package.log
-args=()
-if [[ ${INTEGRATED:-false} == true ]]; then
-    [[ ${GUI_ONLY:-false} != true ]] || { echo "conflicting test modes"; exit 2; }
-    args=(--ez integrated true)
-elif [[ ${GUI_ONLY:-false} == true ]]; then
-    args=(--ez guiOnly true)
-fi
-if [[ ${DEXED_WINDOW:-false} == true ]]; then
-    [[ ${DEXED:-false} == true && ${RECOVERY:-false} != true ]] || exit 2
-    [[ ${GUI_ONLY:-false} == true || ${INTEGRATED:-false} == true ]] || exit 2
-    args+=(--ez dexedWindow true)
-elif [[ ${DEXED:-false} == true ]]; then
-    [[ ${GUI_ONLY:-false} != true && ${INTEGRATED:-false} != true ]] || exit 2
-    args=(--ez dexed true)
-fi
-if [[ ${RECOVERY:-false} == true ]]; then
-    [[ ${DEXED:-false} == true ]] || { echo 'recovery requires Dexed'; exit 2; }
-    args+=(--ez recovery true)
-fi
 # Subscribe before launch. Re-reading only the current logcat ring loses
 # early worker reports on long TCG runs. The observer never clears logs or
 # changes device buffer sizes. Only this activity's lines enter evidence.
@@ -111,7 +94,11 @@ stop_observer() {
     snapshot
 }
 trap stop_observer EXIT
-adb shell am start -W -n dev.ayaoriqa/.Proof "${args[@]}"
+# Same explicit MAIN/LAUNCHER target as tapping its icon. Never inject
+# the fixture, a file name, or a CLI mode through the exported Activity.
+adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER \
+    -n dev.ayaoriqa/.Proof | tee evidence/start.log
+grep -F 'Status: ok' evidence/start.log
 tapped=0
 captured=0
 progress=0
@@ -163,6 +150,7 @@ for label,name in [('GUI','editor'),('TRACE','app'),('MISSING','missing'),('IDLE
     Path('evidence/'+name+'.log').write_bytes(data)
 PY
 if [[ -f evidence/editor.log ]]; then tail -35 evidence/editor.log; fi
+grep -F "AyaoriProof: LAUNCH_PROFILE $expected" evidence/launch.log
 grep -F TEST_OK evidence/launch.log
 if [[ ${INTEGRATED:-false} == true ]]; then
     python3 -B experiments/live/check_integrated.py evidence

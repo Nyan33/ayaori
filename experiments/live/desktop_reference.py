@@ -82,7 +82,8 @@ def run(host, plugin):
                     for marker in ("WIN32_AWAIT_DESKTOP ", "WIN32_DESKTOP ", "WIN32_WINDOW_OK ",
                                    "VST_VIEW_ATTACHED ", f"beginEdit id={parameter}", f"performEdit id={parameter} normalized=1",
                                    f"endEdit id={parameter}", "EDITOR_OK parameter=", "REOPEN_OK normalized=1",
-                                   "VST_VIEW_REMOVED cycle=2"):
+                                   "VST_VIEW_REMOVED cycle=2", "STATE_CAPTURED processor_bytes=",
+                                   f"STATE_RECALLED id={parameter} before=0 after=1 "):
                         check(marker in trace, f"missing {marker}")
                     Path("desktop.json").write_text(json.dumps(report,indent=2)+"\n")
                     print("WINE_DESKTOP_DUPLEX_OK", json.dumps(report))
@@ -102,7 +103,7 @@ def run(host, plugin):
             for path in (log, desktop_log):
                 if path.exists():
                     print(path.read_text(errors="replace")[-2000:])
-            for name in ("editor-before.bmp", "editor-after.bmp", "editor-reopened.bmp"):
+            for name in ("editor-before.bmp", "editor-after.bmp", "editor-reopened.bmp", "editor-restored.bmp"):
                 shot = work/name
                 if shot.is_file() and not shot.is_symlink() and shot.stat().st_size <= 3_145_728:
                     shutil.copyfile(shot, name)

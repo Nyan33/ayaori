@@ -31,3 +31,9 @@ if(WIN32)
     target_compile_definitions(editor PRIVATE UNICODE _UNICODE NOMINMAX)
     target_link_libraries(editor PRIVATE sdk_hosting ole32 shell32 user32 gdi32)
 endif()
+
+# A host-only bounds test. No instrument, runtime or device is required.
+add_executable(state_buffer_test EXCLUDE_FROM_ALL state_buffer_test.cpp)
+target_compile_features(state_buffer_test PRIVATE cxx_std_17)
+target_compile_definitions(state_buffer_test PRIVATE NOMINMAX)
+target_link_libraries(state_buffer_test PRIVATE sdk_hosting)

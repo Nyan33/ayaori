@@ -3,6 +3,7 @@
 # Assemble privately; no runtime or combined APK is uploaded.
 set -euo pipefail
 mkdir -p evidence
+python3 -B experiments/enforcing/launch_profile.py | tee evidence/profile.txt
 if [[ ${DEXED:-false} == true ]]; then
     python3 -B experiments/live/dexed.py fetch instrument
 else
@@ -93,7 +94,8 @@ fi
 sha256sum android-box.tzst android-x86.wcp prefixPack.txz "$fixture" guest/usr/bin/box64 \
     guest/opt/wine/bin/wine guest/opt/wine/bin/wineserver \
     guest/opt/wine/lib/wine/x86_64-windows/ntdll.dll | tee evidence/runtime.sha256
-python3 experiments/enforcing/pack.py
+python3 -B experiments/enforcing/pack.py
 keytool -genkeypair -keystore test.p12 -alias lab -keyalg RSA -keysize 2048 -validity 2 -dname CN=Lab -storepass disposable
 java -jar signer.jar sign --ks test.p12 --ks-pass pass:disposable --out test.apk unsigned.apk
 java -jar signer.jar verify test.apk
+python3 -B experiments/enforcing/launch_profile.py test.apk | cmp evidence/profile.txt -

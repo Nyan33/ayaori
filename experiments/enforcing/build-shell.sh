@@ -13,11 +13,14 @@ trap 'rm -rf -- "$scratch"' EXIT
     cd "$src"
     javac -source 8 -target 8 -bootclasspath "$jar:$tools/core-lambda-stubs.jar" \
         -d "$scratch/classes" Proof.java XDisplay.java Xwd.java PullSequence.java \
-        MonitorTrim.java WorkerGuard.java FaultCheck.java
+        MonitorTrim.java WorkerGuard.java FaultCheck.java LaunchProfile.java
     java -cp "$tools/lib/d8.jar" com.android.tools.r8.D8 --min-api 26 --lib "$jar" \
         --output "$scratch" "$scratch"/classes/dev/ayaoriqa/*.class
-    "$tools/aapt" package -M AndroidManifest.xml -I "$jar" -F "$scratch/shell.apk"
+    "$tools/aapt" package -M AndroidManifest.xml -S res -I "$jar" -F "$scratch/shell.apk"
     zip -qj "$scratch/shell.apk" "$scratch/classes.dex"
-    "$tools/aapt" dump badging "$scratch/shell.apk"
+    "$tools/aapt" dump badging "$scratch/shell.apk" | tee "$scratch/badging"
+    grep -Fq "launchable-activity: name='dev.ayaoriqa.Proof'" "$scratch/badging"
+    grep -Fq "application-label:'Ayaori VST3 Lab'" "$scratch/badging"
+    if grep -q '^uses-permission' "$scratch/badging"; then echo 'unexpected permission' >&2; exit 1; fi
 )
 cp -n "$scratch/shell.apk" "$out"

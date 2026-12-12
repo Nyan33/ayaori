@@ -1,7 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.ayaoriqa">
   <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
-  <application android:extractNativeLibs="true" android:label="Ayaori offline test" android:allowBackup="false">
-    <activity android:name=".Proof" android:exported="true">
+  <application android:extractNativeLibs="true" android:label="@string/lab_name" android:icon="@drawable/lab_mark" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false">
+    <activity android:name=".Proof" android:exported="true"
+        android:configChanges="orientation|screenSize|smallestScreenSize">
       <intent-filter>
         <action android:name="android.intent.action.MAIN"/>
         <category android:name="android.intent.category.LAUNCHER"/>

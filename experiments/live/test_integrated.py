@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Synthetic trace checks only, not a substitute for Android."""
 import unittest
-from check_integrated import verify
+from check_integrated import verify, verify_recall
 
 EDITOR = """EDITOR_READY name=Note Expression Synth width=380
 IAudioProcessor ready, realtime F32 stereo 48000 Hz, 256 frames
@@ -47,6 +47,28 @@ class Traces(unittest.TestCase):
         for old,new in (("gain=3","gain=4"),("peak=25824","peak=32767"),("mono=1","bypass=1")):
             with self.assertRaises(ValueError):
                 verify(editor,launch.replace(old,new))
+
+    def test_new_instance(self):
+        for profile,target,metadata in (("SYNTH_LIVE",5,{}), ("DEXED_LIVE",1823063846,{"mono_id":1823063846})):
+            launch=f"AyaoriProof: LAUNCH_PROFILE {profile}\n"
+            editor=(f"VST_VIEW_REMOVED cycle=1\nVST_VIEW_REMOVED cycle=2\n"
+                    f"STATE_CAPTURED processor_bytes=115 controller_bytes=0\n"
+                    f"STATE_RECALLED id={target} before=0 after=1 changed=112 drift=7\n")
+            self.assertEqual(verify_recall(editor,launch,profile,metadata)["processor_bytes"],115)
+            for original,replacement in (("cycle=1","cycle=2"),("cycle=2","cycle=3"),
+                                         ("bytes=115","bytes=0"),("bytes=115","bytes=2097153"),
+                                         ("bytes=0","bytes=2097153"),("drift=7","drift=112"),
+                                         ("after=1","after=0"),("changed=112","changed=5"),
+                                         (f"id={target}","id=0")):
+                with self.assertRaises(ValueError):
+                    verify_recall(editor.replace(original,replacement),launch,profile,metadata)
+            for invalid in (editor+editor, "\n".join(editor.splitlines()[::-1])):
+                with self.assertRaises(ValueError):
+                    verify_recall(invalid,launch,profile,metadata)
+            with self.assertRaises(ValueError):
+                verify_recall(editor,launch,"DEXED_DSP",metadata)
+            with self.assertRaises(ValueError):
+                verify_recall(editor,launch+launch,profile,metadata)
 
     def test_reject(self):
         for old,new in (("pitch=67","pitch=60"),("bypass=1","bypass=0"),("endEdit","beginEdit"),

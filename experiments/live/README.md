@@ -33,12 +33,25 @@ checks apply only to the baseline branch.
   ProcessorWithUIController (41466D9B...) and Processor (6EE65CD1...).
 
 For Android GUI diagnosis include `[android gui]` in the head commit message.
-This starts the same APK with `--ez guiOnly true` and disables audio in
+This selects the signed window-only profile and disables audio in
 the AVD. The Windows worker reference still runs. This mode checks
 the GUI, not Android playback. Push without that tag for both gates.
 
 No claims about phone latency, stable real-time performance, arbitrary
 plug-ins, production packaging or simultaneous editing and playback.
+
+## Launcher and private package
+
+This is a fixed, one-shot QA app for a **clean virtual device**. Choose
+one profile before staging. The packaging step verifies the selected
+instrument and workers against the actual signed payload, and the replay
+checks them again before installing. The only entry point is the ordinary
+**Ayaori VST3 Lab** launcher icon (MAIN/LAUNCHER). There are no switches
+passed through intent extras, external paths, privileged services or UI
+injection in the app. ADB still supplies the test tap through Android.
+The app shows unpacking and startup status until an actual X11 frame is
+available. Build a fresh app for a different test, and start with empty
+app data every time. The combined APK is not a distributable product.
 
 ## Interpreting a failed GUI run
 
@@ -66,6 +79,15 @@ changed X11 pixels in the checkbox. Only X11 supplies pixels to Android.
 The same controller survives release of the first view and parent HWND.
 A fresh IPlugView and HWND must show the changed checkbox; both views must
 detach before the worker exits. This tests view lifetime, not app restart.
+
+The integrated edit cases also capture the processor state and optional
+controller state **after processing stops**. Each opaque stream is bounded
+to 2 MiB, stays in memory and becomes read-only. The host destroys the
+old component and controller, creates entirely new ones (switch initially
+off), restores only via the VST3 state interfaces, and attaches a fresh
+editor. It must report the changed value, paint the checked box and
+detach without another gesture. STATE_RECALLED is independent of REOPEN_OK.
+This is not persistence across an app restart or an Ayaori project file.
 
 ### Can the editor affect sound, not just pixels?
 
@@ -247,8 +269,9 @@ the window without audio.
     export RUNNER_TEMP="$(mktemp -d)"
     source experiments/x11/arm-tools.sh
     AYAORI_X11_STAGE="$PWD/stage" AYAORI_VULKAN=1 bash experiments/x11/build-native.sh
+    export INTEGRATED=true
     AYAORI_PRIVATE_SAMPLE_SHA256="<trusted Windows digest>" bash experiments/enforcing/stage.sh
-    INTEGRATED=true bash experiments/enforcing/boot.sh
+    bash experiments/enforcing/boot.sh
 
 Keep signed runtimes and third-party executables private. The entry
 point is a fixed QA activity in a clean virtual device, not a Play Store

@@ -16,6 +16,7 @@ jobs:
           persist-credentials: false
       - name: Regression-test Android GUI failure classification
         run: |
+          python3 -B experiments/enforcing/test_launch_profile.py
           python3 -B experiments/live/test_chord.py
           python3 -B experiments/live/test_gui_status.py
           python3 -B experiments/live/test_integrated.py
@@ -23,7 +24,9 @@ jobs:
       - name: Compile a no-permission test activity
         working-directory: experiments/enforcing
         run: |
-          javac -d "$RUNNER_TEMP/viewport-test" Xwd.java PullSequence.java MonitorTrim.java tests/XwdTest.java tests/PullSequenceTest.java tests/MonitorTrimTest.java
+          javac -d "$RUNNER_TEMP/viewport-test" Xwd.java PullSequence.java MonitorTrim.java LaunchProfile.java \
+            tests/XwdTest.java tests/PullSequenceTest.java tests/MonitorTrimTest.java tests/LaunchProfileTest.java
+          java -cp "$RUNNER_TEMP/viewport-test" dev.ayaoriqa.LaunchProfileTest
           java -cp "$RUNNER_TEMP/viewport-test" dev.ayaoriqa.XwdTest
           java -cp "$RUNNER_TEMP/viewport-test" dev.ayaoriqa.PullSequenceTest
           java -cp "$RUNNER_TEMP/viewport-test" dev.ayaoriqa.MonitorTrimTest
@@ -85,7 +88,9 @@ jobs:
           $sdk = (Resolve-Path upstream).Path
           cmake -S experiments/live -B build -A x64 "-DVST3_SDK=$sdk"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cmake --build build --config Release --target stream editor --parallel 4
+          cmake --build build --config Release --target stream editor state_buffer_test --parallel 4
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./build/Release/state_buffer_test.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           mkdir workers
           Copy-Item build/Release/stream.exe,build/Release/editor.exe workers/
@@ -286,6 +291,9 @@ jobs:
     env:
       DEXED: ${{ contains(github.event.head_commit.message, '[android dexed]') }}
       DEXED_WINDOW: ${{ contains(github.event.head_commit.message, '[dexed window]') }}
+      RECOVERY: ${{ contains(github.event.head_commit.message, '[android recovery]') }}
+      INTEGRATED: ${{ contains(github.event.head_commit.message, '[android live]') }}
+      GUI_ONLY: ${{ contains(github.event.head_commit.message, '[android gui]') }}
     timeout-minutes: 85
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -320,10 +328,6 @@ jobs:
       - name: Boot stock Android ARM64, require Enforcing
         # Reserve time for an evidence upload even on a renderer timeout.
         timeout-minutes: 75
-        env:
-          RECOVERY: ${{ contains(github.event.head_commit.message, '[android recovery]') }}
-          INTEGRATED: ${{ contains(github.event.head_commit.message, '[android live]') }}
-          GUI_ONLY: ${{ contains(github.event.head_commit.message, '[android gui]') }}
         shell: bash
         run: bash experiments/enforcing/boot.sh
       - name: Record independent X11, desktop, VST and input stages

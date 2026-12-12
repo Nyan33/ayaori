@@ -2,6 +2,7 @@
 """Put native ELF code in the signed APK's arm64-v8a library area only."""
 from pathlib import Path
 import os,zipfile
+from launch_profile import ASSET, select
 base=Path("guest")
 modes=[]
 native=0
@@ -51,5 +52,6 @@ with zipfile.ZipFile("unsigned.apk","a",compression=zipfile.ZIP_DEFLATED,compres
     apk.writestr("assets/guest-modes.txt","\n".join(guest_modes)+"\n")
     apk.write("payload.zip","assets/payload.zip",compress_type=zipfile.ZIP_STORED)
     apk.write("experiments/enforcing/run.sh","assets/command.txt")
+    apk.writestr(ASSET,select(os.environ).encode("ascii"))
     assert "lib/arm64-v8a/libayaoribox.so" in apk.namelist()
 print(native,"installed Bionic ARM64 executable; no runtime patches")

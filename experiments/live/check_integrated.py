@@ -75,6 +75,22 @@ def verify(editor, launch):
             "android_device_type": int(stop[3]), "pcm_sha256": stop[4]}
 
 
+def verify_recall(editor,launch,profile_text,report):
+    profile="DEXED_LIVE" if "mono_id" in report else "SYNTH_LIVE"
+    require(profile_text.strip()==profile,"profile mismatch")
+    one(launch,rf"AyaoriProof: LAUNCH_PROFILE {profile}$")
+    stored=one(editor,r"^STATE_CAPTURED processor_bytes=(\d+) controller_bytes=(\d+)$")
+    recalled=one(editor,r"^STATE_RECALLED id=(\d+) before=0 after=1 changed=(\d+) drift=(\d+)$")
+    require(one(editor,r"^VST_VIEW_REMOVED cycle=1$").start()
+            < one(editor,r"^VST_VIEW_REMOVED cycle=2$").start() < stored.start() < recalled.start()
+            and 0<int(stored[1])<=2097152 and 0<=int(stored[2])<=2097152
+            and int(recalled[1])==report.get("mono_id",5)
+            and int(recalled[2])>=6 and int(recalled[3])<int(recalled[2]),
+            "invalid state recall")
+    return dict(profile=profile,processor_bytes=int(stored[1]),controller_bytes=int(stored[2]),
+                  fresh_instance_switch=1)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
@@ -86,6 +102,15 @@ def main():
                 "capture_files","surface_before","surface_after","reopened","clean_exit"):
         require(gates[key], "unconfirmed " + key)
     report = verify(read(folder, "editor.log"), read(folder, "launch.log"))
+    # Older evidence lacks a signed profile. Retain the ability to audit
+    # it, but never label it as a new-instance or launcher test.
+    if (folder/"profile.txt").is_file():
+        launch=read(folder,"launch.log")
+        editor=read(folder,"editor.log")
+        require(gates["fresh_state"],"missing fresh instance state proof")
+        report.update(verify_recall(editor,launch,read(folder,"profile.txt"),report))
+    elif args.monitor:
+        raise ValueError("device verdict requires signed profile and fresh state")
     if args.monitor:
         monitor = json.loads(read(folder,"android-audio.json"))
         expected = ["C4+G4","C4"] if "mono_id" in report else ["C4","G4"]

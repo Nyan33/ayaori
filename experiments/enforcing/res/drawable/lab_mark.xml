@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<!-- QA fixture only: a two-voice signal merging into a single output. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp" android:height="48dp"
+    android:viewportWidth="48" android:viewportHeight="48">
+    <path android:fillColor="#191C22"
+        android:pathData="M12,2 H36 Q46,2 46,12 V36 Q46,46 36,46 H12 Q2,46 2,36 V12 Q2,2 12,2 Z"/>
+    <path android:strokeColor="#F4B25E" android:strokeLineCap="round"
+        android:strokeLineJoin="round" android:strokeWidth="3.3"
+        android:pathData="M10,24 H15 L19,13 L25,35 L30,19 L33,24 H38"/>
+    <path android:fillColor="#DFE4E9"
+        android:pathData="M34,12 a2,2 0,1 0,4 0 a2,2 0,1 0,-4 0"/>
+</vector>

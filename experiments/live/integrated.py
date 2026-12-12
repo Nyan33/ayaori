@@ -118,7 +118,8 @@ def main():
     if args.mode == 'edit':
         markers = ['VST_VIEW_ATTACHED ', 'DUPLEX_ARMED ', f'beginEdit id={parameter}', f'performEdit id={parameter} normalized=1',
                    f'endEdit id={parameter}', 'EDITOR_OK parameter=', 'DUPLEX_END ', 'REOPEN_OK normalized=1',
-                   'VST_VIEW_REMOVED cycle=2']
+                   'VST_VIEW_REMOVED cycle=2', 'STATE_CAPTURED processor_bytes=',
+                   f'STATE_RECALLED id={parameter} before=0 after=1 ']
     elif args.mode == 'control':
         markers = ['VST_VIEW_ATTACHED ', 'DUPLEX_ARMED ', 'DUPLEX_CONTROL_OK unchanged=0']
     else:
@@ -127,6 +128,9 @@ def main():
     for marker in markers:
         at = trace.find(marker, at+1)
         check(at >= 0, f'missing or out-of-order marker: {marker}')
+    if args.mode=="edit":
+        check(Path("editor-restored.bmp").is_file(), "missing restored editor")
+        report["fresh_instance"] = "switch restored from opaque state; no second click"
     print('DUPLEX_VERIFIED', args.mode, json.dumps(report))
     Path(f'duplex-{args.mode}.json').write_text(json.dumps(report, indent=2)+'\n')
 

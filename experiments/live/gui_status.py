@@ -74,12 +74,14 @@ def stages(folder):
     after_surface = param and has(launch, r"AyaoriProof: SURFACE_OK side=after matched=\d+ changed=[1-9]\d*$")
     reopen = (param and has(editor, "^VST_VIEW_REMOVED cycle=1$") and
               has(editor, "^REOPEN_OK normalized=1 ") and has(editor, "^VST_VIEW_REMOVED cycle=2$"))
+    recall = (reopen and has(editor, r"^STATE_CAPTURED processor_bytes=[1-9]\d* controller_bytes=\d+$")
+              and has(editor, rf"^STATE_RECALLED id={param_id} before=0 after=1 changed=[1-9]\d* drift=\d+$"))
     vulkan = bool(x11 and has(editor, "^VULKAN_XLIB_OK uid=" + uid.group(1) +
                      r" formats=[1-9]\d* device=llvmpipe"))
     flags = dict(sandbox=sandbox, x11=x11, vulkan_xlib=vulkan, wine_loop=desktop, win32_gdi=win32, win32_x11=projection,
                  ui_module=module, attached=attached, editor_ready=frame, android_tap=tap,
                  parameter_changed=param, capture_files=screenshots, surface_before=before_surface,
-                 surface_after=after_surface, reopened=reopen, clean_exit=exited)
+                 surface_after=after_surface, reopened=reopen, fresh_state=recall, clean_exit=exited)
     # Do not invent a root cause from a log line. The first missing stage
     # and direct error messages are independent signals.
     if not sandbox:

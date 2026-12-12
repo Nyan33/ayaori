@@ -10,6 +10,7 @@
 #include <windows.h>
 #include <objbase.h>
 #include "reply_pipe.h"
+#include "state_buffer.h"
 #include <cstdlib>
 #include <memory>
 #include <thread>
@@ -358,7 +359,7 @@ static void probeDesktop(bool manual) {
 
 // Read the actual normalized boolean parameter, never silently assume a
 // numeric ID from another plug-in or a specific JUCE parameter list order.
-static ParamID monoMode(IEditController& controller) {
+static ParamID monoMode(IEditController& controller,bool announce) {
     const auto count=controller.getParameterCount();
     check(count>0 && count<=65536,"Dexed parameter count");
     constexpr char16_t name[]=u"Mono Mode";
@@ -371,7 +372,7 @@ static ParamID monoMode(IEditController& controller) {
         requested=info.id;
     }
     check(requested!=kNoParamId,"Mono Mode parameter not found");
-    std::cerr << "DEXED_CONTROLLER params=" << count << " mono_id=" << requested << '\n';
+    if (announce) std::cerr << "DEXED_CONTROLLER params=" << count << " mono_id=" << requested << '\n';
     return requested;
 }
 static HWND attach(Session& s,const WNDCLASSW& cls,const Fixture& fixture) {
@@ -484,22 +485,28 @@ int main(int argc, char** argv) try {
                cls.name()=="Dexed" && cls.version()=="1.1.1") ok=true;
         check(ok && factory.info().vendor()=="Digital Suburban","unexpected Dexed module");
     }
-    Session s;
-    s.component = factory.createInstance<IComponent>(processorId);
-    check(s.component != nullptr,"reference VST3 component not found");
-    check(s.component->initialize(context.get()) == kResultOk,"component initialize");
-    s.ci = true;
-    TUID id{};
-    check(s.component->getControllerClassId(id) == kResultOk,"controller class ID");
-    s.controller = factory.createInstance<IEditController>(VST3::UID(id));
-    check(s.controller != nullptr,"controller factory");
-    check(s.controller->initialize(context.get()) == kResultOk,"controller initialize");
-    s.ei = true;
-    check(s.controller->setComponentHandler(s.handler.get()) == kResultOk,"setComponentHandler");
-    if (dexed) {
-        s.link();
-        s.handler->target=monoMode(*s.controller.get());
-    }
+    auto openSession=[&](bool announce) {
+        auto instance=std::make_unique<Session>();
+        Session& s=*instance;
+        s.component = factory.createInstance<IComponent>(processorId);
+        check(s.component != nullptr,"reference VST3 component not found");
+        check(s.component->initialize(context.get()) == kResultOk,"component initialize");
+        s.ci = true;
+        TUID id{};
+        check(s.component->getControllerClassId(id) == kResultOk,"controller class ID");
+        s.controller = factory.createInstance<IEditController>(VST3::UID(id));
+        check(s.controller != nullptr,"controller factory");
+        check(s.controller->initialize(context.get()) == kResultOk,"controller initialize");
+        s.ei = true;
+        check(s.controller->setComponentHandler(s.handler.get()) == kResultOk,"setComponentHandler");
+        if (dexed) {
+            s.link();
+            s.handler->target=monoMode(*s.controller.get(),announce);
+        }
+        return instance;
+    };
+    auto original=openSession(true);
+    Session& s=*original;
     std::cerr << "UI processor: " << processorId.toString() << '\n';
     const ParamID target=s.handler->target;
     WNDCLASSW cls{};
@@ -592,6 +599,30 @@ int main(int argc, char** argv) try {
               << " drift=" << drift << '\n';
     check(s.detach(),"second editor did not detach");
     std::cerr << "VST_VIEW_REMOVED cycle=2" << '\n';
+    if(live) {
+        // Reopening a view above only tested HWND lifetime. For state
+        // recall, destroy the complete session after processing stopped.
+        // No parameter or gesture is sent to the replacement.
+        ayaori::probe::SavedState saved;
+        saved.capture(*s.component.get(),*s.controller.get());
+        std::cerr << "STATE_CAPTURED processor_bytes=" << saved.processor->size()
+                  << " controller_bytes=" << saved.ui->size() << '\n';
+        original.reset();
+        auto fresh=openSession(false);
+        check(fresh->handler->target==target && fresh->controller->getParamNormalized(target)==before,
+              "fresh instance must start with the unchanged switch");
+        saved.restore(*fresh->component.get(),*fresh->controller.get());
+        check(fresh->controller->getParamNormalized(target)==after,"lost restored switch");
+        HWND restored=attach(*fresh,cls,fixture);
+        const auto pixels=screenshot(restored,evidence/"editor-restored.bmp");
+        const int difference=checkboxDelta(image,pixels,fixture);
+        const int offset=checkboxDelta(changed,pixels,fixture);
+        check(difference>=6 && offset<difference && !fresh->handler->begun &&
+              fresh->controller->getParamNormalized(target)==after,"missing restored checkbox");
+        check(fresh->detach(),"restored view did not detach");
+        std::cerr << "STATE_RECALLED id=" << target << " before=" << before << " after=" << after
+                  << " changed=" << difference << " drift=" << offset << '\n';
+    }
     return 0;
 } catch (const std::exception& e) {
     std::cerr << "EDITOR_FAILED: " << e.what() << '\n';
