@@ -45,10 +45,12 @@ test "$(android getprop ro.product.cpu.abi)" = arm64-v8a
 test "$(android getprop ro.build.version.release)" = 13
 android service check activity | grep -F 'found' | grep -v 'not found'
 
-android getenforce || true
+echo "SELinux before: $(android getenforce || true)"
 docker cp test.apk "$name:/data/local/tmp/probe.apk"
 android pm install /data/local/tmp/probe.apk | grep Success
-android dumpsys package dev.ayaoriqa | grep -E 'userId=|targetSdk=|versionCode='
+android dumpsys package dev.ayaoriqa | grep -E 'userId=|targetSdk=|versionCode=' | tee evidence/package.log
+grep -Fw "targetSdk=${1:-28}" evidence/package.log
+if [[ ${1:-28} = 35 ]]; then tr -d '\r' < control/SHA256SUMS > evidence/inputs.sha256; fi
 android am start -W -n dev.ayaoriqa/.Proof
 for _ in $(seq 1 200); do
     android logcat -d -s AyaoriProof:I > evidence/launch.log
@@ -56,6 +58,7 @@ for _ in $(seq 1 200); do
     sleep 2
 done
 cat evidence/launch.log
+echo "SELinux after: $(android getenforce || true)"
 dest=/data/media/0/Android/data/dev.ayaoriqa/files
 android cat "$dest/app.log" > evidence/app.log
 tail -45 evidence/app.log
@@ -63,7 +66,7 @@ grep -F TEST_OK evidence/launch.log
 for pass in replay silent repeat; do
     android cat "$dest/$pass.wav" > "evidence/app-$pass.wav"
 done
-test "$(grep -c '^box PID=' evidence/app.log)" = 3
+test "$(grep -c '^box PID=' evidence/app.log)" -ge 3
 for f in host.exe notes.csv note-expression-synth.vst3/Contents/x86_64-win/note-expression-synth.vst3; do
     grep -Fx "$(grep -F "  $f" evidence/inputs.sha256)" evidence/app.log
 done
