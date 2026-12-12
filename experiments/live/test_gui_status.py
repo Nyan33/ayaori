@@ -38,6 +38,15 @@ class Stages(unittest.TestCase):
         self.base = self.base.replace("10199", "10126").replace("00000000", "00000001", 1)
         self.assertEqual(self.stage(self.frame), "app-or-incomplete-trace")
 
+    def test_framework_blocker_precedes_wine(self):
+        (self.d/"start.log").write_text("Error\n")
+        self.assertEqual(stages(self.d)["first_unconfirmed"],"android-launch")
+        (self.d/"package.log").unlink()
+        (self.d/"readiness.log").write_text("PackageManager snapshot: 581 absent\n")
+        self.assertEqual(stages(self.d)["first_unconfirmed"],"android-readiness")
+        (self.d/"install-1.log").write_text("Failure calling service package: Broken pipe\n")
+        self.assertEqual(stages(self.d)["first_unconfirmed"],"android-package-install")
+
     def test_explorer_loop_without_desktop(self):
         for hwnd in ("00000000C0000005","0xc0000005","0000000000000000"):
             log = self.x+"WINE_DESKTOP_READY\ndesktop message loop starting on hwnd "+hwnd+"\n"

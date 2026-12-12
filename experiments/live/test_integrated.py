@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Synthetic trace checks only, not a substitute for Android."""
 import unittest
-from check_integrated import verify, verify_recall, verify_recall_audio, verify_contact
+from check_integrated import verify, verify_recall, verify_recall_audio, verify_contact, verify_monitor
 
 EDITOR = """EDITOR_READY name=Note Expression Synth width=380
 IAudioProcessor ready, realtime F32 stereo 48000 Hz, 256 frames
@@ -116,6 +116,29 @@ class Traces(unittest.TestCase):
                             ("\n".join(editor.splitlines()[::-1]), launch)):
                 with self.assertRaises(ValueError):
                     verify_recall_audio(ed,log,metadata)
+
+    def test_monitor_requires_same_contact_and_both_attacks(self):
+        for dx in (False,True):
+            report={"android_tap":[134,512]}
+            if dx:
+                report["mono_id"]=1823063846
+            label1,label2=("C4+G4","C4") if dx else ("C4","G4")
+            trace="ANDROID_COMPOSITOR_OK x=134 y=512 changedPixels=33\n"
+            notes=[dict(note=label1,recognized_windows=9,end_s=1.2),
+                   dict(note=label2,recognized_windows=8,start_s=3.0)]
+            monitor=dict(verified=True,sample_rate_hz=48000,channels=2,window_frames=2048,
+                         notes=notes,longest_quiet_spans_ms=[512,128,384])
+            self.assertEqual(verify_monitor(trace,monitor,report)["note_windows"],[9,8])
+            for bad in (trace+trace,trace.replace("134","135"),trace.replace("33","2")):
+                with self.assertRaises(ValueError):
+                    verify_monitor(bad,monitor,report)
+            for change in (dict(verified=False),dict(sample_rate_hz=44100),dict(channels=1),
+                           dict(window_frames=512),dict(longest_quiet_spans_ms=[512,85,384]),
+                           dict(notes=list(reversed(notes))),dict(notes=notes[:1]),
+                           dict(notes=[notes[0],dict(notes[1],recognized_windows=5)]),
+                           dict(notes=[notes[0],dict(notes[1],start_s=.8)])):
+                with self.assertRaises(ValueError):
+                    verify_monitor(trace,dict(monitor,**change),report)
 
     def test_reject(self):
         for old,new in (("pitch=67","pitch=60"),("bypass=1","bypass=0"),("endEdit","beginEdit"),

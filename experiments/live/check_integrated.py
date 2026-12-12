@@ -4,18 +4,10 @@ import argparse
 import json
 from pathlib import Path
 import re
+
 from gui_status import read, stages
-
-
-def require(condition, reason):
-    if not condition:
-        raise ValueError(reason)
-
-
-def one(log, pattern):
-    hits = list(re.finditer(pattern, log, re.M))
-    require(len(hits) == 1, f"expected one {pattern}, got {len(hits)}")
-    return hits[0]
+from measure import CHANNELS, MIN_QUIET, MIN_TONE_WINDOWS, RATE, WINDOW
+from runtime_evidence import audit, one, require
 
 
 def verify(editor, launch):
@@ -137,6 +129,24 @@ def verify_recall_audio(editor, launch, report):
                           "parameter_writes": 0, "route": "in-memory only"}}
 
 
+def verify_monitor(compositor, monitor, report):
+    x,y=report["android_tap"]
+    pixels=one(compositor,rf"^ANDROID_COMPOSITOR_OK x={x} y={y} changedPixels=(\d+)$")
+    require(int(pixels[1])>=3,"no compositor repaint")
+    expected = ["C4+G4","C4"] if "mono_id" in report else ["C4","G4"]
+    notes = monitor.get("notes",[])
+    spans = monitor.get("longest_quiet_spans_ms",[])
+    require(monitor.get("verified") is True and monitor.get("sample_rate_hz")==RATE and
+            monitor.get("channels")==CHANNELS and monitor.get("window_frames")==WINDOW and
+            [n["note"] for n in notes]==expected and
+            all(n["recognized_windows"]>=MIN_TONE_WINDOWS for n in notes) and
+            notes[0]["end_s"]<notes[1]["start_s"] and len(spans)==3 and
+            min(spans)>=round(MIN_QUIET*WINDOW*1000/RATE),"incomplete independent device check")
+    return {"output": " then ".join(expected)+", verified on QEMU virtual sound card",
+            "android_changed_pixels":int(pixels[1]), "quiet_spans_ms":spans,
+            "note_windows":[n["recognized_windows"] for n in notes]}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
@@ -164,10 +174,8 @@ def main():
         raise ValueError("device verdict requires signed profile and fresh state")
     if args.monitor:
         monitor = json.loads(read(folder,"android-audio.json"))
-        expected = ["C4+G4","C4"] if "mono_id" in report else ["C4","G4"]
-        require(monitor.get("verified") is True and [n["note"] for n in monitor["notes"]] == expected,
-                "missing independent virtual device output")
-        report["output"] = " then ".join(expected)+", verified on QEMU virtual sound card"
+        report["runtime"]=audit(folder,True,launcher=True)
+        report.update(verify_monitor(read(folder,"compositor.log"),monitor,report))
         (folder/"duplex.json").write_text(json.dumps(report,indent=2)+"\n")
     print("DUPLEX_AUDIO_OK" if args.monitor else "DUPLEX_PIPE_OK", json.dumps(report))
 

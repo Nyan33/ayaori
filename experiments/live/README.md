@@ -1,5 +1,8 @@
 # Instrument editor and live pull probe
 
+[Verified results and limits](RESULTS.md) separate Android playback,
+desktop controls, and the still-independent Android editor check.
+
 This branch is separate from the [offline reference](https://github.com/Nyan33/ayaori/actions/runs/48986401703).
 Public reference runs use a short-lived Windows artifact. After it expires,
 use [the private source build](#private-source-build) or the independent
@@ -41,6 +44,11 @@ No claims about phone latency, stable real-time performance, arbitrary
 plug-ins, production packaging or simultaneous editing and playback.
 
 ## Launcher and private package
+
+For a change only to the Java launcher or the offline evidence checks,
+`[launcher only]` runs the JVM, Python and shell checks and a permission-free
+APK shell build. No Windows host, plug-in, Wine session, AVD or artifact
+upload occurs in this lane. A successful job says nothing about playback.
 
 This is a fixed, one-shot QA app for a **clean virtual device**. Choose
 one profile before staging. The packaging step verifies the selected
@@ -340,3 +348,46 @@ greater peak amplitude. Both reject clipping. The QEMU monitor requires
 two simultaneous, frequency-matched fundamentals with comparable power,
 then C4 alone, separated by quiet windows. A desktop control is not
 evidence of Android playback or touch.
+
+### Repeat the Dexed lane after CI artifacts expire
+
+Use the same Ayaori commit on all three disposable hosts. No old
+Windows plug-in archive is required. In a clean Windows x64 PowerShell
+with Visual Studio, Python 3.11+ and CMake 3.25+, create only the hosts
+and reference measurements:
+
+```powershell
+git clone --no-checkout https://github.com/steinbergmedia/vst3sdk.git upstream
+git -C upstream checkout --detach 3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96
+git -C upstream submodule update --init --depth 1 --jobs 4 base cmake pluginterfaces public.sdk
+cmake -S experiments/live -B build -A x64 "-DVST3_SDK=$((Resolve-Path upstream).Path)"
+cmake --build build --config Release --target stream editor state_buffer_test --parallel 4
+./build/Release/state_buffer_test.exe
+mkdir workers
+Copy-Item build/Release/stream.exe,build/Release/editor.exe workers/
+python -B experiments/live/dexed.py fetch instrument
+python -B experiments/live/dexed.py run workers/stream.exe instrument/Dexed.vst3 --out workers/dexed.json
+```
+
+Check the output and successful exit at every step. Build the first-party
+unsigned shell on the Linux x86_64 SDK host as above. Copy only
+`workers/` and `unsigned.apk` into a fresh matching checkout on the Linux
+ARM64 test runner. Use the same build tools, JDK and dependencies as
+[the workflow](../../.github/workflows/vst3-enforcing.yml), not an existing
+Android phone. With a fresh signed profile per run:
+
+```sh
+set -euo pipefail
+export RUNNER_TEMP="$(mktemp -d)"
+export DEXED=true DEXED_WINDOW=true INTEGRATED=true GUI_ONLY=false RECOVERY=false
+source experiments/x11/arm-tools.sh
+AYAORI_X11_STAGE="$PWD/stage" AYAORI_VULKAN=0 bash experiments/x11/build-native.sh
+bash experiments/enforcing/stage.sh
+bash experiments/enforcing/boot.sh
+```
+
+For the separate DSP-recovery lane instead, use `DEXED=true RECOVERY=true`
+with `DEXED_WINDOW=false INTEGRATED=false GUI_ONLY=false` and omit the two
+X11 preparation commands. Staging fetches and verifies the exact Windows
+module even for this lane. Inspect `evidence/` with the checks in
+[RESULTS.md](RESULTS.md). A signed profile match is not a GUI pass.

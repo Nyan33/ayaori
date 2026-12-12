@@ -13,7 +13,7 @@ trap 'rm -rf -- "$scratch"' EXIT
     cd "$src"
     javac -source 8 -target 8 -bootclasspath "$jar:$tools/core-lambda-stubs.jar" \
         -d "$scratch/classes" Proof.java XDisplay.java Xwd.java PullSequence.java \
-        MonitorTrim.java RecallProbe.java WorkerGuard.java FaultCheck.java LaunchProfile.java
+        MonitorTrim.java PayloadCopy.java RecallProbe.java WorkerGuard.java FaultCheck.java LaunchProfile.java
     java -cp "$tools/lib/d8.jar" com.android.tools.r8.D8 --min-api 26 --lib "$jar" \
         --output "$scratch" "$scratch"/classes/dev/ayaoriqa/*.class
     "$tools/aapt" package -M AndroidManifest.xml -S res -I "$jar" -F "$scratch/shell.apk"

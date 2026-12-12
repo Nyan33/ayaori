@@ -7,7 +7,7 @@ permissions:
   actions: read
 jobs:
   build:
-    if: "!contains(github.event.head_commit.message, '[editor only]') || contains(github.event.head_commit.message, '[wine desktop]') || contains(github.event.head_commit.message, '[rebuild sample]')"
+    if: "contains(github.event.head_commit.message, '[launcher only]') || !contains(github.event.head_commit.message, '[editor only]') || contains(github.event.head_commit.message, '[wine desktop]') || contains(github.event.head_commit.message, '[rebuild sample]')"
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
@@ -20,28 +20,31 @@ jobs:
           python3 -B experiments/enforcing/test_launch_profile.py
           python3 -B experiments/live/test_chord.py
           python3 -B experiments/live/test_gui_status.py
+          python3 -B experiments/live/test_runtime_evidence.py
           python3 -B experiments/live/test_integrated.py
           python3 -B experiments/live/test_dexed_evidence.py
       - name: Compile a no-permission test activity
         working-directory: experiments/enforcing
         run: |
-          javac -d "$RUNNER_TEMP/viewport-test" Xwd.java PullSequence.java MonitorTrim.java RecallProbe.java LaunchProfile.java \
-            tests/XwdTest.java tests/PullSequenceTest.java tests/MonitorTrimTest.java tests/RecallProbeTest.java tests/LaunchProfileTest.java
+          javac -d "$RUNNER_TEMP/viewport-test" Xwd.java PullSequence.java MonitorTrim.java PayloadCopy.java RecallProbe.java LaunchProfile.java \
+            tests/XwdTest.java tests/PullSequenceTest.java tests/MonitorTrimTest.java tests/PayloadCopyTest.java tests/RecallProbeTest.java tests/LaunchProfileTest.java
           java -cp "$RUNNER_TEMP/viewport-test" dev.ayaoriqa.LaunchProfileTest
           java -cp "$RUNNER_TEMP/viewport-test" dev.ayaoriqa.XwdTest
           java -cp "$RUNNER_TEMP/viewport-test" dev.ayaoriqa.PullSequenceTest
           java -cp "$RUNNER_TEMP/viewport-test" dev.ayaoriqa.MonitorTrimTest
+          java -cp "$RUNNER_TEMP/viewport-test" dev.ayaoriqa.PayloadCopyTest
           java -cp "$RUNNER_TEMP/viewport-test" dev.ayaoriqa.RecallProbeTest
           javac -d "$RUNNER_TEMP/viewport-test" Xwd.java tests/CaptureProof.java tests/CaptureProofTest.java
           java -Djava.awt.headless=true -cp "$RUNNER_TEMP/viewport-test" dev.ayaoriqa.CaptureProofTest
           bash build-shell.sh unsigned.apk
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: "!contains(github.event.head_commit.message, '[launcher only]')"
         with:
           name: empty-test-shell
           path: experiments/enforcing/unsigned.apk
           retention-days: 1
   rebuild:
-    if: contains(github.event.head_commit.message, '[rebuild sample]')
+    if: "!contains(github.event.head_commit.message, '[launcher only]') && contains(github.event.head_commit.message, '[rebuild sample]')"
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -69,7 +72,7 @@ jobs:
           retention-days: 7
   workers:
     # Combine the independent source and Dexed controls without scheduling an AVD.
-    if: "!contains(github.event.head_commit.message, '[rebuild sample]') || contains(github.event.head_commit.message, '[android dexed]')"
+    if: "!contains(github.event.head_commit.message, '[launcher only]') && (!contains(github.event.head_commit.message, '[rebuild sample]') || contains(github.event.head_commit.message, '[android dexed]'))"
     runs-on: windows-latest
     timeout-minutes: 18
     steps:
@@ -288,7 +291,7 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
   stock:
-    if: "!contains(github.event.head_commit.message, '[editor only]')"
+    if: "!contains(github.event.head_commit.message, '[launcher only]') && !contains(github.event.head_commit.message, '[editor only]')"
     needs: [build, workers]
     runs-on: ubuntu-24.04-arm
     env:

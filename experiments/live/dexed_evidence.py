@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import re
 
-from check_integrated import one, require
+from runtime_evidence import audit, one, require
 from dexed import IDENTITY, MODULE, MODULE_HASH
 from gui_status import read
 
@@ -95,5 +95,7 @@ if __name__=="__main__":
     parser.add_argument("--recovery", action="store_true")
     args=parser.parse_args()
     result=verify(args.folder, args.recovery)
+    if (args.folder/"profile.txt").is_file():
+        result["runtime"]=audit(args.folder,False,recovery=args.recovery,launcher=True)
     print("DEXED_DEVICE_OK", json.dumps(result))
     (args.folder/"dexed-device.json").write_text(json.dumps(result,indent=2)+"\n")

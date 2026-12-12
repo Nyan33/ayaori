@@ -84,7 +84,13 @@ def stages(folder):
                  surface_after=after_surface, reopened=reopen, fresh_state=recall, clean_exit=exited)
     # Do not invent a root cause from a log line. The first missing stage
     # and direct error messages are independent signals.
-    if not sandbox:
+    if not package and (read(folder,"install-1.log") or read(folder,"install-2.log")):
+        failure = "android-package-install"
+    elif not package and read(folder,"readiness.log"):
+        failure = "android-readiness"
+    elif not launch and read(folder,"start.log"):
+        failure = "android-launch"
+    elif not sandbox:
         failure = "app-or-incomplete-trace"
     elif not x11:
         failure = "x11"

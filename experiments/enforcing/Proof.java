@@ -176,7 +176,7 @@ public final class Proof extends Activity implements Runnable {
                 String line;
                 while((line=list.readLine())!=null) guestModes.add(line);
             }
-            try(ZipInputStream zip=new ZipInputStream(new BufferedInputStream(getAssets().open("payload.zip")))) {
+            try(ZipInputStream zip=new ZipInputStream(new BufferedInputStream(getAssets().open("payload.zip"),buf.length))) {
                 ZipEntry entry;
                 while((entry=zip.getNextEntry())!=null) {
                     String name=entry.getName();
@@ -186,12 +186,7 @@ public final class Proof extends Activity implements Runnable {
                     boolean wineInput=guestModes.remove(name);
                     try(OutputStream target=new FileOutputStream(file)) {
                         if(wineInput) Os.chmod(file.getPath(),0400);
-                        int n;
-                        while((n=zip.read(buf))!=-1) {
-                            check(!disposed,"activity closed");
-                            target.write(buf,0,n);
-                            extracted+=n;
-                        }
+                        extracted+=PayloadCopy.entry(zip,target,buf,()->disposed);
                     }
                     if(extracted>=nextStatus) {
                         display.status("Unpacking Windows files · "+(extracted>>20)+" MiB");
@@ -204,6 +199,7 @@ public final class Proof extends Activity implements Runnable {
                 }
             }
             check(guestModes.isEmpty(),"missing guest input");
+            Log.i(TAG,"PAYLOAD_BYTES "+extracted);
             File libs=new File(getApplicationInfo().nativeLibraryDir);
             File box=new File(libs,"libayaoribox.so");
             check(box.canExecute() && !box.canWrite(),"expected package-manager native executable");
