@@ -10,6 +10,7 @@
 #include <QMenu>
 #include <QPushButton>
 #include <QSlider>
+#include <QScrollArea>
 #include <QTemporaryDir>
 #include <cstring>
 
@@ -27,8 +28,22 @@ static void pump() {
 int fxSmoke(const QString& dir){
     CHECK(!dir.isEmpty() && QDir().mkpath(dir));
     QTemporaryDir tmp;CHECK(tmp.isValid());
+    // A native Windows work area can be smaller than the full desktop layout.
+    // Keep the real Studio widget at its requested pixel size inside a
+    // scrollable host if the window manager clamps the initial window.
+    // QWidget::grab captures this widget directly, never a scaled bitmap.
+    QScrollArea viewport;
     Window w(true,tmp.filePath("preferences.json"),tmp.path());
-    w.resize(1440,900);w.show();w.activateWindow();pump();
+    const QSize desktop(1440,900);
+    w.resize(desktop);w.show();w.activateWindow();pump();
+    std::printf("Native client: %d x %d\\n",w.width(),w.height());
+    if(w.size()!=desktop || qEnvironmentVariableIsSet("AYAORI_SMOKE_VIEWPORT")){
+        viewport.resize(960,660);
+        viewport.setWidgetResizable(false);
+        viewport.setWidget(&w);
+        w.resize(desktop);w.show();viewport.show();viewport.activateWindow();pump();
+    }
+    CHECK(w.size()==desktop);
     const auto empty=w.song;
     CHECK(w.mode==View::Arrange && empty.rack==devices::State{});
     key(w,Qt::Key_F9);
@@ -185,7 +200,7 @@ int fxSmoke(const QString& dir){
     }
     std::printf("Play and File Export: %d PCM samples identical; %d differ from dry. Peak %d/32767\n",plan.frames*2,diff,peak);
     CHECK(diff>plan.frames && peak<32767);
-    w.resize(1100,720);pump();
+    w.resize(1100,720);pump();CHECK(w.size()==QSize(1100,720));
     CHECK(rack->width()<480 && rack->isVisible() && list->height()==10*InsertList::Row);
     CHECK(w.grab().save(dir+"/Studio-compact.png"));
     CHECK(click("showAnalysis") && click("showRack") && w.song==wanted);

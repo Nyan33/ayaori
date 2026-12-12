@@ -18,6 +18,8 @@ target_link_libraries(AyaoriStudio PRIVATE ayaori_core ayaori_rack Qt6::Widgets 
 target_compile_definitions(AyaoriStudio PRIVATE NOMINMAX)
 add_test(NAME desktop_fx COMMAND AyaoriStudio --smoke-fx "proof-fx")
 set_tests_properties(desktop_fx PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
+add_test(NAME desktop_fx_viewport COMMAND AyaoriStudio --smoke-fx "proof-viewport")
+set_tests_properties(desktop_fx_viewport PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;AYAORI_SMOKE_VIEWPORT=1" TIMEOUT 90)
 add_test(NAME desktop_slides COMMAND AyaoriStudio --smoke-slides "${CMAKE_CURRENT_BINARY_DIR}/proof-slides")
 set_tests_properties(desktop_slides PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
 add_test(NAME desktop_workflow COMMAND AyaoriStudio --smoke "${CMAKE_CURRENT_BINARY_DIR}/proof")

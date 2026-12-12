@@ -84,8 +84,9 @@ jobs:
           $env:QT_MEDIA_BACKEND = 'windows'
           $folder = (Resolve-Path AyaoriStudio).Path
           $proof = (New-Item -ItemType Directory -Force proof-fx).FullName
-          $process = Start-Process -FilePath "$folder/AyaoriStudio.exe" -ArgumentList '--smoke-fx proof-fx' -WorkingDirectory $PWD -PassThru
+          $process = Start-Process -FilePath "$folder/AyaoriStudio.exe" -ArgumentList '--smoke-fx proof-fx' -WorkingDirectory $PWD -PassThru -RedirectStandardOutput "$proof/workflow.log" -RedirectStandardError "$proof/errors.log"
           if (!$process.WaitForExit(90000)) { $process.Kill(); throw 'Mixer smoke timeout' }
+          Get-Content "$proof/workflow.log","$proof/errors.log"
           if ($process.ExitCode) { throw "Mixer smoke exited $($process.ExitCode)" }
           foreach ($item in 'Ten-Delays.ayaori','Studio-FX.ayaori','catalog.png','Studio-10-Delay.png','Studio-compact.png','Studio-inspector.png') {
             if ((Get-Item "$proof/$item").Length -lt 64) { throw "Missing mixer proof: $item" }
