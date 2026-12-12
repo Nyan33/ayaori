@@ -4,6 +4,8 @@
 #include <cmath>
 #include <fstream>
 #include <iostream>
+#include <initializer_list>
+#include <string>
 namespace tests {
 using namespace ayaori::sdk;
 inline void check(bool valid,const char* why){if(!valid)throw std::runtime_error(why);}
@@ -23,10 +25,15 @@ template<class F> int run(int argc,char** argv,F fn) try {
 } catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 inline std::vector<float> render(Chain& chain,uint32_t frames,std::initializer_list<uint32_t> pattern={256}) {
     std::vector<float> out(frames*2);
+    check(pattern.size()!=0,"empty block pattern");
     auto step=pattern.begin();
     for(uint32_t pos=0;pos<frames;){
         auto n=std::min(*step,frames-pos);
-        check(n && chain.render(out.data()+2*pos,n)==AY_OK,"process failed");
+        check(n && n<=AY_MAX_BLOCK,"invalid test block size");
+        auto result=chain.render(out.data()+2*pos,n);
+        if(result!=AY_OK)
+            throw std::runtime_error("process failed at frame "+std::to_string(pos)+
+                                     ", block "+std::to_string(n)+", code "+std::to_string(result));
         pos+=n;if(++step==pattern.end())step=pattern.begin();
     }
     return out;

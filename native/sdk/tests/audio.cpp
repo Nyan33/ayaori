@@ -29,9 +29,12 @@ void exercise(const Module& reed,const Module& trim){
             changed|=pcm[2*i]!=pcm[2*i+1];
         }
         check(changed && pcm[36]!=0,"missing note/effect");
-        for(auto pattern:std::array<std::initializer_list<uint32_t>,4>{{{1},{64},{128},{3,127,254,5,16}}}){
+        // Consume each list in its creating expression. In particular, do not
+        // keep views of temporary backing arrays in a range-for aggregate.
+        auto partition=[&](std::initializer_list<uint32_t> pattern){
             x.restart();check(render(x,5120,pattern)==pcm,"partition-dependent audio");
-        }
+        };
+        partition({1});partition({64});partition({128});partition({3,127,254,5,16});
     }
     Instance synth(reed,48000),fx(trim,48000);
     Instance wrong(trim,44100);reject([&]{Chain c(synth,wrong);});
