@@ -34,15 +34,50 @@ case "$4" in
     stream|editor) worker="$4.exe" ;;
     *) exit 2 ;;
 esac
+xlib=${5:-}
+wineprefix="$prefix"
+args=
+set --
+if [ "$worker" = editor.exe ]; then
+    args=--manual
+    native="$xlib"
+    prefix="$r/usr"
+    mkdir -p "$prefix/tmp" "$prefix/bin" "$prefix/share/X11/xkb/compiled"
+    ln -s "$native/libayaorixkbcomp.so" "$prefix/bin/xkbcomp"
+    export HOME="$prefix" TMPDIR="$prefix/tmp" DISPLAY=:0
+    export XAUTHORITY="$prefix/.Xauthority"
+    mkdir -p "$prefix/native-aliases"
+    while read -r abi installed; do
+        src="$native/$installed"
+        [ -f "$src" ] && [ ! -w "$src" ]
+        ln -s "$src" "$prefix/native-aliases/$abi"
+    done < "$prefix/aliases.tsv"
+    export LD_LIBRARY_PATH="$native:$prefix/native-aliases"
+    export PATH="/system/bin"
+    chmod 0700 "$TMPDIR"
+    umask 077
+    [ -s "$XAUTHORITY" ]
+    "$native/libayaorixvfb.so" "$DISPLAY" -nolisten tcp -auth "$XAUTHORITY" -noreset -fbdir "$prefix/tmp" \
+        -screen 0 640x480x24 -fp "$prefix/share/fonts/misc" >"$prefix/xserver.log" 2>&1 &
+    xpid=$!
+    trap 'kill "$xpid" 2>/dev/null || true' EXIT
+    "$native/libayaorix11probe.so" || { cat "$prefix/xserver.log"; exit 1; }
+    echo "server PID=$xpid"
+    grep -E '^(Uid|CapEff):' "/proc/$xpid/status"
+    grep -Eq '^CapEff:[[:space:]]+0+$' "/proc/$xpid/status"
+    cat "$prefix/xserver.log"
+    set -- "DISPLAY=:0" "XAUTHORITY=$XAUTHORITY" "LD_LIBRARY_PATH=$LD_LIBRARY_PATH" \
+        "BOX64_LD_LIBRARY_PATH=$prefix/guestlibs" "FONTCONFIG_FILE=$prefix/etc/ayaori-fonts.conf"
+fi
 # Installed APK paths include '='. Give toybox a literal command first
 # so it cannot consume a randomized native path as another NAME=VALUE.
 /system/bin/toybox env -i HOME="$r/home/xuser" USER=xuser TMPDIR="$r/tmp" \
     PATH="$r/opt/wine/bin:$r/usr/bin:/system/bin" PREFIX="$r/usr" \
     PROTON_NO_NTSYNC=1 WINE_NO_DUPLICATE_EXPLORER=1 \
-    BOX64_LOG=0 BOX64_NOBANNER=1 BOX64_DYNAREC=1 WINEPREFIX="$prefix" WINEARCH=win64 \
+    BOX64_LOG=0 BOX64_NOBANNER=1 BOX64_DYNAREC=1 WINEPREFIX="$wineprefix" WINEARCH=win64 \
     WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree,mshtml=' WINEDEBUG=fixme-all \
-    /system/bin/sh -c 'exec "$@"' launch "$box" "$r/opt/wine/bin/wine" "$w\\$worker" \
-    "$w\\note-expression-synth.vst3" <&4 >&3 &
+    "$@" /system/bin/sh -c 'exec "$@"' launch "$box" "$r/opt/wine/bin/wine" "$w\\$worker" \
+    "$w\\note-expression-synth.vst3" $args <&4 >&3 &
 pid=$!
 sleep 0.04
 if [ -e "/proc/$pid/status" ]; then

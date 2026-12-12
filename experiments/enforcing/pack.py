@@ -41,6 +41,12 @@ with zipfile.ZipFile("unsigned.apk","a",compression=zipfile.ZIP_DEFLATED,compres
                         guest_modes.append(name)
                     z.writestr(name,data)
         z.writestr("permissions.tsv","\n".join(modes)+"\n")
+    for installed in sorted(Path('stage/lib/arm64-v8a').glob('lib*.so')):
+        with installed.open('rb') as exe:
+            hdr=exe.read(20)
+        if hdr[:4]!=b"\x7fELF" or int.from_bytes(hdr[18:20],"little")!=183:
+            raise ValueError('non-ARM native library')
+        apk.write(installed,'lib/arm64-v8a/'+installed.name)
     assert set(guest_modes)==wine_inputs
     apk.writestr("assets/guest-modes.txt","\n".join(guest_modes)+"\n")
     apk.write("payload.zip","assets/payload.zip",compress_type=zipfile.ZIP_STORED)

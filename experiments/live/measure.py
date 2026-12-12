@@ -5,6 +5,8 @@ import json
 from math import cos, pi, sqrt
 from pathlib import Path
 import sys
+import os
+import struct
 import wave
 
 RATE, WINDOW, CHANNELS = 48000, 2048, 2
@@ -65,7 +67,7 @@ def max_quiet(labels):
 
 def cut(path, raw, start, end):
     with raw.open('rb') as f, wave.open(str(path), 'wb') as w:
-        f.seek(start * CHUNK)
+        f.seek(max(44,int(os.environ.get('AYAORI_START','0')))+start*CHUNK)
         w.setparams((CHANNELS, 2, RATE, 0, 'NONE', 'not compressed'))
         for _ in range(end-start):
             w.writeframesraw(f.read(CHUNK))
@@ -74,8 +76,21 @@ def cut(path, raw, start, end):
 def measure(raw, output):
     labels, peaks, coherence = [], [], []
     with raw.open('rb') as f:
-        while len(data := f.read(CHUNK)) == CHUNK:
-            # Pulse idle windows are typically exact zero.
+        # QEMU finalizes RIFF sizes on shutdown. Inspect the live file under
+        # a fixed upper bound, parse format from the device, and disregard
+        # only its two unfinished size fields.
+        header=f.read(44)
+        if (len(header)!=44 or header[:4]!=b'RIFF' or header[8:16]!=b'WAVEfmt ' or
+            header[36:40]!=b'data' or struct.unpack_from('<IHHIIHH',header,16)!=
+            (16,1,2,48000,192000,4,16)):
+            raise ValueError('expected QEMU output driver at 48k stereo PCM16')
+        end=raw.stat().st_size
+        start=max(44,int(os.environ.get('AYAORI_START','0')))
+        if start>=end:
+            raise ValueError('emulator output did not advance')
+        f.seek(start)
+        while f.tell()+CHUNK<=end and len(data := f.read(CHUNK)) == CHUNK:
+            # Device idle windows are typically exact zero.
             if data == ZERO_WINDOW:
                 labels.append('-')
                 peaks.append(0)
@@ -90,7 +105,7 @@ def measure(raw, output):
             peaks.append(pk)
             coherence.append(coh)
     report = {
-        'input': 'private PulseAudio null sink monitor on emulator host',
+        'input': 'host-side QEMU virtual sound card output (not a guest WAV)',
         'channels': CHANNELS, 'sample_rate_hz': RATE, 'window_frames': WINDOW,
         'capture_duration_s': round(len(labels)*WINDOW/RATE, 3),
         'peak_s16': max(peaks, default=0), 'window_counts': {x: labels.count(x) for x in '-?CG'},

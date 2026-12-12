@@ -78,8 +78,22 @@ check_user
 adb shell dumpsys package dev.ayaoriqa | grep -E 'userId=|targetSdk=|versionCode=' | tee evidence/package.log
 grep -F 'targetSdk=35' evidence/package.log
 adb shell am start -W -n dev.ayaoriqa/.Proof
-for _ in $(seq 1 740); do
+tapped=0
+captured=0
+for _ in $(seq 1 1050); do
     adb logcat -d -s AyaoriProof:I AndroidRuntime:E > evidence/launch.log
+    if [[ $tapped = 0 ]] && grep -q 'AyaoriProof: FRAME_BEFORE' evidence/launch.log; then
+        target=$(sed -nE 's/^.*AyaoriProof: FRAME_BEFORE x=([0-9]+) y=([0-9]+).*$/\1 \2/p' evidence/launch.log | tail -1)
+        read -r sx sy <<< "$target"
+        test "$sx" -gt 0; test "$sy" -gt 0
+        adb exec-out screencap -p > evidence/vst3-android-before.png
+        adb shell input tap "$sx" "$sy"
+        tapped=1
+    fi
+    if [[ $captured = 0 ]] && grep -q 'AyaoriProof: FRAME_AFTER' evidence/launch.log; then
+        adb exec-out screencap -p > evidence/vst3-android-after.png
+        captured=1
+    fi
     if grep -Eq 'AyaoriProof: TEST_(OK|FAILED)|AndroidRuntime: Process: dev\.ayaoriqa,' evidence/launch.log; then break; fi
     sleep 3
 done
@@ -114,9 +128,10 @@ grep -F 'IAudioProcessor ready, realtime F32 stereo 48000 Hz' evidence/app.log
 grep -F 'STREAM_END batches=48 process=768 events=4' evidence/app.log
 grep -F 'TRACK_END played=' evidence/launch.log | grep -F "sha256=$(tr -d '\r\n' < workers/stream.sha256)"
 echo "STREAM_AND_TRACK_OK"
-# A missing X11 backend is a measured, separate result. Never call it a pass.
-if grep -Fq 'EDITOR_EXIT=0' evidence/launch.log && grep -Fq 'EDITOR_OK parameter=' evidence/editor.log; then
-    echo ANDROID_WINDOW_OK
-else
-    echo '::warning::No successful Android editor attach and input. Inspect editor.log.'
-fi
+test "$tapped:$captured" = 1:1
+grep -F 'TAP_SENT x=' evidence/launch.log
+grep -F 'EDITOR_EXIT=0' evidence/launch.log
+grep -F 'X11_OK uid=' evidence/editor.log
+grep -F 'EDITOR_OK parameter=' evidence/editor.log
+test -s evidence/vst3-android-before.png && test -s evidence/vst3-android-after.png
+echo ANDROID_WINDOW_OK

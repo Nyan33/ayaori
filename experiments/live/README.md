@@ -18,14 +18,18 @@ checks apply only to the baseline branch.
   4096 stereo PCM16 frames over a pipe. The APK sends C4, release, G4,
   release as playback progresses and reports the pre-device hash,
   AudioTrack playback head, route and underruns. There is no WAV input,
-  PCM export or bundled expected audio. The emulator's host PulseAudio
-  monitor independently records the output; the job requires both pitches
+  PCM export or bundled expected audio. The emulator's host QEMU
+  sound device independently records the output; the job requires both pitches
   in order separated by quiet windows. Its recording is **not** the host's
   reference stream. Interruptions under software emulation are possible.
-* An independent Android GUI probe also launches editor.exe and records
-  diagnostics. This baseline does not provide an X server. Look for an
-  explicit ANDROID_WINDOW_OK; neither a green sound job nor a Windows
-  screenshot establishes that the editor is visible on Android.
+* Android runs the same GUI worker as Windows, but the click comes from
+  Android's input system instead of Win32 SendInput. The display is a
+  [private X11 server](../x11/README.md). Two projections of its actual
+  framebuffer are shown in the Activity, on either side of the gesture.
+  ADB takes the screenshots and delivers the tap. The gate requires
+  ANDROID_WINDOW_OK, not merely a working X11 test or Windows screenshot.
+  The UI and audio use different classes in the same VST3 binary:
+  ProcessorWithUIController (41466D9B...) and Processor (6EE65CD1...).
 
 No claims about phone latency, stable real-time performance, arbitrary
 plug-ins, production packaging or simultaneous editing and playback.

@@ -19,8 +19,8 @@ jobs:
         run: |
           t="$ANDROID_HOME/build-tools/35.0.0"
           jar="$ANDROID_HOME/platforms/android-35/android.jar"
-          javac -source 8 -target 8 -bootclasspath "$jar" -d . Proof.java
-          java -cp "$t/lib/d8.jar" com.android.tools.r8.D8 --min-api 26 --lib "$jar" --output . dev/ayaoriqa/Proof.class
+          javac -source 8 -target 8 -bootclasspath "$jar:$t/core-lambda-stubs.jar" -d . Proof.java XDisplay.java
+          java -cp "$t/lib/d8.jar" com.android.tools.r8.D8 --min-api 26 --lib "$jar" --output . dev/ayaoriqa/*.class
           "$t/aapt" package -f -M AndroidManifest.xml -I "$jar" -F unsigned.apk
           zip -q unsigned.apk classes.dex
           "$t/aapt" dump badging unsigned.apk
@@ -117,7 +117,7 @@ jobs:
     if: "!contains(github.event.head_commit.message, '[editor only]')"
     needs: [build, workers]
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 65
+    timeout-minutes: 85
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -135,6 +135,12 @@ jobs:
         run: |
           curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" \
             https://api.github.com/repos/Nyan33/ayaori/actions/artifacts/16595062771/zip -o windows.zip
+      - name: Build X11 into private staging on this runner only
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          source experiments/x11/arm-tools.sh
+          AYAORI_X11_STAGE="$PWD/stage" bash experiments/x11/build-native.sh
       - name: Build signed APK on the ephemeral runner without publishing its contents
         shell: bash
         run: bash experiments/enforcing/stage.sh

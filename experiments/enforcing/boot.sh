@@ -25,7 +25,7 @@ echo "67ce4f576687b067d9b36668405b86b9749745d67d31037616aac12c49c63a65  emu.zip"
 unzip -qo emu.zip -d "$ANDROID_HOME"
 rm emu.zip
 sudo apt-get update -qq
-sudo apt-get install -y --no-install-recommends adb libpcre2-16-0 libpulse0 libnss3 libxkbcommon0 pulseaudio pulseaudio-utils
+sudo apt-get install -y --no-install-recommends adb libpcre2-16-0 libpulse0 libnss3 libxkbcommon0
 mkdir -p "$ANDROID_HOME/platform-tools" "$ANDROID_HOME/platforms"
 ln -s "$(command -v adb)" "$ANDROID_HOME/platform-tools/adb"
 # No repository or Actions credentials are supplied to the emulator process.
@@ -73,7 +73,7 @@ source experiments/live/capture.sh
 audio_setup
 adb start-server
 emulator -avd Proof -port 5576 -accel "$accel" -no-window -no-snapshot \
-    -no-boot-anim -no-metrics -gpu swiftshader_indirect -show-kernel "${extra[@]}" > emulator.log 2>&1 &
+    -audio wav -no-boot-anim -no-metrics -gpu swiftshader_indirect -show-kernel "${extra[@]}" > emulator.log 2>&1 &
 pid=$!
 cleanup() {
     cp emulator.log evidence/boot.log

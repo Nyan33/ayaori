@@ -268,7 +268,7 @@ int main(int argc, char** argv) try {
               << " clientX=" << clickAt.x << " clientY=" << clickAt.y << " desktopX="
               << desktop.x << " desktopY=" << desktop.y << " initial=" << before << '\n';
     if (!manual) click(window,clickAt);
-    const auto deadline = GetTickCount64() + (manual ? 120000 : 5000);
+    const auto deadline = GetTickCount64() + (manual ? 240000 : 5000);
     while (!s.handler->ended && GetTickCount64() < deadline) pump(40);
     const double after = s.controller->getParamNormalized(bypass);
     check(s.handler->ended && s.handler->last == after && after == 1. - before,
@@ -285,6 +285,7 @@ int main(int argc, char** argv) try {
     check(changedPixels >= 6,"checkbox pixels did not change");
     std::cout << "EDITOR_OK parameter=Bypass_Note_Expression id=" << bypass << " before=" << before
               << " after=" << after << " changedCheckboxPixels=" << changedPixels << '\n';
+    if (manual) pump(60000); // Hold the real window for the second Android capture.
     return 0;
 } catch (const std::exception& e) {
     std::cerr << "EDITOR_FAILED: " << e.what() << '\n';

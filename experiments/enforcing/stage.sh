@@ -60,6 +60,14 @@ for name,target in {'c:':'../drive_c','w:':'../../../../work','z:':'../../../..'
     (prefix/'dosdevices'/name).symlink_to(target)
 
 for f in ('stream.exe','editor.exe'): shutil.copyfile('workers/'+f,'guest/work/'+f)
+usr=Path('guest/usr')
+shutil.copytree('stage/guest',usr/'guestlibs')
+shutil.copyfile('stage/assets/aliases.tsv',usr/'aliases.tsv')
+with zipfile.ZipFile("stage/assets/x11-data.zip") as x:
+    for name in x.namelist():
+        if '..' in Path(name).parts or Path(name).is_absolute():
+            raise ValueError('bad X11 resource')
+        x.extract(name,usr)
 shutil.copytree('control/note-expression-synth.vst3','guest/work/note-expression-synth.vst3')
 PY
 (cd guest/work; sha256sum stream.exe editor.exe note-expression-synth.vst3/Contents/x86_64-win/note-expression-synth.vst3) | tee evidence/workers.sha256

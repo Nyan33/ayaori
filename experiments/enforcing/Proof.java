@@ -16,6 +16,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.zip.*;
 
 public final class Proof extends Activity implements Runnable {
+    private XDisplay display;
     private static final String TAG="AyaoriProof";
     private static void check(boolean ok,String msg) throws Exception {
         if(!ok) throw new IOException(msg);
@@ -196,11 +197,18 @@ public final class Proof extends Activity implements Runnable {
             }
             // Independent GUI probe. Only actual attach + input + repaint
             // counts as success. Failure must not hide audio measurements.
+            display.auth();
             File editorLog=new File(getFilesDir(),"editor.log");
             java.lang.Process editor=new ProcessBuilder("/system/bin/sh","-c",command,"proof",
-                owner,pid,box.getPath(),"editor").directory(root).redirectErrorStream(true)
+                owner,pid,box.getPath(),"editor",libs.getPath()).directory(root).redirectErrorStream(true)
                 .redirectOutput(editorLog).start();
-            boolean exited=editor.waitFor(600,TimeUnit.SECONDS);
+            boolean exited=false;
+            long deadline=android.os.SystemClock.elapsedRealtime()+1200000;
+            while(android.os.SystemClock.elapsedRealtime()<deadline) {
+                if(editor.waitFor(2,TimeUnit.SECONDS)) { exited=true;break; }
+                try { display.update(editorLog); }
+                catch(Exception e) { Log.e(TAG,"XWD error",e); break; }
+            }
             if(!exited) editor.destroyForcibly();
             Log.i(TAG,"EDITOR_EXIT="+(exited?Integer.toString(editor.exitValue()):"timeout"));
             if(editorLog.length()!=0) trace(editorLog,"GUI");
@@ -210,6 +218,7 @@ public final class Proof extends Activity implements Runnable {
     }
     @Override public void onCreate(Bundle b) {
         super.onCreate(b);
+        display=new XDisplay(this);
         if(b==null)new Thread(this).start();
     }
 }
