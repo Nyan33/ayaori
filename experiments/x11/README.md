@@ -25,6 +25,14 @@ The Android/Xvfb configuration uses libmd because Android's APK-native
 naming and unversioned NDK setup do not need a full OpenSSL build. All other
 libs retain the original installed ABI.
 
+The X server runs **only** as its Android app identity. Its private PID
+file uses an exclusive create, rejecting stale files and symlinks. The build
+requires read-only real/effective/saved UID and GID checks before the
+authorization file or any helper is opened. Every ID must equal the same
+non-privileged app ID. No system policy or credential changes are needed.
+See [Android 13 app policy](https://android.googlesource.com/platform/bionic/+/refs/heads/android13-release/libc/SECCOMP_BLOCKLIST_APP.TXT).
+The resulting ELF's imports are checked on each build.
+
 Output:
 - `stage/lib/arm64-v8a`: native APK libraries, server, xkbcomp, and probe.
 - `stage/guest`: Bionic x86_64 X11 and FreeType/Fontconfig libraries plus exact
