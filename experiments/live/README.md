@@ -31,5 +31,10 @@ checks apply only to the baseline branch.
   The UI and audio use different classes in the same VST3 binary:
   ProcessorWithUIController (41466D9B...) and Processor (6EE65CD1...).
 
+For Android GUI diagnosis include `[android gui]` in the head commit message.
+This starts the same APK with `--ez guiOnly true` and disables audio in
+the AVD. The Windows worker reference still runs. This mode checks
+the GUI, not Android playback. Push without that tag for both gates.
+
 No claims about phone latency, stable real-time performance, arbitrary
 plug-ins, production packaging or simultaneous editing and playback.

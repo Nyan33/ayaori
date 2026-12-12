@@ -21,7 +21,7 @@ static void pause_ms(long ms) {
     nanosleep(&time,NULL);
 }
 static Display* connect_display(void) {
-    for (int i=0;i<60;++i) {
+    for (int i=0;i<360;++i) {
         Display* d = XOpenDisplay(NULL);
         if(d) return d;
         pause_ms(250);

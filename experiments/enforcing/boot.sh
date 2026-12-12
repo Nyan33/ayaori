@@ -70,10 +70,16 @@ fi
 cat evidence/accel.log
 echo "acceleration=$accel"
 source experiments/live/capture.sh
-audio_setup
+if [[ ${GUI_ONLY:-false} == true ]]; then
+    echo 'Android editor only. Audio and output analysis are not part of this run.'
+    audio_args=(-no-audio)
+else
+    audio_setup
+    audio_args=(-audio wav)
+fi
 adb start-server
 emulator -avd Proof -port 5576 -accel "$accel" -no-window -no-snapshot \
-    -audio wav -no-boot-anim -no-metrics -gpu swiftshader_indirect -show-kernel "${extra[@]}" > emulator.log 2>&1 &
+    "${audio_args[@]}" -no-boot-anim -no-metrics -gpu swiftshader_indirect -show-kernel "${extra[@]}" > emulator.log 2>&1 &
 pid=$!
 cleanup() {
     cp emulator.log evidence/boot.log
@@ -104,6 +110,10 @@ done
 test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
 test "$(adb shell getprop ro.product.cpu.abi | tr -d '\r')" = arm64-v8a
 test "$(adb shell getenforce | tr -d '\r')" = Enforcing
+if [[ ${GUI_ONLY:-false} == true ]]; then
+    bash experiments/enforcing/replay.sh
+    exit 0
+fi
 audio_begin
 replay_status=0
 bash experiments/enforcing/replay.sh || replay_status=$?

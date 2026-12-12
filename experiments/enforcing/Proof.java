@@ -182,18 +182,22 @@ public final class Proof extends Activity implements Runnable {
             }
             String command=new String(cmd.toByteArray(),StandardCharsets.UTF_8);
             String owner=Integer.toString(uid),pid=Integer.toString(Process.myPid());
-            java.lang.Process child=new ProcessBuilder("/system/bin/sh","-c",command,"proof",
-                owner,pid,box.getPath(),"stream").directory(root).redirectError(log).start();
             Exception soundError=null;
-            try {
-                play(child);
-                check(child.waitFor(90,TimeUnit.SECONDS) && child.exitValue()==0,"audio worker exit");
-            } catch(Exception failure) {
-                soundError=failure;
-                Log.e(TAG,"AUDIO_FAILED "+failure,failure);
-            } finally {
-                if(child.isAlive()) child.destroyForcibly();
-                if(log.length()!=0) trace(log,"TRACE");
+            if(getIntent().getBooleanExtra("guiOnly",false)) {
+                Log.i(TAG,"GUI_ONLY audio not tested");
+            } else {
+                java.lang.Process child=new ProcessBuilder("/system/bin/sh","-c",command,"proof",
+                    owner,pid,box.getPath(),"stream").directory(root).redirectError(log).start();
+                try {
+                    play(child);
+                    check(child.waitFor(90,TimeUnit.SECONDS) && child.exitValue()==0,"audio worker exit");
+                } catch(Exception failure) {
+                    soundError=failure;
+                    Log.e(TAG,"AUDIO_FAILED "+failure,failure);
+                } finally {
+                    if(child.isAlive()) child.destroyForcibly();
+                    if(log.length()!=0) trace(log,"TRACE");
+                }
             }
             // Independent GUI probe. Only actual attach + input + repaint
             // counts as success. Failure must not hide audio measurements.

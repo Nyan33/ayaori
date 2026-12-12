@@ -77,7 +77,9 @@ done
 check_user
 adb shell dumpsys package dev.ayaoriqa | grep -E 'userId=|targetSdk=|versionCode=' | tee evidence/package.log
 grep -F 'targetSdk=35' evidence/package.log
-adb shell am start -W -n dev.ayaoriqa/.Proof
+args=()
+if [[ ${GUI_ONLY:-false} == true ]]; then args=(--ez guiOnly true); fi
+adb shell am start -W -n dev.ayaoriqa/.Proof "${args[@]}"
 tapped=0
 captured=0
 for _ in $(seq 1 1050); do
@@ -119,15 +121,23 @@ for label,name in [('GUI','editor'),('TRACE','app')]:
     Path('evidence/'+name+'.log').write_bytes(data)
 PY
 tail -35 evidence/editor.log || true
-tail -45 evidence/app.log
 grep -F TEST_OK evidence/launch.log
-grep -F 'box PID=' evidence/app.log
-grep -F 'SELinux context: u:r:untrusted_app:' evidence/app.log
-while IFS= read -r line; do grep -Fx "$line" evidence/app.log; done < evidence/workers.sha256
-grep -F 'IAudioProcessor ready, realtime F32 stereo 48000 Hz' evidence/app.log
-grep -F 'STREAM_END batches=48 process=768 events=4' evidence/app.log
-grep -F 'TRACK_END played=' evidence/launch.log | grep -F "sha256=$(tr -d '\r\n' < workers/stream.sha256)"
-echo "STREAM_AND_TRACK_OK"
+if [[ ${GUI_ONLY:-false} == true ]]; then
+    grep -F 'GUI_ONLY audio not tested' evidence/launch.log
+    ! grep -Fq 'TRACK_READY' evidence/launch.log || exit 1
+else
+    tail -45 evidence/app.log
+    grep -F 'box PID=' evidence/app.log
+    grep -F 'SELinux context: u:r:untrusted_app:' evidence/app.log
+    while IFS= read -r line; do grep -Fx "$line" evidence/app.log; done < evidence/workers.sha256
+    grep -F 'IAudioProcessor ready, realtime F32 stereo 48000 Hz' evidence/app.log
+    grep -F 'STREAM_END batches=48 process=768 events=4' evidence/app.log
+    grep -F 'TRACK_END played=' evidence/launch.log | grep -F "sha256=$(tr -d '\r\n' < workers/stream.sha256)"
+    echo "STREAM_AND_TRACK_OK"
+fi
+grep -F 'box PID=' evidence/editor.log
+grep -F 'SELinux context: u:r:untrusted_app:' evidence/editor.log
+while IFS= read -r line; do grep -Fx "$line" evidence/editor.log; done < evidence/workers.sha256
 test "$tapped:$captured" = 1:1
 grep -F 'TAP_SENT x=' evidence/launch.log
 grep -F 'EDITOR_EXIT=0' evidence/launch.log

@@ -17,6 +17,37 @@ find xtrans-include -name '*.c' -exec sed -i "s|$depPrefix|$target|g" {} +
 # Select private directories. Preserve all stock privilege checks and
 # use Android's installed system shell when Xvfb invokes xkbcomp.
 sed -i "s|^#define LOCK_DIR \"/tmp\"|#define LOCK_DIR \"$target/tmp\"|;s|execl(\"/bin/sh\"|execl(\"/system/bin/sh\"|g"     "src-xvfb/$source/os/utils.c"
+# Android untrusted_app cannot hard-link app_data_file, even in this
+# application's private directory. Use an atomic, fail-closed PID lock:
+# reject all pre-existing entries, even stale ones. Never follow symlinks
+# or remove someone else's lock. Upstream UnlockServer handles normal exit.
+python3 - "src-xvfb/$source/os/utils.c" <<'PY'
+from pathlib import Path
+import sys
+p=Path(sys.argv[1])
+s=p.read_text()
+if '/* Ayaori: private PID lock */' not in s:
+    a=s.index('    char tmp[PATH_MAX], pid_str[12];')
+    b=s.index('    StillLocking = FALSE;',a)
+    assert 'link(tmp, LockFile)' in s[a:b]
+    p.write_text(s[:a]+r"""
+    /* Ayaori: private PID lock */
+    char pid_str[12];
+    int lfd, n;
+    if (nolock || NoListenAll)
+        return;
+    StillLocking = TRUE;
+    n = snprintf(LockFile, sizeof(LockFile), LOCK_DIR LOCK_PREFIX "%d" LOCK_SUFFIX, atoi(display));
+    if (n < 0 || (size_t)n >= sizeof(LockFile))
+        FatalError("Invalid private display lock path\n");
+    lfd = open(LockFile, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (lfd < 0)
+        FatalError("Cannot acquire private display lock: %s\n", strerror(errno));
+    if (snprintf(pid_str, sizeof(pid_str), "%10lu\n", (unsigned long)getpid()) != 11 ||
+        write(lfd, pid_str, 11) != 11 || close(lfd) != 0)
+        FatalError("Could not write private display lock\n");
+"""+s[b:])
+PY
 # Bionic provides pthread in libc, not libpthread. The distro .la metadata
 # requests the Linux compatibility linker alias; omit it in this NDK build.
 sed -i "s/ -lpthread//g" "$android$depPrefix/lib/libxshmfence.la"
