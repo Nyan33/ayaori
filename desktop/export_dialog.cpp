@@ -197,7 +197,7 @@ void Window::exportFile(){
     });
     connect(buttons,&QDialogButtonBox::rejected,&d,&QDialog::reject);
     d.setMinimumWidth(435);
-    if(d.exec()==QDialog::Accepted)status->setText("Exported "+target);
+    if(d.exec()==QDialog::Accepted)status->setText("Exported "+QFileInfo(target).fileName());
     // Keep progress state alive even if the application is being torn down.
     if(d.running){d.progress.cancel.store(true);watcher.waitForFinished();}
 }

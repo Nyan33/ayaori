@@ -116,6 +116,10 @@ Plan compile(const Song&, int rate = Rate);
 // Independent absolute-position rendering; no residual voices after seek/stop.
 // The caller supplies 2 * frames interleaved floats, and owns the immutable plan.
 void render(const Plan&, int position, int frames, float* stereo, bool loop = false) noexcept;
+// Optional caller-owned stereo bus buffers expose the exact samples summed
+// for playback. No second synth pass; null taps cost no buffer space.
+#define AYAORI_HAS_RENDER_BUSES 1
+void renderBuses(const Plan&,int position,int frames,float* stereo,std::array<float*,3> taps,bool loop=false) noexcept;
 void renderTrack(const Plan&, int track, int position, int frames, float* stereo) noexcept;
 void audition(const Plan&, int track, int pitch, int velocity, int age, int frames, float* stereo) noexcept;
 void audition(int track, int pitch, int velocity, int age, int frames, float* stereo) noexcept;

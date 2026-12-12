@@ -124,7 +124,7 @@ Plan compile(const Song& s, int rate) {
 // Each tone is a closed-form function of its age. Rendering the intersection
 // [first,end) cannot accumulate phase drift, even across arbitrary partitions.
 static void mix(const Tone& n, int pos, int count, float* out, int rate, const GainMap* gain=nullptr,
-                const SampleSlot* instrument=nullptr, int balance=50) noexcept {
+                const SampleSlot* instrument=nullptr, int balance=50, float* tap=nullptr) noexcept {
     float left=std::min(1.f,(100-balance)/50.f),right=std::min(1.f,balance/50.f);
     const int first = std::max(pos, n.first), end = std::min(pos + count, n.end);
     const double inv = 1.0 / rate;
@@ -163,28 +163,37 @@ static void mix(const Tone& n, int pos, int count, float* out, int rate, const G
             if (i >= segment[1].first) ++segment; // One sentinel at song end.
             scale = segment->gain + (i-segment->first)*segment->slope;
         }
+        float l,r;
         if(sample){
             float value=scale*float(n.level*std::min(1.,(n.end-i)*inv*200));
-            out[2*(i-pos)]+=sample->at(age*ratio,0)*value*left;
-            out[2*(i-pos)+1]+=sample->at(age*ratio,1)*value*right;
+            l=sample->at(age*ratio,0)*value*left;
+            r=sample->at(age*ratio,1)*value*right;
         }else{
             float value=float(x*envelope*n.level)*scale;
-            out[2*(i-pos)]+=value*(n.track==2?.82f:1.f)*left;
-            out[2*(i-pos)+1]+=value*(n.track==1?.92f:1.f)*right;
+            l=value*(n.track==2?.82f:1.f)*left;
+            r=value*(n.track==1?.92f:1.f)*right;
         }
+        out[2*(i-pos)]+=l;out[2*(i-pos)+1]+=r;
+        if(tap){tap[2*(i-pos)]+=l;tap[2*(i-pos)+1]+=r;}
     }
 }
 void render(const Plan& p, int pos, int frames, float* out, bool loop) noexcept {
+    renderBuses(p,pos,frames,out,{},loop);
+}
+void renderBuses(const Plan& p,int pos,int frames,float* out,std::array<float*,3> taps,bool loop) noexcept {
+    if(frames<=0)return;
     std::fill_n(out, 2 * frames, 0.f);
+    for(auto tap:taps)if(tap)std::fill_n(tap,2*frames,0.f);
     if (pos < 0 || p.frames <= 0) return;
     if (loop) pos %= p.frames;
     while (frames > 0 && pos < p.frames) {
         int count = std::min(p.frames - pos, frames);
         for (auto& n : p.tones)
-            if (n.first < pos + count && n.end > pos) mix(n,pos,count,out,p.rate,&p.gains[n.track],&p.samples[n.track],p.balance[n.track]);
+            if (n.first < pos + count && n.end > pos) mix(n,pos,count,out,p.rate,&p.gains[n.track],&p.samples[n.track],p.balance[n.track],taps[n.track]);
         if(p.master!=100)for(int i=0;i<2*count;++i)out[i]*=p.master*.01f;
         if (!loop) break;
         pos = 0; out += count * 2; frames -= count;
+        for(auto& tap:taps)if(tap)tap+=2*count;
     }
 }
 void renderTrack(const Plan& p,int track,int pos,int frames,float* out) noexcept {

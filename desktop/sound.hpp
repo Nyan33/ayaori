@@ -2,6 +2,7 @@
 #pragma once
 #include "engine.hpp"
 #include "samples.hpp"
+#include "monitor.hpp"
 #include <QIODevice>
 #include <QAudioSink>
 #include <atomic>
@@ -49,6 +50,7 @@ class Sound final : public QIODevice {
     qint64 readData(char*,qint64) override;
     qint64 writeData(const char*,qint64) override{return -1;}
 public:
+    Monitor monitor;
     explicit Sound(bool test);
     ~Sound() override;
     bool isSequential() const override{return true;}

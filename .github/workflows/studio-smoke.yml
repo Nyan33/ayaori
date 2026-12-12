@@ -48,8 +48,13 @@ jobs:
           $windows = Get-ChildItem "$env:SDK/plugins/multimedia/*windows*.dll" | Where-Object { !$_.Name.EndsWith("d.dll") } | Select-Object -First 1
           if (!$windows) { throw 'Qt native Windows media backend not found' }
           Copy-Item $windows.FullName $multimedia.FullName
-          windeployqt --release --no-plugins --no-translations --no-opengl-sw --no-compiler-runtime --no-system-d3d-compiler --dir $dest $exe $windows.FullName
+          # Qt 6.8's helper copies FFmpeg even with --no-plugins. Discover
+          # dependencies in a separate folder and package only the Qt DLLs.
+          $runtime = (New-Item -ItemType Directory -Force runtime).FullName
+          windeployqt --release --no-patchqt --no-plugins --no-translations --no-opengl-sw --no-compiler-runtime --no-system-d3d-compiler --dir $runtime $exe $windows.FullName
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item "$runtime/Qt6*.dll" $dest
+          Set-Content -Path "$dest/qt.conf" -Encoding ascii -Value '[Paths]','Prefix=.','Plugins=.'
           if (Test-Path "$dest/avcodec*.dll") { throw 'Unexpected codec distribution' }
           $licenses = New-Item -ItemType Directory -Force "$dest/LICENSES"
           Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/qt/qtbase/v6.8.3/LICENSES/LGPL-3.0-only.txt' -OutFile "$($licenses.FullName)/LGPL-3.0-only.txt"
@@ -67,7 +72,7 @@ jobs:
           $process = Start-Process -FilePath "$folder/AyaoriStudio.exe" -ArgumentList '--smoke proof' -WorkingDirectory $PWD -PassThru
           if (!$process.WaitForExit(90000)) { $process.Kill(); throw 'Desktop smoke timeout' }
           if ($process.ExitCode) { throw "Desktop smoke exited $($process.ExitCode)" }
-          foreach ($item in 'night.mid','night.ayaori','patterns.png','preferences.png','export-stems.png','export-midi.png','piano.png') {
+          foreach ($item in 'night.mid','night.ayaori','patterns.png','preferences.png','mixer.png','mixer-compact.png','export-stems.png','export-midi.png','piano.png') {
             if ((Get-Item "$proof/$item").Length -lt 64) { throw "Missing proof: $item" }
           }
       - name: Keep the verified test folder

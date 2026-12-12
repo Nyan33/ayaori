@@ -152,7 +152,7 @@ void Window::buildMenus() {
     for(auto key:{Qt::Key_Space,Qt::Key_Home,Qt::Key_Escape}){
         auto s=new QShortcut(QKeySequence(key),this);
         connect(s,&QShortcut::activated,this,[this,key]{
-            if(key==Qt::Key_Escape){if(roll->drag)roll->cancel();else changeView(View::Arrange);}
+            if(key==Qt::Key_Escape){if(mixer->cancelGesture())return;if(roll->drag)roll->cancel();else changeView(View::Arrange);}
             if(key==Qt::Key_Home)seek(0);
             if(key==Qt::Key_Space)togglePlay();
         });
@@ -249,6 +249,7 @@ void Window::toggleBrowser(){
     browser->setVisible(show);browseButton->setChecked(show);
 }
 void Window::changeView(View v) {
+    if(mode==View::Mixer)mixer->cancelGesture();
     roll->cancel();roll->activeSlide=-1;lanes->draft.reset();arrange->resizeTrack=-1;mode=v;
     browser->setVisible(browserOpen[int(v)]);browseButton->setChecked(browserOpen[int(v)]);
     split->setVisible(v==View::Arrange||v==View::Piano);
@@ -261,7 +262,7 @@ void Window::changeView(View v) {
         "Drag clip edge    Loop        •        Double-click    Piano roll        •        Right-click ruler    Time signature",
         "Right-click ruler    Set loop end        •        B / V / E    Tools        •        Ctrl-drag    Copy        •        Drag note edge    Resize",
         "Click + to create an automation clip        •        Double-click a clip to edit points",
-        "Right-click gain or mute for automation        •        F9    Return to arrangement"
+        "Click channel name    Inspect        •        Right-click gain or mute    Automation        •        Shift-drag    Fine        •        Double-click    Reset"
     };
     status->setText(hints[int(v)]);sync();if(roll->isVisible())roll->setFocus();else setFocus();
 }
@@ -351,6 +352,7 @@ void Window::edit(const std::function<void()>& operation){
     Song before=song;operation();commit(before);
 }
 void Window::undo(bool redo){
+    if(mixer->cancelGesture())return;
     roll->cancel();roll->activeSlide=-1;lanes->draft.reset();arrange->resizeTrack=-1;if(redo?history.redo():history.undo())publish();
 }
 void Window::duplicate(){
@@ -380,7 +382,7 @@ bool Window::save(bool choose) {
 bool Window::saveAs(const QString& path) {
     try{saveSong(song,pathOf(path));}
     catch(const std::exception& e){error(QString::fromUtf8(e.what()));return false;}
-    file=path;saved=song;sync();status->setText("Saved "+file);return true;
+    file=path;saved=song;sync();status->setText("Saved "+QFileInfo(file).fileName());return true;
 }
 bool Window::discard(){
     if(saved==song || testing)return true;
@@ -389,6 +391,7 @@ bool Window::discard(){
     return result==QMessageBox::Discard || (result==QMessageBox::Save && save());
 }
 void Window::load(Song content,QString path){
+    mixer->cancelGesture();mixer->reset();
     roll->cancel();sound.stop();history=History{};saved=song=std::move(content);file=path;
     roll->activeSlide=roll->selected=-1;track=2;slot=0;publish(false);
 }

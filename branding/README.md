@@ -20,3 +20,19 @@ multi-frame ICO and desktop PNGs, as well as a size proof next to the
 render. Sizes from 16 through 32 px have a slightly thicker warm rim to
 separate the icon from dark taskbars. Desktop builds use the baked files,
 so neither Blender nor ImageMagick is required to build the application.
+
+## Bridge
+
+The mixer cap is its own editable model. The finger cups and grip cuts are
+mesh profiles. A continuous amber insert remains centred over the rail's
+value at any size. The console uses the orthographic, transparent photo, not
+a 3D renderer on the audio thread. The encoder comes from [KNOB.md](../KNOB.md).
+
+```sh
+blender -b -t 4 -P branding/make_fader.py -- /tmp/ayaori-console
+cp /tmp/ayaori-console/fader.png branding/fader.png
+```
+
+Blender saves the full-size product shot and editable scene next to the
+128 × 192 px runtime image. Add `proof` to the Blender command for a
+lower-sample review render only.

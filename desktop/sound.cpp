@@ -55,6 +55,18 @@ void Sound::pull(float* out,int frames) noexcept {
     if(pos<0) pos=cursor.load();
     if(plan && running.load()){
         bool looping=repeat.load();
+        int focus=monitor.focus.load(std::memory_order_relaxed);
+#ifdef AYAORI_HAS_RENDER_BUSES
+        if(focus>=0){
+            float stems[3][Monitor::Block*2];
+            std::array<float*,3> taps{stems[0],stems[1],stems[2]};
+            for(int offset=0;offset<frames;offset+=Monitor::Block){
+                int n=std::min(Monitor::Block,frames-offset);
+                renderBuses(*plan,pos+offset,n,out+offset*2,taps,looping);
+                monitor.push(focus,{stems[0],stems[1],stems[2],out+offset*2},n);
+            }
+        }else
+#endif
         render(*plan,pos,frames,out,looping);
         pos+=frames;
         if(pos>=plan->frames){

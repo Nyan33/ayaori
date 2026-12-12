@@ -8,6 +8,7 @@
 #include <QFile>
 #include <QDialog>
 #include <QLineEdit>
+#include <QSlider>
 #include <QPainter>
 #include <QDialogButtonBox>
 #include <QCheckBox>
@@ -46,6 +47,10 @@ static void key(QWidget& w,int k,Qt::KeyboardModifiers m=Qt::NoModifier) {
 int smoke(const QString& dir) {
     CHECK(!dir.isEmpty()&&QDir().mkpath(dir));
     CHECK(!QApplication::windowIcon().pixmap(32,32).isNull());
+    CHECK(QImage(":/console/ayaori-knob.png").size()==QSize(1024,1024));
+    QImage fader(":/console/branding/fader.png");
+    CHECK(fader.size()==QSize(128,192) && fader.hasAlphaChannel() && fader.pixelColor(0,0).alpha()==0);
+    CHECK(fader.pixelColor(64,96).red()>200 && fader.pixelColor(64,96).blue()<210);
     QTemporaryDir isolated;
     CHECK(isolated.isValid());
     const QString prefsPath=isolated.filePath("local/preferences.json");
@@ -156,6 +161,53 @@ int smoke(const QString& dir) {
     key(w,Qt::Key_F7);CHECK(w.mode==View::Piano && capture("piano"));
     key(w,Qt::Key_F8);CHECK(w.mode==View::Automation&&w.lanes->isVisible());
     key(w,Qt::Key_F9);CHECK(w.mode==View::Mixer&&w.mixer->isVisible()&& !w.roll->isVisible());
+    auto gain=w.findChild<QSlider*>("gain0");
+    auto balance=w.findChild<QSlider*>("balance2");
+    auto master=w.findChild<QSlider*>("gain3");
+    CHECK(gain&&balance&&master&&gain->isVisible()&&master->isVisible());
+    CHECK(w.sound.monitor.focus==3 && w.mixer->selectedBus()==3);
+    auto centre=[](QWidget* x){return x->rect().center();};
+    auto railAt=[](QWidget* x,int amount){return QPoint(x->width()/2,x->height()*amount/100);};
+    drag(gain,railAt(gain,20),railAt(gain,34));
+    CHECK(w.song.tracks[0].gain<changed.tracks[0].gain && w.song.tracks[0].gain>0);
+    auto quieter=w.song;
+    w.undo();CHECK(w.song==changed);w.undo(true);CHECK(w.song==quieter);
+    drag(balance,centre(balance),centre(balance)-QPoint(0,29));
+    CHECK(w.song.tracks[2].balance>50 && w.song.tracks[2].balance<100);
+    auto wider=w.song;
+    sendMouse(master,railAt(master,13),QEvent::MouseButtonPress);
+    sendMouse(master,railAt(master,42),QEvent::MouseMove);
+    CHECK(w.song==wider);
+    key(w,Qt::Key_Escape);CHECK(w.mode==View::Mixer && w.song==wider && master->value()==100);
+    sendMouse(master,railAt(master,42),QEvent::MouseButtonRelease);
+    drag(master,railAt(master,6),railAt(master,15));
+    CHECK(w.song.master>0 && w.song.master<100 && w.song.tracks[2].balance==wider.tracks[2].balance);
+    auto mixed=w.song;
+    CHECK(w.saveAs(isolated.filePath("studio-mix.ayaori")));
+    CHECK(readSong(pathOf(w.file))==mixed);
+    auto silence=w.findChild<QPushButton*>("mute1");CHECK(silence);
+    silence->click();CHECK(w.song.tracks[1].mute);w.undo();CHECK(w.song==mixed);
+    w.sound.stop();w.sound.collect();w.sound.pull(audio.data(),512);w.sound.collect();
+    w.seek(8*PPQ-PPQ/3);CHECK(w.sound.start());
+    for(int i=0;i<21;++i){
+        w.sound.pull(audio.data(),512);if(i%3==2)w.refresh();
+    }
+    w.refresh();
+    for(int i=0;i<4;i++)CHECK(w.mixer->peak(i,0)>0 && w.mixer->peak(i,1)>0);
+    CHECK(capture("mixer"));
+    w.resize(860,548);QApplication::processEvents();
+    CHECK(gain->isVisible() && master->isVisible() && !w.findChild<QComboBox*>("monitorBus")->isVisible());
+    CHECK(capture("mixer-compact"));
+    auto selected=w.findChild<QPushButton*>("bus1");CHECK(selected);
+    selected->click();CHECK(w.mixer->selectedBus()==1 && w.sound.monitor.focus==1);
+    CHECK(!gain->isVisible() && w.findChild<QComboBox*>("monitorBus")->isVisible());
+    w.resize(1440,900);QApplication::processEvents();CHECK(gain->isVisible());
+    auto hold=w.findChild<QCheckBox*>("holdAnalyzer");
+    CHECK(hold);hold->click();CHECK(hold->isChecked());
+    w.stop();auto reset=w.findChild<QPushButton*>("resetPeaks");CHECK(reset);reset->click();
+    CHECK(w.mixer->peak(3,0)==0 && w.mixer->peak(3,1)==0);
+    w.undo();CHECK(w.song==wider);w.undo();CHECK(w.song==quieter);w.undo();CHECK(w.song==changed);
+    w.activateWindow();w.setFocus();QApplication::processEvents();
     key(w,Qt::Key_Escape);CHECK(w.mode==View::Arrange);
     for(auto button:w.findChildren<QToolButton*>())if(dynamic_cast<Button*>(button))CHECK(!button->accessibleName().isEmpty());
     auto meterEdit=[&](bool start,int n,int d){

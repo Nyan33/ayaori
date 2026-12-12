@@ -108,8 +108,15 @@ struct Lanes:Pane {
 struct Mixer:Pane {
     explicit Mixer(Window&);
     void sync() override;
-    class QSliderType;
-    std::array<QSliderType*,3> faders;
+    struct Surface;
+    Surface* surface;
+    void reset();
+    bool cancelGesture();
+    int selectedBus() const;
+    float peak(int bus,int channel) const;
+    void resizeEvent(QResizeEvent*) override;
+    void hideEvent(QHideEvent*) override;
+    void showEvent(QShowEvent*) override;
 };
 struct Window final:QWidget {
     explicit Window(bool test=false,QString settingsFile={},QString folder={});

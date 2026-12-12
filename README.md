@@ -30,7 +30,14 @@ or deploy the runtime with `windeployqt`. Neither requires Blender at runtime.
   edge to repeat rather than stretch. **Ctrl+D** makes an independent copy.
 - **Project settings** changes the initial meter. Right-click the arrangement
   ruler for a marker. **F8** opens automation, double-click for detailed
-  point values. **F9** opens the separate mixer. **Ctrl+,** opens preferences.
+  point values. **Ctrl+,** opens preferences.
+- **F9** opens the separate mixer. Drag a rotary balance control vertically
+  or ride a channel/master fader. Shift-drag for precision, Esc cancels,
+  double-click resets. The original 0–100 linear gain is displayed in dB.
+  Right-click a channel gain or mute to create/edit automation. Click a bus
+  name to inspect its actual waveform, peak/RMS and spectrum. At compact
+  widths this replaces the strips until **Channels** is pressed.
+  The display drops analysis snapshots if it falls behind, never audio.
 - **File → Export audio or MIDI** (**Ctrl+Shift+R**) renders an arrangement,
   a placement's time span, or an inclusive range of bars. See
   [interchange and stem routing](desktop/EXPORT.md).

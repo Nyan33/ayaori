@@ -1,12 +1,16 @@
 find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Multimedia Concurrent)
 add_executable(AyaoriStudio WIN32
-    main.cpp window.cpp export_dialog.cpp slides.cpp cursors.cpp signature.cpp browser.cpp preferences.cpp controls.cpp arrangement.cpp roll.cpp lanes.cpp mixer.cpp sound.cpp smoke.cpp)
+    main.cpp window.cpp export_dialog.cpp slides.cpp cursors.cpp signature.cpp browser.cpp preferences.cpp controls.cpp arrangement.cpp roll.cpp lanes.cpp mixer.cpp console.cpp analyzer.cpp sound.cpp smoke.cpp)
 target_include_directories(AyaoriStudio PRIVATE .. ../branding)
 qt_add_resources(AyaoriStudio studio_icons
     PREFIX "/studio" BASE "${CMAKE_CURRENT_SOURCE_DIR}/../branding"
     FILES "${CMAKE_CURRENT_SOURCE_DIR}/../branding/ayaori.png"
           "${CMAKE_CURRENT_SOURCE_DIR}/../branding/ayaori-16.png"
           "${CMAKE_CURRENT_SOURCE_DIR}/../branding/ayaori-32.png")
+qt_add_resources(AyaoriStudio console_art
+    PREFIX "/console" BASE "${CMAKE_CURRENT_SOURCE_DIR}/.."
+    FILES "${CMAKE_CURRENT_SOURCE_DIR}/../ayaori-knob.png"
+          "${CMAKE_CURRENT_SOURCE_DIR}/../branding/fader.png")
 if(WIN32)
     target_sources(AyaoriStudio PRIVATE ../branding/ayaori.rc)
 endif()
