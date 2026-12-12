@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "controls.hpp"
+#include "cursors.hpp"
 #include "sound.hpp"
 #include "preferences.hpp"
 #include "project.hpp"
@@ -26,7 +27,10 @@ struct Arrangement:Pane {
     using Pane::Pane;
     void dragEnterEvent(QDragEnterEvent*) override;
     void dropEvent(QDropEvent*) override;
+    int resizeTrack=-1,resizeSlot=0,resizeLength=0;
     int left() const;
+    int tickAt(int x) const;
+    void mouseReleaseEvent(QMouseEvent*) override;
     QRect cell(int track,int slot) const;
     void paintEvent(QPaintEvent*) override;
     void mousePressEvent(QMouseEvent*) override;
@@ -38,18 +42,54 @@ struct Roll:Pane {
     static constexpr int rows=25;
     int bases[3]={25,29,49};
     int selected=-1,velocity=96,length=4,step=1;
-    bool seeking=false;
-    bool ghost=true,erase=false;
+    enum Tool {Select,Draw,Erase,Glide};
+    enum class Action {Move,Draw,Erase,Trim,Velocity,Copy,Slide};
+    struct Drag {
+        Action action;
+        Clip original,draft;
+        int track,slot,nextId;
+        Note anchor;
+        QPoint press;
+    };
+    Tool tool=Draw;
+    Pointer hover=Pointer::Count;
+    std::optional<Drag> drag;
+    std::optional<Note> copied;
+    bool seeking=false,ghost=true;
+    int sourcePreview=-1;
+    int sourceAt(QPoint) const;
+    int localTime() const;
+    int pitchAt(QPoint) const;
+    int hit(QPoint,bool velocity=false) const;
+    void changeTool(Tool);
+    void updatePointer(QPoint);
+    void cancel();
+    void changeSelected(int deltaTick,int deltaPitch);
+    void copySelected(bool cut);
+    void paste();
     QRect gridRect() const;
     QRect noteRect(const Note&) const;
     void paintEvent(QPaintEvent*) override;
     void mousePressEvent(QMouseEvent*) override;
     void wheelEvent(QWheelEvent*) override;
+    void mouseReleaseEvent(QMouseEvent*) override;
+    void keyPressEvent(QKeyEvent*) override;
     void mouseMoveEvent(QMouseEvent*) override;
     void removeSelected();
+#ifdef AYAORI_HAS_NOTE_SLIDES
+    bool canGlide() const;
+    void paintSlides(QPainter&,const Clip&);
+    bool startSlide(QPoint,bool remove);
+    void updateSlide(QPoint);
+#endif
 };
 struct Lanes:Pane {
     using Pane::Pane;
+    std::optional<Automation> draft;
+    int lane=-1,point=-1;
+    QPointF keyPoint(int lane,Key key) const;
+    void mouseMoveEvent(QMouseEvent*) override;
+    void mouseReleaseEvent(QMouseEvent*) override;
     void paintEvent(QPaintEvent*) override;
     void mouseDoubleClickEvent(QMouseEvent*) override;
     void mousePressEvent(QMouseEvent*) override;
@@ -82,8 +122,11 @@ struct Window final:QWidget {
     QMenuBar* menus;
     QMenu *fileMenu,*editMenu,*projectMenu,*viewMenu;
     QHBoxLayout *transport,*tools;
-    Button *play,*loop,*expand,*pencil,*rubber,*ghost,*undoButton,*redoButton,*copy;
+    Button *play,*loop,*expand,*selectTool,*pencil,*rubber,*ghost,*undoButton,*redoButton,*copy;
     Button* views[4];
+#ifdef AYAORI_HAS_NOTE_SLIDES
+    Button* slide;
+#endif
     QSpinBox* tempo;
     QComboBox *clips,*gridSnap;
     QLabel *time,*elapsed,*status=nullptr,*values;
@@ -134,4 +177,7 @@ std::filesystem::path pathOf(const QString&);
 void ruler(QPainter&,QRect,int first,int length,const Meter&);
 void cursorLine(QPainter&,QRect,int first,int length,int tick);
 int smoke(const QString& dir);
+#ifdef AYAORI_HAS_NOTE_SLIDES
+int slidesSmoke(const QString& dir);
+#endif
 }

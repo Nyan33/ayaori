@@ -9,6 +9,9 @@ int main(int argc,char** argv){
     app.setApplicationName("Ayaori Studio");
     ui::style();
     auto args=app.arguments();
+#ifdef AYAORI_HAS_NOTE_SLIDES
+    if(args.value(1)=="--smoke-slides")return ui::slidesSmoke(args.value(2));
+#endif
     if(args.value(1)=="--smoke")return ui::smoke(args.value(2));
     ui::Window w;
     if(!args.value(1).isEmpty())w.openFile(args.value(1));

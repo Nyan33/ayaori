@@ -104,6 +104,7 @@ void glyph(QPainter& p,G g,QRectF r,QColor c) {
     case G::Export:path({{2,12},{2,17},{18,17},{18,12}});stroke(10,2,10,13);path({{6,6},{10,2},{14,6}});break;
     case G::Save:path({{3,3},{14,3},{17,6},{17,17},{3,17},{3,3}});rect(7,3,6,5);rect(6,11,8,6);break;
     case G::Star:path({{10,2},{12.3,7},{18,8},{14,12},{15,18},{10,15},{5,18},{6,12},{2,8},{7.7,7},{10,2}});break;
+    case G::Glide:rect(2,13,9,3);path({{6,13},{14,5},{18,5},{18,9},{14,5}});break;
     case G::Count:break;
     }
     p.restore();

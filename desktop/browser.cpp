@@ -275,6 +275,12 @@ void Browser::choose(const QModelIndex& idx){
 }
 void Browser::attach(int track){
     if(!sample || track<0 || track>=3)return;
+#ifdef AYAORI_HAS_NOTE_SLIDES
+    for(auto& c:w.song.tracks[track].clips)for(auto& n:c.notes)if(!n.slides.empty()){
+        w.status->setText("This instrument contains per-note slides. Remove those before loading a WAV.");
+        return;
+    }
+#endif
     w.sound.stopPreview();
     constexpr int roots[]={36,41,60};
     w.edit([&]{w.song.tracks[track].sample={sample,roots[track]};});

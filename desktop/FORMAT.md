@@ -28,6 +28,12 @@ after automation (no user file paths or external lookups):
   The stereo balance attenuates only the opposite side. Stems tap post-track,
   pre-master. The default mix is unchanged; no implicit normalization is applied.
 
+- Optional placements: a sparse sorted list of [track ID, slot 0 or 1, source ticks,
+  played ticks]. Omitted slots use the original 16-quarter source and duration.
+  A can extend into B. It masks B onsets during the overlap but never deletes notes,
+  changes B's timing or creates duplicate note data. The previous v3 reader rejects
+  files with this extension rather than guessing or silently dropping it.
+
 The v1 and v2 fixtures are committed, including a stepped tempo change in v2.
 The Qt app uses the same Qt-free Song, History, clock, render and project codec as the
 reference host. Previewing files is not an edit. Loading a sample is one undo step.

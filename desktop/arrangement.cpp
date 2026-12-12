@@ -18,25 +18,48 @@ void cursorLine(QPainter& p,QRect area,int first,int length,int tick){
     p.drawPolygon(QPolygon{{x-5,y},{x+5,y},{x+5,y+5},{x,y+10},{x-5,y+5}});
 }
 int Arrangement::left() const{return width()<820?132:166;}
+int Arrangement::tickAt(int x)const{
+    return std::clamp(int(std::lround((x-left())*double(SongTicks)/(width()-left())/Step))*Step,0,SongTicks);
+}
 QRect Arrangement::cell(int track,int slot) const {
-    int a=left()+(width()-left())*slot/2;
-    int b=left()+(width()-left())*(slot+1)/2;
+    const auto& tr=w.song.tracks[track];
+    int first=tr.visibleStart(slot),end=tr.end(slot);
+    if(resizeTrack==track){
+        if(slot==resizeSlot)end=slot*ClipTicks+resizeLength;
+        if(!resizeSlot && slot)first=std::max(ClipTicks,resizeLength);
+    }
+    int a=left()+(width()-left())*first/SongTicks;
+    int b=left()+(width()-left())*end/SongTicks;
     int y=head+(height()-head)*track/3;
-    int end=head+(height()-head)*(track+1)/3;
-    return {a,y,b-a,end-y};
+    int bottom=head+(height()-head)*(track+1)/3;
+    return {a,y,std::max(0,b-a),bottom-y};
 }
 void Arrangement::paintEvent(QPaintEvent*) {
     QPainter p(this);p.fillRect(rect(),seam);
     p.fillRect(0,0,left()-1,head-1,deck);
     glyph(p,G::Arrange,QRectF(12,7,18,18),dim);
-    text(p,QRect(36,0,left()-37,head),"Arrangement",ink,12,true);
+    if(left()>=150)text(p,QRect(36,0,left()-37,head),"Arrangement",ink,12,true);
+    else text(p,QRect(36,0,left()-37,head),"Arrange",ink,12,true);
     ruler(p,QRect(left(),0,width()-left(),head),0,SongTicks,w.song.meter);
     if(w.sound.looping())p.fillRect(left(),0,width()-left(),2,amber);
+    auto x=[&](int tick){return left()+int((width()-left())*tick/SongTicks);};
     for(int t=0;t<3;++t){
-        auto color=trackColor[t];auto& track=w.song.tracks[t];
+        auto color=trackColor[t];auto& source=w.song.tracks[t];
+        std::optional<Track> draft;
+        if(t==resizeTrack){
+            draft=source;
+            auto& target=draft->placements[resizeSlot];
+            target.length=resizeLength;target.source=std::min(resizeLength,target.source);
+        }
+        const auto& track=draft?*draft:source;
         QRect r=cell(t,0);
         auto muted=w.song.value({Param::Mute,t+1},w.tick());
         p.fillRect(0,r.top(),left()-1,r.height()-1,t==w.track?slab:deck);
+        p.fillRect(left(),r.top(),width()-left(),r.height()-1,bed);
+        for(int tick=0;tick<SongTicks;tick+=Step){
+            auto pos=w.song.meter.position(tick);
+            if(!pos.part)line(p,x(tick),r.y(),x(tick),r.bottom()-1,pos.beat==1?grid:slab);
+        }
         p.fillRect(0,r.top(),3,r.height()-1,color);
         text(p,QRect(14,r.top(),left()-61,r.height()),trackName[t],ink,14,true);
         auto mute=QRect(left()-42,r.center().y()-12,30,24);
@@ -45,28 +68,36 @@ void Arrangement::paintEvent(QPaintEvent*) {
         if(w.song.find({Param::Mute,t+1}))p.fillRect(mute.x(),mute.bottom()-1,30,2,amber);
         for(int s=0;s<2;++s){
             auto clip=cell(t,s).adjusted(0,0,-1,-1);
+            if(clip.width()<=0)continue;
             bool active=w.track==t&&w.slot==s;
-            int title=std::min(20,clip.height()/3+1);
+            int title=std::min(19,clip.height()/3+1);
             p.save();p.setClipRect(clip);
-            if(muted)p.setOpacity(.48);
-            QColor body=color.darker(345);p.fillRect(clip,body);
-            p.fillRect(clip.x(),clip.y(),clip.width(),title,active?color:color.darker(237));
-            text(p,QRect(clip.x()+7,clip.y(),clip.width()-8,title),clipName(t,s),active?seam:ink,12,true);
-            for(int tick=Step;tick<ClipTicks;tick+=Step){
-                auto pos=w.song.meter.position(s*ClipTicks+tick);
-                if(pos.beat!=1 || pos.part)continue;
-                int x=clip.x()+clip.width()*tick/ClipTicks;
-                line(p,x,clip.y()+title,x,clip.bottom(),body.darker(137));
+            QColor body=muted?QColor("#94999e"):color;
+            p.fillRect(clip,body);
+            p.fillRect(clip.x(),clip.y(),clip.width(),title,active?floorInk:body.darker(112));
+            text(p,QRect(clip.x()+7,clip.y(),clip.width()-8,title),clipName(t,s),active?body:seam,12,true);
+            line(p,clip.x(),clip.y()+title,clip.right(),clip.y()+title,body.darker(122));
+            const auto& placement=track.placements[s];
+            for(int tick=s*ClipTicks+placement.source;tick<track.end(s);tick+=placement.source){
+                int edge=x(tick);
+                if(edge<=clip.x())continue;
+                p.setPen(QPen(body.darker(165),1,Qt::DashLine));p.drawLine(edge,clip.y()+title,edge,clip.bottom());
+                p.setBrush(active?body:seam);p.setPen(Qt::NoPen);
+                p.drawPolygon(QPolygon{{edge-3,clip.y()},{edge+3,clip.y()},{edge,clip.y()+5}});
             }
-            const auto& notes=track.clips[s].notes;
             int lo=96,hi=23;
-            for(auto& n:notes){lo=std::min(lo,n.pitch);hi=std::max(hi,n.pitch);}
-            for(auto& n:notes){
-                int y=clip.bottom()-5-(n.pitch-lo)*(clip.height()-title-9)/std::max(1,hi-lo);
-                int x=clip.x()+clip.width()*n.tick/ClipTicks;
-                p.fillRect(x+1,y,std::max(1,clip.width()*n.length/ClipTicks-2),3,color);
+            for(auto& n:track.clips[s].notes)if(n.tick<placement.source){
+                lo=std::min(lo,n.pitch);hi=std::max(hi,n.pitch);
             }
-            if(active){p.setPen(color);p.setBrush(Qt::NoBrush);p.drawRect(clip.adjusted(0,0,-1,-1));}
+            forEachClipNote(track,s,[&](const Note& n,int tick,int length){
+                int y=clip.bottom()-5-(n.pitch-lo)*(clip.height()-title-9)/std::max(1,hi-lo);
+                p.fillRect(x(tick)+1,y,std::max(1,x(tick+length)-x(tick)-2),3,QColor("#101317"));
+            });
+            if(active){
+                p.setPen(body);p.setBrush(Qt::NoBrush);p.drawRect(clip.adjusted(0,0,-1,-1));
+                line(p,clip.right()-4,clip.y()+4,clip.right()-4,clip.y()+title-4,body);
+                line(p,clip.right()-7,clip.y()+4,clip.right()-7,clip.y()+title-4,body);
+            }
             p.restore();
         }
     }
@@ -85,27 +116,69 @@ void Arrangement::dropEvent(QDropEvent* e){
     e->acceptProposedAction();
 }
 void Arrangement::mouseMoveEvent(QMouseEvent* e) {
-    if(e->buttons().testFlag(Qt::LeftButton) && e->position().y()<head && e->position().x()>=left())
-        w.seek(int((e->position().x()-left())*SongTicks/(width()-left())));
+    auto pos=e->position().toPoint();
+    int x=pos.x(),y=pos.y();
+    if(resizeTrack>=0){
+        resizeLength=std::clamp(tickAt(x)-resizeSlot*ClipTicks,Step,SongTicks-resizeSlot*ClipTicks);
+        int source=std::min(resizeLength,w.song.tracks[resizeTrack].placements[resizeSlot].source);
+        const auto end=w.song.meter.position(resizeSlot*ClipTicks+resizeLength);
+        w.status->setText(QString("%1    •    %2 cycles    •    End %3:%4:%5")
+            .arg(clipName(resizeTrack,resizeSlot)).arg(double(resizeLength)/source,0,'g',4)
+            .arg(end.bar).arg(end.beat).arg(end.part));
+        update();return;
+    }
+    if(y<head&&x>=left()){
+        setCursor(pointer(Pointer::Seek,devicePixelRatioF()));
+        if(e->buttons().testFlag(Qt::LeftButton))w.seek(tickAt(x));
+        return;
+    }
+    if(x>=left()&&y>=head){
+        for(int t=0;t<3;t++)for(int s=0;s<2;s++){
+            auto r=cell(t,s);
+            if(r.contains(pos)&&r.right()-x<8){
+                setCursor(pointer(Pointer::Trim,devicePixelRatioF()));return;
+            }
+        }
+    }
+    unsetCursor();
 }
 void Arrangement::mousePressEvent(QMouseEvent* e){
     int x=int(e->position().x()),y=int(e->position().y());
     if(y<head){
-        if(e->button()==Qt::RightButton&&x>=left())w.signature((x-left())*SongTicks/(width()-left()));
+        if(e->button()==Qt::RightButton&&x>=left())w.signature(tickAt(x));
         else mouseMoveEvent(e);
         return;
     }
-    int track=std::clamp((y-head)*3/(height()-head),0,2);
+    int t=std::clamp(((y-head+1)*3-1)/(height()-head),0,2);
     if(x>=left()-46 && x<left()){
-        if(e->button()==Qt::RightButton)w.automation({Param::Mute,track+1});
-        else w.mute(track);
+        if(e->button()==Qt::RightButton)w.automation({Param::Mute,t+1});
+        else w.mute(t);
         return;
     }
-    if(e->button()==Qt::LeftButton)w.select(track,x<left()?w.slot:int(x>=cell(track,1).x()));
+    if(e->button()!=Qt::LeftButton)return;
+    for(int s=0;s<2;++s){
+        auto r=cell(t,s);
+        if(!r.contains(x,y))continue;
+        w.select(t,s);
+        if(r.right()-x<8){
+            resizeTrack=t;resizeSlot=s;resizeLength=w.song.tracks[t].placements[s].length;
+        }
+        return;
+    }
+    w.select(t,x<left()?w.slot:int(tickAt(x)>=ClipTicks));
+}
+void Arrangement::mouseReleaseEvent(QMouseEvent* e){
+    if(resizeTrack<0)return;
+    int t=resizeTrack;resizeTrack=-1;
+    auto& p=w.song.tracks[t].placements[resizeSlot];
+    if(p.length!=resizeLength){
+        w.edit([&]{p.length=resizeLength;p.source=std::min(p.source,p.length);});
+    }
+    mouseMoveEvent(e);
 }
 void Arrangement::mouseDoubleClickEvent(QMouseEvent* e){
     if(e->button()==Qt::LeftButton&&e->position().x()>=left()&&e->position().y()>=head){
-        mousePressEvent(e);w.changeView(View::Piano);
+        mousePressEvent(e);resizeTrack=-1;w.changeView(View::Piano);
     }
 }
 }

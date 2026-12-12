@@ -17,6 +17,7 @@ void Song::duplicate(int track, int from) {
     copy.id = nextId++;
     for (auto& note : copy.notes) note.id = nextId++;
     clips.at(1 - from) = std::move(copy);
+    tracks[track].placements[1-from].source=tracks[track].placements[from].source;
 }
 bool Song::valid() const {
     if (!meter.valid() || master<0 || master>100) return false;
@@ -29,6 +30,7 @@ bool Song::valid() const {
     }
     for (auto& track : tracks) {
         if (track.gain < 0 || track.gain > 100 || !track.sample.valid() || track.balance<0 || track.balance>100) return false;
+        if (!track.placements[0].valid(0) || !track.placements[1].valid(1)) return false;
         for (auto& clip : track.clips) {
             if (!fresh(clip.id) || clip.notes.size() > MaxNotes) return false;
             std::array<int, 64> voices{};
@@ -107,15 +109,12 @@ Plan compile(const Song& s, int rate) {
         plan.balance[t] = track.balance;
         if (track.mute && !s.find({Param::Mute,t+1})) continue;
         plan.gains[t] = levels(s,t,plan.clock);
-        for (int c = 0; c < 2; ++c) {
-            for (auto& n : track.clips[c].notes) {
-                int tick = c * ClipTicks + n.tick;
-                int first = plan.clock.frame(tick), end = plan.clock.frame(tick + n.length);
-                plan.events.push_back({first, t, n.pitch, n.id, true});
-                plan.events.push_back({end, t, n.pitch, n.id, false});
-                plan.tones.push_back(tone(first, end, t, n.pitch, (plan.gains[t].empty() ? track.gain : 100) * n.velocity / 12700.0));
-            }
-        }
+        forEachPlacedNote(s,t,[&](const Note& n,int tick,int length){
+            int first=plan.clock.frame(tick),end=plan.clock.frame(tick+length);
+            plan.events.push_back({first,t,n.pitch,n.id,true});
+            plan.events.push_back({end,t,n.pitch,n.id,false});
+            plan.tones.push_back(tone(first,end,t,n.pitch,(plan.gains[t].empty()?track.gain:100)*n.velocity/12700.0));
+        });
     }
     std::sort(plan.events.begin(), plan.events.end(), [](const Event& a, const Event& b) {
         return std::tie(a.frame, a.on, a.id) < std::tie(b.frame, b.on, b.id);

@@ -42,13 +42,19 @@ void Window::automation(Target t){
     if(!after.find(t) && !after.create(t))return;
     auto& a=*std::find_if(after.automation.begin(),after.automation.end(),[&](auto& a){return a.target==t;});
     auto* def=describe(t);
-    QDialog d(this);d.setWindowTitle("Automation • "+title(t));d.setMinimumWidth(496);
+    QDialog d(this);d.setWindowTitle("Automation • "+title(t));d.setMinimumWidth(580);
     auto v=column(&d,16,10);
     label(v,title(t),color(t),16,true);
     auto list=new QListWidget;list->setObjectName("points");list->setMinimumHeight(155);v->addWidget(list,1);
     auto h=row(bar(v,38),0,8);
-    auto ticks=new QSpinBox;ticks->setRange(0,SongTicks);ticks->setSuffix(" ticks");ticks->setObjectName("tick");
-    ticks->setAccessibleName("Position in song ticks");h->addWidget(ticks,1);
+    auto positionField=[&](QString id,int lo,int hi){
+        auto spin=new QSpinBox;spin->setObjectName(id);spin->setAccessibleName(id);
+        spin->setRange(lo,hi);spin->setAlignment(Qt::AlignCenter);
+        spin->setMinimumWidth(68);h->addWidget(spin);return spin;
+    };
+    auto barNumber=positionField("bar",1,SongTicks/Step+1);label(h,":",dim);
+    auto beat=positionField("beat",1,32);label(h,":",dim);
+    auto ticks=positionField("tick",0,4*PPQ-1);gap(h,2);
     auto value=new QSpinBox;value->setRange(def->min,def->max);value->setObjectName("value");h->addWidget(value,1);
     value->setSuffix(t==Tempo?" BPM":def->stepped?"":" %");value->setAccessibleName(title(t));
     auto mode=new QComboBox;mode->addItems({"Linear","Hold"});mode->setEnabled(!def->stepped);
@@ -57,7 +63,7 @@ void Window::automation(Target t){
     auto add=new QPushButton("Add point"),update=new QPushButton("Update"),remove=new QPushButton("Remove");
     add->setObjectName("add");update->setObjectName("update");
     actions->addWidget(add);actions->addWidget(update);actions->addWidget(remove);actions->addStretch(1);
-    auto hint=label(v,"960 ticks per quarter note. Each time can have one point.",dim);
+    auto hint=label(v,"Bar : beat : tick    •    Value    •    Curve to the next point",dim);
     auto buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
     buttons->button(QDialogButtonBox::Ok)->setDefault(true);v->addWidget(buttons);
     int index=0;
@@ -65,7 +71,9 @@ void Window::automation(Target t){
     auto fill=[&](int i){
         filling=true;
         index=i;
-        auto& k=a.keys[i];ticks->setValue(k.tick);value->setValue(k.value);mode->setCurrentIndex(int(k.hold));
+        auto& k=a.keys[i];auto p=song.meter.position(k.tick);
+        barNumber->setValue(p.bar);beat->setValue(p.beat);ticks->setValue(p.part);
+        value->setValue(k.value);mode->setCurrentIndex(int(k.hold));
         remove->setEnabled(i!=0 && i+1<int(a.keys.size()));
         list->setCurrentRow(i);
         filling=false;dirty=false;
@@ -83,16 +91,19 @@ void Window::automation(Target t){
     auto put=[&](bool insert) {
         auto copy=a;
         if(!insert)copy.keys.erase(copy.keys.begin()+index);
-        auto it=std::lower_bound(copy.keys.begin(),copy.keys.end(),ticks->value(),
+        int time=song.meter.tick({barNumber->value(),beat->value(),ticks->value()});
+        if(time<0){hint->setText("That position is outside the song or its time signature.");return false;}
+        auto it=std::lower_bound(copy.keys.begin(),copy.keys.end(),time,
             [](auto& k,int v){return k.tick<v;});
         int i=int(it-copy.keys.begin());
-        copy.keys.insert(it,{ticks->value(),value->value(),def->stepped||bool(mode->currentIndex())});
+        copy.keys.insert(it,{time,value->value(),def->stepped||bool(mode->currentIndex())});
         if(!copy.valid()){
             hint->setText("Keep both ends, unique positions and at most 256 points.");return false;
         }
         a=std::move(copy);rebuild(i);hint->setText("Press OK to apply the entire clip.");return true;
     };
     auto mark=[&]{if(!filling)dirty=true;};
+    connect(barNumber,&QSpinBox::valueChanged,&d,mark);connect(beat,&QSpinBox::valueChanged,&d,mark);
     connect(ticks,&QSpinBox::valueChanged,&d,mark);connect(value,&QSpinBox::valueChanged,&d,mark);
     connect(mode,&QComboBox::currentIndexChanged,&d,mark);
     connect(list,&QListWidget::currentRowChanged,&d,[&](int i){
@@ -122,7 +133,7 @@ void Lanes::paintEvent(QPaintEvent*){
         p.fillRect(left,y,width()-left,h,bed);
         text(p,QRect(14,y+3,left-56,h/2),title(t),ink,13,true);
         text(p,QRect(14,y+h/2-3,left-56,h/2),valueText(t,w.song.value(t,w.tick())),c,12,false);
-        auto a=w.song.find(t);
+        auto a=draft&&i==lane?&*draft:w.song.find(t);
         glyph(p,a?G::Draw:G::Add,QRectF(left-33,y+h/2-10,20,20),a?c:dim);
         for(int tick=0;tick<SongTicks;tick+=Step){
             auto pos=w.song.meter.position(tick);if(pos.part)continue;
@@ -130,9 +141,7 @@ void Lanes::paintEvent(QPaintEvent*){
             line(p,x,y,x,y+h,pos.beat==1?grid:slab);
         }
         if(!a)continue;
-        auto def=describe(t);
-        auto xy=[&](Key k){return QPointF(left+5.+(width()-left-11.)*k.tick/SongTicks,
-            y+h-12.-(h-24.)*(k.value-def->min)/(def->max-def->min));};
+        auto xy=[&](Key k){return keyPoint(i,k);};
         p.save();p.setRenderHint(QPainter::Antialiasing);
         QPainterPath path;path.moveTo(xy(a->keys.front()));
         for(size_t j=1;j<a->keys.size();++j){
@@ -149,10 +158,54 @@ void Lanes::paintEvent(QPaintEvent*){
     }
     cursorLine(p,QRect(left,0,width()-left,height()),0,SongTicks,w.tick());
 }
+QPointF Lanes::keyPoint(int i,Key k) const {
+    auto def=describe(targets[i]);
+    int y=head+(height()-head)*i/7;
+    int h=head+(height()-head)*(i+1)/7-y-1;
+    return {left+5.+(width()-left-11.)*k.tick/SongTicks,
+            y+h-12.-(h-24.)*(k.value-def->min)/(def->max-def->min)};
+}
+void Lanes::mouseMoveEvent(QMouseEvent* e) {
+    auto p=e->position();
+    if(!draft){
+        if(p.x()<left)unsetCursor();
+        else setCursor(pointer(p.y()<head?Pointer::Seek:Pointer::Point,devicePixelRatioF()));
+        return;
+    }
+    const auto* def=describe(draft->target);
+    auto& key=draft->keys[point];
+    double top=keyPoint(lane,{0,def->max,false}).y();
+    double bottom=keyPoint(lane,{0,def->min,false}).y();
+    key.value=std::clamp(int(std::lround((bottom-p.y())/(bottom-top)*(def->max-def->min)))+def->min,
+                         def->min,def->max);
+    if(point && point+1<int(draft->keys.size())){
+        double x=(p.x()-left-5)/(width()-left-11.);
+        auto unit=e->modifiers().testFlag(Qt::ShiftModifier)?1:Step;
+        key.tick=std::clamp(int(std::lround(x*SongTicks/unit))*unit,
+                              draft->keys[point-1].tick+1,draft->keys[point+1].tick-1);
+    }
+    auto pos=w.song.meter.position(key.tick);
+    w.status->setText(QString("%1   •   %2:%3:%4    %5").arg(title(draft->target))
+                      .arg(pos.bar).arg(pos.beat).arg(pos.part).arg(valueText(draft->target,key.value)));
+    update();
+}
+void Lanes::mouseReleaseEvent(QMouseEvent*) {
+    if(!draft)return;
+    auto edit=std::move(*draft);draft.reset();
+    for(auto& a:w.song.automation)if(a.id==edit.id){
+        w.edit([&]{a=std::move(edit);});break;
+    }
+}
 void Lanes::mousePressEvent(QMouseEvent* e) {
     auto p=e->position().toPoint();
     if(p.y()<head){if(p.x()>=left)w.seek((p.x()-left)*SongTicks/(width()-left));return;}
-    if(p.x()<left)w.automation(targets[std::clamp((p.y()-head)*7/(height()-head),0,6)]);
+    lane=std::clamp((p.y()-head)*7/(height()-head),0,6);
+    if(p.x()<left){w.automation(targets[lane]);return;}
+    if(auto a=w.song.find(targets[lane]))for(int j=0;j<int(a->keys.size());++j){
+        if(QLineF(p,keyPoint(lane,a->keys[j])).length()<10){
+            draft=*a;point=j;return;
+        }
+    }
 }
 void Lanes::mouseDoubleClickEvent(QMouseEvent* e){
     int y=int(e->position().y());

@@ -60,16 +60,16 @@ Window::Window(bool test,QString settingsFile,QString folder):testing(test),sett
     split=new QSplitter(Qt::Vertical);split->setHandleWidth(5);split->setChildrenCollapsible(false);
     stack->addWidget(split,1);
     arrange=new Arrangement(*this);arrange->setObjectName("arrangement");arrange->setMinimumHeight(155);
-    arrange->setAcceptDrops(true);
+    arrange->setAcceptDrops(true);arrange->setMouseTracking(true);
     arrange->setAccessibleName("Arrangement: select a clip, double-click for piano roll");
     split->addWidget(arrange);
     rollBox=new QWidget;auto bottom=column(rollBox);buildTools(bottom);
     roll=new Roll(*this);roll->setObjectName("roll");roll->setMinimumHeight(240);
-    roll->setAccessibleName("Piano roll");roll->setMouseTracking(true);
+    roll->setAccessibleName("Piano roll");roll->setMouseTracking(true);roll->setFocusPolicy(Qt::StrongFocus);
     bottom->addWidget(roll,1);
     split->addWidget(rollBox);
     split->setSizes({226,620});
-    lanes=new Lanes(*this);lanes->setObjectName("automation");lanes->setAccessibleName("Automation clips");
+    lanes=new Lanes(*this);lanes->setMouseTracking(true);lanes->setObjectName("automation");lanes->setAccessibleName("Automation clips");
     stack->addWidget(lanes,1);
     mixer=new Mixer(*this);mixer->setObjectName("mixer");
     stack->addWidget(mixer,1);
@@ -106,6 +106,9 @@ void Window::buildMenus() {
     redoAction=editMenu->addAction("&Redo",this,[this]{undo(true);});
     redoAction->setShortcuts({QKeySequence("Ctrl+Y"),QKeySequence("Ctrl+Shift+Z")});
     editMenu->addSeparator();
+    editMenu->addAction("Copy note",QKeySequence::Copy,this,[this]{if(roll->isVisible())roll->copySelected(false);});
+    editMenu->addAction("Cut note",QKeySequence::Cut,this,[this]{if(roll->isVisible())roll->copySelected(true);});
+    editMenu->addAction("Paste note at playhead",QKeySequence::Paste,this,[this]{if(roll->isVisible())roll->paste();});
     editMenu->addAction("Duplicate clip into other slot",QKeySequence("Ctrl+D"),this,[this]{duplicate();});
     editMenu->addAction("Delete selected note",QKeySequence::Delete,this,[this]{
         if(roll->isVisible())roll->removeSelected();
@@ -149,7 +152,7 @@ void Window::buildMenus() {
     for(auto key:{Qt::Key_Space,Qt::Key_Home,Qt::Key_Escape}){
         auto s=new QShortcut(QKeySequence(key),this);
         connect(s,&QShortcut::activated,this,[this,key]{
-            if(key==Qt::Key_Escape)changeView(View::Arrange);
+            if(key==Qt::Key_Escape){if(roll->drag)roll->cancel();else changeView(View::Arrange);}
             if(key==Qt::Key_Home)seek(0);
             if(key==Qt::Key_Space)togglePlay();
         });
@@ -210,9 +213,14 @@ void Window::buildTools(QBoxLayout* box){
     gap(tools);
     copy=button(tools,G::Copy,"Duplicate clip\tCtrl+D",[this]{duplicate();});
     gap(tools);
-    pencil=button(tools,G::Draw,"Draw notes",[this]{roll->erase=false;sync();});
-    rubber=button(tools,G::Erase,"Erase notes",[this]{roll->erase=true;sync();});
-    pencil->setCheckable(true);rubber->setCheckable(true);
+    selectTool=button(tools,G::Select,"Select / move notes\tV",[this]{roll->changeTool(Roll::Select);});
+    pencil=button(tools,G::Draw,"Draw notes\tB",[this]{roll->changeTool(Roll::Draw);});
+    rubber=button(tools,G::Erase,"Erase notes\tE",[this]{roll->changeTool(Roll::Erase);});
+    for(auto button:{selectTool,pencil,rubber})button->setCheckable(true);
+#ifdef AYAORI_HAS_NOTE_SLIDES
+    slide=button(tools,G::Glide,"Slide the selected note to a target pitch\tS",[this]{roll->changeTool(Roll::Glide);});
+    slide->setCheckable(true);slide->setObjectName("slide");
+#endif
     gap(tools);
     auto snap=gridSnap=new QComboBox;snap->setAccessibleName("Snap interval");
     snap->setToolTip("Snap new notes to grid");snap->addItems({"1/16","1/8","1/4","1/2"});
@@ -241,7 +249,7 @@ void Window::toggleBrowser(){
     browser->setVisible(show);browseButton->setChecked(show);
 }
 void Window::changeView(View v) {
-    mode=v;
+    roll->cancel();lanes->draft.reset();arrange->resizeTrack=-1;mode=v;
     browser->setVisible(browserOpen[int(v)]);browseButton->setChecked(browserOpen[int(v)]);
     split->setVisible(v==View::Arrange||v==View::Piano);
     arrange->setVisible(v==View::Arrange);
@@ -250,15 +258,15 @@ void Window::changeView(View v) {
     for(int i=0;i<4;i++)views[i]->setChecked(v==View(i));
     expand->symbol=v==View::Piano?G::Collapse:G::Maximize;expand->update();
     const QString hints[]={
-        "Double-click clip    Expand piano roll        •        Right-click note    Erase        •        Right-click ruler    Time signature",
-        "F7    Split view        •        Scroll    Change octave        •        Del    Delete note",
+        "Drag clip edge    Loop        •        Double-click    Piano roll        •        Right-click ruler    Time signature",
+        "Right-click ruler    Set loop end        •        B / V / E    Tools        •        Ctrl-drag    Copy        •        Drag note edge    Resize",
         "Click + to create an automation clip        •        Double-click a clip to edit points",
         "Right-click gain or mute for automation        •        F9    Return to arrangement"
     };
-    status->setText(hints[int(v)]);sync();setFocus();
+    status->setText(hints[int(v)]);sync();if(roll->isVisible())roll->setFocus();else setFocus();
 }
 void Window::select(int t,int s) {
-    track=t;slot=s;roll->selected=-1;sync();
+    roll->cancel();track=t;slot=s;roll->selected=-1;sync();
 }
 void Window::stop(){sound.stop();level=0;refresh();}
 void Window::togglePlay() {
@@ -303,7 +311,14 @@ void Window::sync(){
     tempo->setValue(song.value(Tempo,tick()));
     tempo->setStyleSheet(song.find(Tempo)?"color:#ffb85a":"");
     clips->setCurrentIndex(track*2+slot);
-    pencil->setChecked(!roll->erase);rubber->setChecked(roll->erase);
+#ifdef AYAORI_HAS_NOTE_SLIDES
+    bool supported=roll->canGlide();
+    slide->setVisible(supported);
+    if(!supported && roll->tool==Roll::Glide)roll->tool=Roll::Draw;
+    slide->setChecked(roll->tool==Roll::Glide);
+#endif
+    selectTool->setChecked(roll->tool==Roll::Select);
+    pencil->setChecked(roll->tool==Roll::Draw);rubber->setChecked(roll->tool==Roll::Erase);
     copy->setToolTip("Replace "+clipName(track,1-slot)+" with a copy of "+clipName(track,slot)+" (Ctrl+D)");
     auto& notes=clip().notes;
     auto it=std::find_if(notes.begin(),notes.end(),[this](auto n){return n.id==roll->selected;});
@@ -333,7 +348,7 @@ void Window::edit(const std::function<void()>& operation){
     Song before=song;operation();commit(before);
 }
 void Window::undo(bool redo){
-    if(redo?history.redo():history.undo())publish();
+    roll->cancel();lanes->draft.reset();arrange->resizeTrack=-1;if(redo?history.redo():history.undo())publish();
 }
 void Window::duplicate(){
     if(!clip().notes.empty()||!song.tracks[track].clips[1-slot].notes.empty()){
@@ -371,7 +386,7 @@ bool Window::discard(){
     return result==QMessageBox::Discard || (result==QMessageBox::Save && save());
 }
 void Window::load(Song content,QString path){
-    sound.stop();history=History{};saved=song=std::move(content);file=path;
+    roll->cancel();sound.stop();history=History{};saved=song=std::move(content);file=path;
     roll->selected=-1;track=2;slot=0;publish(false);
 }
 void Window::openFile(QString path){

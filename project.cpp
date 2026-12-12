@@ -25,7 +25,7 @@ std::string encode(const Song& s) {
     check(s.valid());
     std::ostringstream o;
     o.imbue(std::locale::classic());
-    bool extended=s.master!=100 || s.meter!=Meter{} || std::any_of(s.tracks.begin(),s.tracks.end(),[](auto& t){return t.balance!=50 || bool(t.sample.data);});
+    bool extended=s.master!=100 || s.meter!=Meter{} || std::any_of(s.tracks.begin(),s.tracks.end(),[](auto& t){return t.balance!=50 || bool(t.sample.data) || t.placements!=std::array<Placement,2>{};});
     auto first=s.meter.points.front();
     o << "{\"schema\":" << (extended?3:2) << ",\"ppq\":960,\"meter\":[" << first.numerator
       << ',' << first.denominator << "],\"bpm\":" << s.bpm
@@ -85,6 +85,13 @@ std::string encode(const Song& s) {
         o << "],\"balance\":[";
         for(auto& track:s.tracks)o << track.balance << ',';
         o << s.master;
+        bool first=true;
+        for(int t=0;t<3;++t)for(int slot=0;slot<2;++slot){
+            auto p=s.tracks[t].placements[slot];
+            if(p==Placement{})continue;
+            o << (first?"],\"placements\":[":",");first=false;
+            o << '[' << t+1 << ',' << slot << ',' << p.source << ',' << p.length << ']';
+        }
     }
     return o.str() + "]}\n";
 }
@@ -176,7 +183,19 @@ Song decode(std::string_view in,int* schema) {
         }
         token("],\"balance\":[");
         for(auto& track:s.tracks){track.balance=number();token(",");}
-        s.master=number();
+        s.master=number();space();
+        if(in.starts_with("],\"placements\":[")){
+            token("],\"placements\":[");space();
+            int previous=-1;
+            while(!in.starts_with("]")){
+                if(previous>=0)token(",");
+                token("[");int owner=number();token(",");int slot=number();token(",");
+                int source=number();token(",");int length=number();token("]");space();
+                check(owner>=1 && owner<=3 && slot<=1);
+                int index=(owner-1)*2+slot;check(index>previous);previous=index;
+                s.tracks[owner-1].placements[slot]={source,length};
+            }
+        }
     }
     token("]}"); space(); check(in.empty() && s.valid());
     if (schema) *schema=version;

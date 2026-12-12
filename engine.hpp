@@ -29,10 +29,22 @@ struct SampleSlot {
         return rootKey==other.rootKey && (data==other.data || (data && other.data && *data==*other.data));
     }
 };
+struct Placement {
+    int source=ClipTicks; // source loop end in clip-local ticks
+    int length=ClipTicks; // duration on the arrangement
+    bool operator==(const Placement&) const=default;
+    bool valid(int slot) const {
+        return source>=Step && source<=ClipTicks && source%Step==0 &&
+               length>=Step && length<=SongTicks-slot*ClipTicks && length%Step==0;
+    }
+};
 struct Track {
     int gain = 76;
     bool mute = false;
     std::array<Clip, 2> clips;
+    std::array<Placement,2> placements{};
+    int visibleStart(int slot) const{return slot==0?0:std::max(ClipTicks,placements[0].length);}
+    int end(int slot) const{return slot*ClipTicks+placements[slot].length;}
     SampleSlot sample;
     int balance=50; // 0 hard left, 50 unchanged, 100 hard right
     bool operator==(const Track&) const = default;
@@ -53,6 +65,23 @@ struct Song {
     bool valid() const;
     bool operator==(const Song&) const = default;
 };
+// A owns its visible overlap with B. Neither B's data nor its clock move;
+// shortening A reveals the unmodified B again. Preserve source IDs on every
+// repeat. Only the immutable render plan expands events, never the Song.
+template<class Visitor> void forEachClipNote(const Track& track,int slot,Visitor&& visit){
+    const auto& p=track.placements[slot];
+    const int first=track.visibleStart(slot),end=track.end(slot);
+    for(int origin=slot*ClipTicks;origin<end;origin+=p.source){
+        int limit=std::min(end,origin+p.source);
+        for(const auto& note:track.clips[slot].notes){
+            int tick=origin+note.tick;
+            if(tick>=first && tick<limit)visit(note,tick,std::min(note.length,limit-tick));
+        }
+    }
+}
+template<class Visitor> void forEachPlacedNote(const Song& s,int track,Visitor&& visit){
+    for(int slot=0;slot<2;++slot)forEachClipNote(s.tracks[track],slot,visit);
+}
 Song demo();
 struct History {
     Song song;
