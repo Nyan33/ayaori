@@ -28,15 +28,22 @@ for dll in ntdll.dll kernel32.dll kernelbase.dll wineboot.exe; do
 done
 test "$(readlink -f "$prefix/dosdevices/w:")" = "$(readlink -f "$r/work")"
 cd work
-sha256sum stream.exe editor.exe note-expression-synth.vst3/Contents/x86_64-win/note-expression-synth.vst3
 w='W:'
+args=
+plugin=note-expression-synth.vst3
 case "$4" in
-    stream|editor) worker="$4.exe" ;;
+    stream|editor)
+        worker="$4.exe"
+        sha256sum stream.exe editor.exe note-expression-synth.vst3/Contents/x86_64-win/note-expression-synth.vst3 ;;
+    dexed)
+        worker=stream.exe
+        args=--dexed
+        plugin=Dexed.vst3
+        sha256sum stream.exe Dexed.vst3/Contents/x86_64-win/Dexed.vst3 ;;
     *) exit 2 ;;
 esac
 xlib=${5:-}
 wineprefix="$prefix"
-args=
 set --
 if [ "$worker" = editor.exe ]; then
     args=--android
@@ -97,7 +104,7 @@ set -- /system/bin/toybox env -i HOME="$r/home/xuser" USER=xuser TMPDIR="$r/tmp"
     WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree,mshtml=' \
     "$@"
 "$@" WINEDEBUG=fixme-all /system/bin/sh -c 'exec "$@"' launch "$box" "$r/opt/wine/bin/wine" "$w\\$worker" \
-    "$w\\note-expression-synth.vst3" $args <&4 >&3 &
+    "$w\\$plugin" $args <&4 >&3 &
 pid=$!
 sleep 0.04
 if [ -e "/proc/$pid/status" ]; then

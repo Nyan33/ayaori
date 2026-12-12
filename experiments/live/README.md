@@ -93,3 +93,25 @@ bypass u8 and 4096 stereo s16le frames at 48 kHz. A response reports only
 what was passed into process(); the independent frequency test determines
 whether the instrument honored the edit. The original AYALIVE1 standalone
 protocol and its Windows reference hash stay unchanged.
+
+### A second instrument, independent of the Steinberg sample
+
+The opt-in [android dexed] lane tests the official Windows x64 VST3 from
+[Dexed 1.1.1](https://github.com/asb2m10/dexed/releases/tag/v1.1.1)
+([source and GPLv3 license](https://github.com/asb2m10/dexed/tree/v1.1.1)).
+This lane requires neither the expiring SDK sample artifact nor an X server.
+Only a temporary private runner downloads the official ZIP; dexed.py checks
+both the archive and VST3 PE SHA-256 before use. Do not publish the package.
+
+    python experiments/live/dexed.py fetch instrument
+    python experiments/live/dexed.py run <build>/stream.exe instrument/Dexed.vst3
+
+The Windows and x86_64 Wine controls each start two fresh processes, one
+without any notes and one with C4 and G4. The Android Activity drives only
+the two-note case, with no GUI. It verifies the real module, UID, stream
+and playback head; the independent QEMU monitor still has to recognize
+both attacks and the quiet spans. Compare the Windows and pre-device
+hashes as evidence, not a byte-equality requirement on an FM instrument.
+The host does not send the Steinberg sample's private parameter IDs to
+Dexed. Library console output goes to a separate stream from binary PCM.
+This lane makes no claim about the Dexed editor or arbitrary VST3s.

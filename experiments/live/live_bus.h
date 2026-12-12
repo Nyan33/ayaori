@@ -19,6 +19,7 @@
 namespace ayaori::probe {
 using namespace Steinberg;
 using namespace Steinberg::Vst;
+enum class Instrument { NoteExpressionSynth, Dexed };
 constexpr int rate = 48000, block = 256, batch = 4096;
 constexpr ParamID noiseVolume = 1, bypassSNA = 5; // Pinned Note Expression Synth only.
 static_assert(std::atomic<int>::is_always_lock_free);
@@ -46,6 +47,7 @@ struct Transport {
 // No instrument, note sequencer or recording lives in this host.
 class LiveBus {
     IComponent& component;
+    const Instrument instrument;
     FUnknownPtr<IAudioProcessor> processor;
     bool active = false;
     EventList events{4};
@@ -99,7 +101,7 @@ class LiveBus {
             events.clear();
             changes.clearQueue();
             output.silenceFlags = 0;
-            if (!calls) parameter(noiseVolume,0.);
+            if (!calls && instrument==Instrument::NoteExpressionSynth) parameter(noiseVolume,0.);
             if (bypass!=applied) {
                 parameter(bypassSNA,double(bypass));
                 applied = bypass;
@@ -117,7 +119,8 @@ class LiveBus {
         }
     }
 public:
-    explicit LiveBus(IComponent& c) : component(c),processor(&c) {}
+    explicit LiveBus(IComponent& c, Instrument kind=Instrument::NoteExpressionSynth)
+        : component(c),instrument(kind),processor(&c) {}
     LiveBus(const LiveBus&) = delete;
     LiveBus& operator=(const LiveBus&) = delete;
     ~LiveBus() {
@@ -150,15 +153,16 @@ public:
     }
     // Blocking transport is outside render(), not a device callback. An
     // immutable request/response pair bounds the amount of outstanding PCM.
-    void serve(Transport* editor=nullptr) {
+    void serve(Transport* editor=nullptr, std::FILE* replies=stdout) {
         require(active,"inactive component");
+        require(!editor || instrument==Instrument::NoteExpressionSynth,"unsupported editor");
         auto result = processor->setProcessing(true);
         require(result==kResultOk || result==kNotImplemented,"setProcessing");
         struct Stop {
             IAudioProcessor* processor;
             ~Stop() { processor->setProcessing(false); }
         } stop{processor.getInterface()};
-        require(std::fputs(editor?"AYAEDIT1":"AYALIVE1",stdout)>=0 && std::fflush(stdout)==0,
+        require(std::fputs(editor?"AYAEDIT1":"AYALIVE1",replies)>=0 && std::fflush(replies)==0,
                 "worker header");
         for (int seq=0; seq<(editor?4096:256); ++seq) {
             int command = std::fgetc(stdin);
@@ -176,12 +180,12 @@ public:
             if (command!='.')
                 std::cerr << "LIVE cmd=" << char(command) << " batch=" << seq
                           << " pitch=" << key << " bypass=" << applied << '\n';
-            require(std::fputc(seq & 255,stdout)!=EOF &&
-                    (!editor || std::fputc(seq>>8,stdout)!=EOF) &&
-                    std::fputc(command,stdout)!=EOF &&
-                    (!editor || std::fputc(applied,stdout)!=EOF) &&
-                    std::fwrite(pcm.data(),sizeof(int16_t),pcm.size(),stdout)==pcm.size() &&
-                    std::fflush(stdout)==0,"PCM transport");
+            require(std::fputc(seq & 255,replies)!=EOF &&
+                    (!editor || std::fputc(seq>>8,replies)!=EOF) &&
+                    std::fputc(command,replies)!=EOF &&
+                    (!editor || std::fputc(applied,replies)!=EOF) &&
+                    std::fwrite(pcm.data(),sizeof(int16_t),pcm.size(),replies)==pcm.size() &&
+                    std::fflush(replies)==0,"PCM transport");
             if (editor) editor->completed.store(seq+1);
         }
         throw std::runtime_error("batch limit");

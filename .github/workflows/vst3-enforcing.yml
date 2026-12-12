@@ -65,13 +65,23 @@ jobs:
           }
           Copy-Item LICENSE workers/
       - name: Fetch the exact Windows artifact
+        if: "!contains(github.event.head_commit.message, '[android dexed]')"
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" \
             https://api.github.com/repos/Nyan33/ayaori/actions/artifacts/16595062771/zip -o windows.zip
+      - name: Verify the second instrument and its silent control on Windows
+        if: contains(github.event.head_commit.message, '[android dexed]')
+        shell: pwsh
+        run: |
+          python -B experiments/live/dexed.py fetch instrument
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B experiments/live/dexed.py run workers/stream.exe instrument/Dexed.vst3 --out workers/dexed.json
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Pace NoteOn and NoteOff over live worker pipes (no device on Windows)
+        if: "!contains(github.event.head_commit.message, '[android dexed]')"
         shell: pwsh
         run: |
           if ((Get-FileHash windows.zip).Hash -ne "dbd5c897cada1dabdf48cea01a0b28ce134f898d74f181e01aa1cb7cb479bc3a") { throw "Windows fixture changed" }
@@ -86,6 +96,7 @@ jobs:
           path: workers/
           retention-days: 1
   window:
+    if: "!contains(github.event.head_commit.message, '[android dexed]')"
     runs-on: windows-latest
     timeout-minutes: 6
     needs: workers
@@ -98,6 +109,7 @@ jobs:
           name: live-hosts
           path: workers
       - name: Fetch the exact Windows artifact
+        if: "!contains(github.event.head_commit.message, '[android dexed]')"
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -130,7 +142,7 @@ jobs:
           path: screenshots/
           retention-days: 7
   wine-reference:
-    if: "contains(github.event.head_commit.message, '[wine check]')"
+    if: "contains(github.event.head_commit.message, '[wine check]') || contains(github.event.head_commit.message, '[android dexed]')"
     needs: workers
     runs-on: ubuntu-24.04
     timeout-minutes: 12
@@ -143,13 +155,28 @@ jobs:
           name: live-hosts
           path: workers
       - name: Fetch the exact Windows artifact
+        if: "!contains(github.event.head_commit.message, '[android dexed]')"
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" \
             https://api.github.com/repos/Nyan33/ayaori/actions/artifacts/16595062771/zip -o windows.zip
+      - name: Exercise Windows Dexed on Wine without a display
+        if: contains(github.event.head_commit.message, '[android dexed]')
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends wine64 fonts-wine
+          python3 -B experiments/live/dexed.py fetch instrument
+          mkdir wine-evidence
+          export WINEARCH=win64 WINEPREFIX="$RUNNER_TEMP/ayaori-dexed" WINEDEBUG=fixme-all
+          export WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree,mshtml='
+          export WINESERVER=/usr/lib/wine/wineserver64 WINELOADER=/usr/lib/wine/wine64
+          trap '"$WINESERVER" -k || true' EXIT
+          timeout -k 10 220 env -u DISPLAY python3 -B experiments/live/dexed.py run \
+            workers/stream.exe instrument/Dexed.vst3 --wine "$WINELOADER" --out wine-evidence/dexed.json
       - name: Run both modes on a private X display using distribution Wine
+        if: "!contains(github.event.head_commit.message, '[android dexed]')"
         run: |
           echo 'dbd5c897cada1dabdf48cea01a0b28ce134f898d74f181e01aa1cb7cb479bc3a  windows.zip' | sha256sum -c -
           unzip -q windows.zip -d control
@@ -167,6 +194,8 @@ jobs:
     if: "!contains(github.event.head_commit.message, '[editor only]')"
     needs: [build, workers]
     runs-on: ubuntu-24.04-arm
+    env:
+      DEXED: ${{ contains(github.event.head_commit.message, '[android dexed]') }}
     timeout-minutes: 85
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -180,12 +209,14 @@ jobs:
           name: live-hosts
           path: workers
       - name: Fetch the exact Windows artifact
+        if: "!contains(github.event.head_commit.message, '[android dexed]')"
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" \
             https://api.github.com/repos/Nyan33/ayaori/actions/artifacts/16595062771/zip -o windows.zip
       - name: Build X11 into private staging on this runner only
+        if: "!contains(github.event.head_commit.message, '[android dexed]')"
         env:
           AYAORI_VULKAN: ${{ contains(github.event.head_commit.message, '[lavapipe]') && '1' || '0' }}
         shell: bash
@@ -202,7 +233,7 @@ jobs:
         shell: bash
         run: bash experiments/enforcing/boot.sh
       - name: Record independent X11, desktop, VST and input stages
-        if: always()
+        if: always() && !contains(github.event.head_commit.message, '[android dexed]')
         run: |
           mkdir -p evidence
           python3 -B experiments/live/gui_status.py evidence | tee evidence/gui-report.json

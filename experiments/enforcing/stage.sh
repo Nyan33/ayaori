@@ -3,25 +3,30 @@
 # Assemble privately; no runtime or combined APK is uploaded.
 set -euo pipefail
 mkdir -p evidence
+if [[ ${DEXED:-false} == true ]]; then
+    python3 -B experiments/live/dexed.py fetch instrument
+fi
 # Unmodified upstream Android builds, not the GameNative GUI or its preload shims.
 curl -fsSL --retry 3 https://github.com/GameNative/proton-wine/releases/download/proton-11.0-3-20261208/proton-11.0-3-x86_64.wcp -o android-x86.wcp
 curl -fsSL --retry 3 https://raw.githubusercontent.com/utkarshdalal/GameNative/b4854de669932a1f3bd769c5604389cf614d6d4a/app/src/main/assets/box86_64/box64-0.4.2-bionic.tzst -o android-box.tzst
 curl -fsSL --retry 3 https://dl.google.com/android/repository/build-tools_r35_linux.zip -o tools.zip
 python3 - <<'PY'
 from pathlib import Path
-import hashlib,shutil,zipfile,subprocess,tarfile
+import hashlib,shutil,zipfile,subprocess,tarfile,os
+dexed=os.environ.get('DEXED')=='true'
 def verify(name,want):
     with open(name,'rb') as f:
         h=hashlib.sha256()
         for block in iter(lambda:f.read(1024*1024),b''): h.update(block)
     if h.hexdigest()!=want: raise RuntimeError('invalid SHA256: '+name)
-verify('windows.zip','dbd5c897cada1dabdf48cea01a0b28ce134f898d74f181e01aa1cb7cb479bc3a')
+if not dexed: verify('windows.zip','dbd5c897cada1dabdf48cea01a0b28ce134f898d74f181e01aa1cb7cb479bc3a')
 verify('android-x86.wcp','df380ebcc0baff0b2dff5734b450b68dc28342058b40671b73b39c08895a5e6d')
 verify('android-box.tzst','fcd10730ff899bad829a5e91780d8aae6350a7e152069ff2c90e93922ecad192')
 verify('tools.zip','bd3a4966912eb8b30ed0d00b0cda6b6543b949d5ffe00bea54c04c81e1561d88')
-with zipfile.ZipFile("windows.zip") as z: z.extractall("control")
-for line in Path('control/SHA256SUMS').read_text().splitlines():
-    digest,name=line.split("  ",1);verify('control/'+name,digest)
+if not dexed:
+    with zipfile.ZipFile("windows.zip") as z: z.extractall("control")
+    for line in Path('control/SHA256SUMS').read_text().splitlines():
+        digest,name=line.split("  ",1);verify('control/'+name,digest)
 Path('guest').mkdir()
 with zipfile.ZipFile("tools.zip") as z:
     Path('signer.jar').write_bytes(z.read('android-15/lib/apksigner.jar'))
@@ -59,19 +64,30 @@ Path('guest/work').mkdir()
 for name,target in {'c:':'../drive_c','w:':'../../../../work','z:':'../../../..'}.items():
     (prefix/'dosdevices'/name).symlink_to(target)
 
-for f in ('stream.exe','editor.exe'): shutil.copyfile('workers/'+f,'guest/work/'+f)
-usr=Path('guest/usr')
-shutil.copytree('stage/guest',usr/'guestlibs')
-shutil.copyfile('stage/assets/aliases.tsv',usr/'aliases.tsv')
-with zipfile.ZipFile("stage/assets/x11-data.zip") as x:
-    for name in x.namelist():
-        if '..' in Path(name).parts or Path(name).is_absolute():
-            raise ValueError('bad X11 resource')
-        x.extract(name,usr)
-shutil.copytree('control/note-expression-synth.vst3','guest/work/note-expression-synth.vst3')
+if dexed:
+    shutil.copyfile('workers/stream.exe','guest/work/stream.exe')
+    shutil.copytree('instrument/Dexed.vst3','guest/work/Dexed.vst3')
+    shutil.copyfile('instrument/LICENSE','guest/work/Dexed-LICENSE')
+else:
+    for f in ('stream.exe','editor.exe'): shutil.copyfile('workers/'+f,'guest/work/'+f)
+    usr=Path('guest/usr')
+    shutil.copytree('stage/guest',usr/'guestlibs')
+    shutil.copyfile('stage/assets/aliases.tsv',usr/'aliases.tsv')
+    with zipfile.ZipFile("stage/assets/x11-data.zip") as x:
+        for name in x.namelist():
+            if '..' in Path(name).parts or Path(name).is_absolute():
+                raise ValueError('bad X11 resource')
+            x.extract(name,usr)
+    shutil.copytree('control/note-expression-synth.vst3','guest/work/note-expression-synth.vst3')
 PY
-(cd guest/work; sha256sum stream.exe editor.exe note-expression-synth.vst3/Contents/x86_64-win/note-expression-synth.vst3) | tee evidence/workers.sha256
-sha256sum android-box.tzst android-x86.wcp prefixPack.txz windows.zip guest/usr/bin/box64 \
+if [[ ${DEXED:-false} == true ]]; then
+    (cd guest/work; sha256sum stream.exe Dexed.vst3/Contents/x86_64-win/Dexed.vst3) | tee evidence/workers.sha256
+    fixture=instrument/Dexed.vst3/Contents/x86_64-win/Dexed.vst3
+else
+    (cd guest/work; sha256sum stream.exe editor.exe note-expression-synth.vst3/Contents/x86_64-win/note-expression-synth.vst3) | tee evidence/workers.sha256
+    fixture=windows.zip
+fi
+sha256sum android-box.tzst android-x86.wcp prefixPack.txz "$fixture" guest/usr/bin/box64 \
     guest/opt/wine/bin/wine guest/opt/wine/bin/wineserver \
     guest/opt/wine/lib/wine/x86_64-windows/ntdll.dll | tee evidence/runtime.sha256
 python3 experiments/enforcing/pack.py

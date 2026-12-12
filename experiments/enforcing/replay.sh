@@ -79,6 +79,10 @@ adb shell dumpsys package dev.ayaoriqa | grep -E 'userId=|targetSdk=|versionCode
 grep -F 'targetSdk=35' evidence/package.log
 args=()
 if [[ ${GUI_ONLY:-false} == true ]]; then args=(--ez guiOnly true); fi
+if [[ ${DEXED:-false} == true ]]; then
+    [[ ${GUI_ONLY:-false} != true ]] || exit 2
+    args=(--ez dexed true)
+fi
 adb shell am start -W -n dev.ayaoriqa/.Proof "${args[@]}"
 tapped=0
 captured=0
@@ -120,7 +124,7 @@ for label,name in [('GUI','editor'),('TRACE','app')]:
         continue
     Path('evidence/'+name+'.log').write_bytes(data)
 PY
-tail -35 evidence/editor.log || true
+if [[ ${DEXED:-false} != true ]]; then tail -35 evidence/editor.log || true; fi
 grep -F TEST_OK evidence/launch.log
 if [[ ${GUI_ONLY:-false} == true ]]; then
     grep -F 'GUI_ONLY audio not tested' evidence/launch.log
@@ -132,6 +136,14 @@ else
     while IFS= read -r line; do grep -Fx "$line" evidence/app.log; done < evidence/workers.sha256
     grep -F 'IAudioProcessor ready, realtime F32 stereo 48000 Hz' evidence/app.log
     grep -F 'STREAM_END batches=48 process=768 events=4' evidence/app.log
+    if [[ ${DEXED:-false} == true ]]; then
+        grep -F 'DEXED_DSP_ONLY' evidence/launch.log
+        grep -F 'processor: Dexed class=ABCDEF019182FAEB4447534244657864 version=1.1.1' evidence/app.log
+        grep -F 'TRACK_END played=196608 ' evidence/launch.log
+        cp workers/dexed.json evidence/dexed-windows.json
+        echo 'DEXED_TRACK_OK (independent QEMU monitor still required)'
+        exit 0
+    fi
     grep -F 'TRACK_END played=' evidence/launch.log | grep -F "sha256=$(tr -d '\r\n' < workers/stream.sha256)"
     echo "STREAM_AND_TRACK_OK"
 fi
