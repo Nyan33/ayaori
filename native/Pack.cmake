@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-only
+file(MAKE_DIRECTORY "${dir}")
+get_filename_component(file "${module}" NAME)
+string(TOLOWER "${name}" slug)
+configure_file("${module}" "${dir}/${file}" COPYONLY)
+file(SHA256 "${dir}/${file}" pin)
+file(WRITE "${dir}.sha256" "${pin}\n")
+file(WRITE "${dir}/manifest.json"
+  "{\"format\":\"ayplug\",\"abi\":1,\"id\":\"org.ayaori.${slug}\",\"target\":\"${arch}\",\"module\":\"${file}\",\"sha256\":\"${pin}\"}\n")
+foreach(res LICENSE LICENSES NOTICE RELINK.md README.md Resources)
+  if(EXISTS "${src}/${res}")
+    file(COPY "${src}/${res}" DESTINATION "${dir}")
+  endif()
+endforeach()
+if(EXISTS "${src}/third_party/nuked-opn2")
+  file(COPY "${src}/third_party/nuked-opn2" DESTINATION "${dir}/third_party")
+endif()
