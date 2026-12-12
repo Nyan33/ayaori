@@ -27,11 +27,11 @@ int main() {
         h.song = initial;
         auto& rack = h.song.rack;
         rack.instruments[0] = {true,SoundFont::parse(factoryBank()),1,7};
-        rack.bus[0].delay.enabled = true;
+        rack.bus[0].append(Fx::Delay);
         CHECK(h.commit(initial));
         auto loaded = h.song;
         CHECK(audio(loaded) != dry);
-        auto& eq = rack.bus[Master].equalizer;
+        auto& eq = rack.bus[Master].add(Equalizer{});
         eq.enabled = true;
         for (int i = 0; i < 120; ++i) {
             eq.bands[2].hz = 200 + i;
@@ -40,7 +40,7 @@ int main() {
         CHECK(h.commit(loaded)); // Whole drag, not each intermediate movement.
         const auto edited = h.song;
         auto data = encode(edited);
-        CHECK(decode(data,&schema) == edited && schema == 4);
+        CHECK(decode(data,&schema) == edited && schema == 6);
         CHECK(edited.automation == initial.automation && edited.tracks == initial.tracks);
         CHECK(h.undo() && h.song == loaded);
         CHECK(h.undo() && h.song == initial && audio(h.song) == dry);
@@ -48,7 +48,7 @@ int main() {
         CHECK(h.redo() && h.song == loaded);
         CHECK(h.redo() && h.song == edited && audio(h.song) == audio(decode(data)));
         CHECK(!h.redo());
-        rack.bus[Master].compressor.ratio10 = -10;
+        rack.bus[Master].add(Compressor{}).ratio10 = -10;
         CHECK(!h.commit(edited) && h.song == edited);
         CHECK(h.undo());
         rack.instruments[0].bank = 0;
@@ -61,12 +61,12 @@ int main() {
             copy.replace(where,value.size(),replacement);
             reject([&]{ decode(copy); });
         };
-        edit("\"schema\":4","\"schema\":5");
-        edit("\"limiter\":[0","\"limiter\":[-1");
+        edit("\"schema\":6","\"schema\":5");
+        edit("\"eq\",100,[1","\"eq\",100,[-1");
         edit("-119","-0");
         edit("-119","-2147483649");
         edit("319,-119","0,900");
         edit("studies-1","/tmp/demo.sf2");
-        std::cout << "v" << original << " -> v4, original notes and automation, one-step EQ undo and redo verified\n";
+        std::cout << "v" << original << " -> v6, original notes and automation, one-step EQ undo and redo verified\n";
     }
 }

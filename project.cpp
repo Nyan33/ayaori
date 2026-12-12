@@ -22,7 +22,7 @@ static void check(bool ok) {
     if (!ok) throw std::runtime_error("Invalid or unsupported Ayaori project");
 }
 // A deliberately narrow JSON profile: canonical key order; arrays of integers.
-// A non-default device rack adds schema 4. Banks use fixed IDs, never paths.
+// Ordered insert chains use schema 6. Banks use fixed IDs, never paths.
 std::string encode(const Song& s) {
     check(s.valid());
     std::ostringstream o;
@@ -35,7 +35,7 @@ std::string encode(const Song& s) {
                 hasInitialMix |= (n.fine || n.pan);
             }
     const bool devicesPresent = hasInitialMix || hasSlides || s.rack != devices::State{};
-    o << "{\"schema\":" << (devicesPresent ? 4 : 2)
+    o << "{\"schema\":" << (devicesPresent ? 6 : 2)
       << ",\"ppq\":960,\"meter\":[4,4],\"bpm\":" << s.bpm
       << ",\"nextId\":" << s.nextId << ",\"tracks\":[";
     int id = 0;
@@ -126,7 +126,7 @@ static Song parseSong(std::string_view in, int* schema, const fs::path* path) {
         return {};
     };
     Song s;
-    token("{\"schema\":"); int version=number(); check(version==1 || version==2 || version==4);
+    token("{\"schema\":"); int version=number(); check(version==1 || version==2 || version==4 || version==6);
     token(",\"ppq\":960,\"meter\":[4,4],\"bpm\":"); s.bpm = number();
     token(",\"nextId\":"); s.nextId = number(); token(",\"tracks\":[");
     int id = 0;
@@ -149,7 +149,7 @@ static Song parseSong(std::string_view in, int* schema, const fs::path* path) {
                 token(","); int length = number(); token(","); int pitch = number();
                 token(","); int velocity = number(); space();
                 Note n{nid,tick,length,pitch,velocity};
-                if (version == 4 && in.starts_with(",")) {
+                if ((version == 4 || version == 6) && in.starts_with(",")) {
                     token(","); n.fine = signedNumber();
                     token(","); n.pan = signedNumber();
                 }
@@ -179,9 +179,9 @@ static Song parseSong(std::string_view in, int* schema, const fs::path* path) {
         }
     }
     token("]");
-    if (version == 4) {
+    if (version == 4 || version == 6) {
         token(",\"rack\":");
-        s.rack = devices::decodeRack(in,path);
+        s.rack = devices::decodeRack(in,path,version);
         space();
         if (in.starts_with(",")) {
             token(",\"slides\":["); space();

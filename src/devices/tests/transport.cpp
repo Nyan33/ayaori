@@ -28,7 +28,7 @@ int main() {
             // moved. Compatible echo/reverb memories must be sample-exact.
             if (i%43==0) {
                 auto inaudible=song;
-                inaudible.rack.bus[0].delay.wet=50; // disabled
+                inaudible.rack.bus[0].add(Delay{}).wet=50; // disabled
                 out.publish(inaudible);
                 out.publish(song); // queued revision is coalesced, not played
             }
@@ -45,6 +45,25 @@ int main() {
         out.jump(to);
         out.render(a.data(),512);
         expected.render(expected.plan.clock.frame(to),512,b.data());
+        CHECK(a==b);
+        out.pause();
+        const int frozen=out.tick();
+        out.render(a.data(),512);
+        CHECK(!out.playing() && out.tick()==frozen);
+        CHECK(std::all_of(a.begin(),a.end(),[](float v){return v==0;}));
+        out.play();
+        out.render(a.data(),512);
+        expected.render(expected.plan.clock.frame(to)+512,512,b.data());
+        CHECK(a==b);
+        CHECK(out.loops());
+        out.setLoop(false);
+        out.jump(SongTicks-1);
+        out.render(a.data(),512);
+        expected.render(expected.plan.clock.frame(SongTicks-1),512,b.data());
+        CHECK(a==b && !out.loops() && !out.playing() && out.tick()==SongTicks);
+        out.play();
+        out.render(a.data(),512);
+        expected.render(0,512,b.data());
         CHECK(a==b);
         out.stop();
         out.render(a.data(),512);

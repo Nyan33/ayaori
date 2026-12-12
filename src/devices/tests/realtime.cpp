@@ -73,10 +73,13 @@ int main() {
     s.automation[0].keys.back().value = 168;
     s.automation[1].keys.front().value = 20;
     for (auto& bus : s.rack.bus) {
-        bus.equalizer.enabled = bus.utility.enabled = bus.reverb.enabled = true;
-        bus.delay.enabled = bus.compressor.enabled = true;
-        bus.equalizer.bands[3].gainDb10 = 10;
-        bus.utility.gainDb10 = -15;
+        bus={};
+        bus.add(Utility{true,false,-15});
+        bus.add(Equalizer{true}).bands[3].gainDb10=10;
+        bus.add(Reverb{true});
+        bus.add(Compressor{true});
+        for (int i=0;i<10;++i) bus.add(Delay{true,i%3==0,i%2==0,20+i*10,240,100,2,20});
+        bus.add(Limiter{true});
     }
     Stream stream(s);
     Cue cue(s,2,70,95);
@@ -103,7 +106,9 @@ int main() {
     Transport transport;
     transport.play();
     for (int revision=0;revision<24;++revision) {
-        s.rack.bus[2].delay.feedback = 17 + revision;
+        auto& lead=s.rack.bus[2];
+        lead.firstOf<Delay>().feedback = 17 + revision;
+        CHECK(lead.move(6,revision%2 ? 5 : 10));
         transport.publish(s);
         transport.hit(s,2,60+revision,70);
         watching = true;

@@ -38,7 +38,7 @@ int main() {
         comp.prepare(c,rate);
         CHECK(comp.curveDb(-21) == 0 && comp.curveDb(-18) == .5625 && comp.curveDb(-15) == 2.25);
         auto s = demo();
-        s.rack.bus[Master].compressor = c;
+        s.rack.bus[Master].add(c);
         auto plan = compile(s,rate);
         Player stream(plan);
         stream.render(plan,0,rate,signal.data());

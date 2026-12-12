@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "device_rack.hpp"
 #include "graphs.hpp"
+#include "insert_list.hpp"
+#include <QDoubleSpinBox>
+#include <QMenu>
 #include "../factory_bank.hpp"
 #include <QComboBox>
 #include <QFileDialog>
@@ -22,10 +25,7 @@ static void rackResources() { Q_INIT_RESOURCE(controls); }
 namespace ayaori::devices {
 using namespace ui;
 namespace {
-const std::array<QString,7> tabs{"Instrument","Utility","EQ","Delay","Room","Dynamics","Limiter"};
-const std::array<QString,7> titles{"SoundFont","Stereo utility","Parametric EQ","Stereo delay",
-                                    "Room reverb","Compressor","Peak limiter"};
-const std::array<QString,7> keys{"instrument","utility","eq","delay","room","dynamics","limiter"};
+QString qstr(std::string_view value) { return QString::fromUtf8(value.data(),qsizetype(value.size())); }
 const std::array<int,16> gridTimes{80,120,160,180,240,320,360,480,640,720,960,1280,1440,1920,2880,3840};
 QHBoxLayout* row(int gap=6) {
     auto* layout = new QHBoxLayout;
@@ -76,10 +76,13 @@ struct DeviceRack::Private {
     std::optional<Song> before;
     QVBoxLayout* root;
     QWidget* content{};
-    QGridLayout* tabRow{};
+    QWidget *strip{}, *filler{};
+    InsertList *list{};
+    Button *expand{}, *instrumentTab{}, *addButton{};
+    std::array<int,Master+1> selected{};
+    int boundIndex=-1;
     QBoxLayout* eqRow{};
     std::vector<QBoxLayout*> latches;
-    std::array<Button*,7> tab{};
     Button* power{};
     QLabel* status{};
     MiniMeter* meter{};
@@ -87,7 +90,7 @@ struct DeviceRack::Private {
     QVBoxLayout* body{};
     std::vector<std::function<void()>> bindings;
     QTimer previewTimer;
-    bool compact{}, rebuilding{};
+    bool browsing{}, rebuilding{};
 
     explicit Private(DeviceRack* widget) : owner(widget), root(new QVBoxLayout(widget)) {
         root->setContentsMargins(0,0,0,0);
@@ -103,31 +106,184 @@ struct DeviceRack::Private {
         owner->setFont(type(13));
         owner->setStyleSheet(
             "#deviceRack { background:#24282e; color:#eef0f3; }"
+            "#chainHeader { background:#191c20; }"
             "#rackHeader { background:#2b3037; border-bottom:1px solid #13161a; }"
             "#deviceRack QComboBox, #deviceRack QDoubleSpinBox { background:#191c20; color:#eef0f3;"
             "border:1px solid #101317; border-radius:3px; padding:2px 6px; selection-background-color:#75522e; }"
             "#deviceRack QComboBox:focus, #deviceRack QDoubleSpinBox:focus { border-color:#ffb85a; }"
             "#deviceRack QComboBox:disabled { color:#77818c; }"
             "#deviceRack QComboBox QAbstractItemView { background:#191c20; color:#eef0f3;"
-            "selection-background-color:#53402b; selection-color:#ffce84; }");
+            "selection-background-color:#53402b; selection-color:#ffce84; }"
+            "#deviceRack QSpinBox { background:#191c20; color:#eef0f3; border:1px solid #ffb85a; }");
+        makeStrip();
     }
     Song& song() const { return session->song; }
-    Bus& bus() const { return song().rack.bus[view.bus]; }
+    FxBus& bus() const { return song().rack.bus[view.bus]; }
     Instrument& instrument() const { return song().rack.instruments[view.bus]; }
-    bool available(Page pg) const {
-        return view.bus == Master ? pg != Page::Instrument : pg != Page::Limiter;
+    int& selection() { return selected[view.bus]; }
+    Slot* current() const { return bus().find(view.slotId); }
+    bool enabled() const {
+        return page==Page::Instrument ? instrument().enabled : current() && current()->enabled();
     }
-    bool& enabled(Page pg) const {
-        switch (pg) {
-        case Page::Instrument: return instrument().enabled;
-        case Page::Utility: return bus().utility.enabled;
-        case Page::Eq: return bus().equalizer.enabled;
-        case Page::Delay: return bus().delay.enabled;
-        case Page::Room: return bus().reverb.enabled;
-        case Page::Dynamics: return bus().compressor.enabled;
-        case Page::Limiter: return song().rack.limiter.enabled;
+    void choose(int id) {
+        if (!session || (!id && view.bus==Master) || (id && !bus().find(id))) return;
+        finish(true);
+        selection()=id;
+        browsing=false;
+        refresh();
+        list->reveal(id);
+    }
+    void add(Fx type,int anchor=0,bool replace=false) {
+        if (!session || (anchor && !bus().find(anchor))) return;
+        change([&]{
+            const int id=replace?bus().replace(anchor,type)
+                :bus().insert(anchor?bus().index(anchor):bus().count,type);
+            if (id) selection()=id;
+        });
+        list->reveal(selection());
+    }
+    void duplicate(int id) {
+        change([&]{
+            int copy=bus().duplicate(id);
+            if (copy) selection()=copy;
+        });
+        list->reveal(selection());
+    }
+    void remove(int id) {
+        change([&] {
+            const int row=bus().index(id);
+            if (!bus().remove(id)) return;
+            if (selection()==id)
+                selection()=bus().count ? bus().entries[std::min(row,bus().count-1)].id : 0;
+        });
+    }
+    void reorder(int id,int to) {
+        if (to<0 || to>=bus().count || bus().index(id)==to) return;
+        change([&] {if(bus().move(id,to)) selection()=id;});
+        list->reveal(id);
+    }
+    void toggle(int id) {
+        if (auto* s=bus().find(id)) change([&] {s->power(!s->enabled());});
+    }
+    QMenu* popup(QString name) {
+        auto* menu=new QMenu(owner);
+        menu->setObjectName(name);
+        menu->setFont(type(13,QFont::Medium));
+        menu->setAttribute(Qt::WA_DeleteOnClose);
+        menu->setStyleSheet("QMenu{background:#24282e;border:1px solid #49515c;color:#eef0f3;padding:6px;}"
+            "QMenu::item{padding:7px 25px 7px 10px;min-width:170px;border-radius:3px;}"
+            "QMenu::item:disabled{color:#8e99a5;}"
+            "QMenu::item:selected{background:#494034;color:#ffca81;}"
+            "QMenu::separator{height:1px;background:#414850;margin:4px;}");
+        return menu;
+    }
+    void catalog(QPoint pt,int anchor=0,bool replace=false) {
+        if (!session || (!replace && bus().full())) return;
+        auto* menu=popup("fxCatalog");
+        const int channel=view.bus;
+        std::string_view previous;
+        for(const auto& item:FxCatalog) {
+            if(item.latencyFrames!=0) continue;
+            if(item.category!=previous) {
+                if (!previous.empty()) menu->addSeparator();
+                auto* category=menu->addAction(qstr(item.category).toUpper());
+                category->setFont(type(11,QFont::DemiBold));
+                category->setEnabled(false);
+                previous=item.category;
+            }
+            auto* action=menu->addAction(qstr(item.name));
+            action->setObjectName("add_"+qstr(item.key));
+            action->setToolTip(qstr(item.detail));
+            QObject::connect(action,&QAction::triggered,owner,[this,channel,kind=item.type,anchor,replace]{
+                if (session && channel==view.bus) add(kind,anchor,replace);
+            });
         }
-        return song().rack.limiter.enabled;
+        // Open within the host's right edge even if the screen is wider.
+        const int right=owner->mapToGlobal(QPoint(owner->width()-7,0)).x();
+        pt.setX(std::min(pt.x(),right-menu->sizeHint().width()));
+        menu->popup(pt);
+    }
+    void actions(int id,QPoint point) {
+        if (!bus().find(id)) return;
+        auto* menu=popup("fxOptions");
+        auto item=[&](QString label,QString key,bool on,std::function<void()> fn){
+            auto* a=menu->addAction(label);
+            a->setObjectName(key);
+            a->setEnabled(on);
+            QObject::connect(a,&QAction::triggered,owner,[this,channel=view.bus,id,f=std::move(fn)]{
+                if (session && view.bus==channel && bus().find(id)) f();
+            });
+        };
+        item("Insert before…","fxInsert",!bus().full(),[=,this]{catalog(point,id);});
+        item("Replace…","fxReplace",bus().nextId<MaxFxId,[=,this]{catalog(point,id,true);});
+        item("Duplicate","fxDuplicate",!bus().full(),[this,id]{duplicate(id);});
+        menu->addSeparator();
+        item("Move up","fxUp",bus().index(id)>0,[this,id]{reorder(id,bus().index(id)-1);});
+        item("Move down","fxDown",bus().index(id)+1<bus().count,[this,id]{reorder(id,bus().index(id)+1);});
+        menu->addSeparator();
+        item("Remove","fxRemove",true,[this,id]{remove(id);});
+        const int right=owner->mapToGlobal(QPoint(owner->width()-7,0)).x();
+        point.setX(std::min(point.x(),right-menu->sizeHint().width()));
+        menu->popup(point);
+    }
+    void makeStrip() {
+        auto* header=new QWidget(owner);
+        header->setObjectName("chainHeader");
+        header->setAttribute(Qt::WA_StyledBackground);
+        auto* row=new QHBoxLayout(header);
+        row->setSpacing(4); row->setContentsMargins(0,0,6,0);
+        instrumentTab=button("Instrument",Button::Tab,"tab_instrument",[this]{choose(0);});
+        row->addWidget(instrumentTab,2);
+        expand=button("FX",Button::Tab,"fxView",[this] {
+            browsing=!browsing;
+            refresh();
+            list->reveal(selection());
+        });
+        expand->setToolTip("Show full effects chain or return to editor");
+        row->addWidget(expand,2);
+        addButton=button("+  Add FX",Button::Key,"addFx",[this] {
+            catalog(addButton->mapToGlobal(QPoint(0,addButton->height())));
+        });
+        addButton->setFixedWidth(94);
+        row->addWidget(addButton);
+        strip=header;
+        root->addWidget(strip);
+        list=new InsertList(edits(),owner);
+        list->choose=[this](int id){choose(id);};
+        list->power=[this](int id){toggle(id);};
+        list->remove=[this](int id){remove(id);};
+        list->duplicate=[this](int id){duplicate(id);};
+        list->reorder=[this](int id,int to){reorder(id,to);};
+        list->menu=[this](int id,QPoint p){actions(id,p);};
+        root->addWidget(list);
+        filler=new QWidget(owner);
+        root->addWidget(filler,1);
+        filler->hide(); list->hide(); strip->hide();
+    }
+    void sizeList() {
+        if (!session || !list) return;
+        const int h=owner->height();
+        const int n=browsing ? h-42 : std::clamp(h-445,InsertList::Row,4*InsertList::Row);
+        list->sync(&bus(),selection(),n);
+        const bool fit=!browsing || (content &&
+            h-40-list->height() >= content->minimumSizeHint().height()+2);
+        if (content) content->setVisible(fit);
+        filler->setVisible(!fit);
+    }
+    void syncStrip() {
+        if (!session) { strip->hide(); list->sync(nullptr,0,0); filler->hide(); return; }
+        strip->show();
+        if (!bus().count) browsing=false;
+        instrumentTab->setVisible(view.bus!=Master);
+        if (view.bus!=Master) instrumentTab->light(instrument().enabled,page==Page::Instrument && !browsing);
+        const auto count=QString::number(bus().count)+" / "+QString::number(MaxFx);
+        expand->setEnabled(bus().count!=0);
+        expand->setText((view.bus==Master?"Master FX  ":"FX  ")+count+(browsing?"   ▴":"   ▾"));
+        expand->setAccessibleName(expand->text());
+        expand->light(bus().count!=0,browsing);
+        addButton->setEnabled(!bus().full());
+        addButton->setToolTip(bus().full()?"Chain full (16). Remove or replace an effect.":"Add an effect at the end of this chain");
+        sizeList();
     }
     void begin() { if (!before) before = song(); }
     void move() {
@@ -165,18 +321,16 @@ struct DeviceRack::Private {
                     return;
                 }
         }
-        change([&]{ enabled(page) = !enabled(page); });
+        if (page==Page::Instrument) change([&]{instrument().enabled=!instrument().enabled;});
+        else toggle(view.slotId);
     }
     void reset() {
         change([&]{
-            switch (page) {
-            case Page::Instrument: instrument().levelDb10 = -60; break;
-            case Page::Utility: bus().utility = {enabled(page)}; break;
-            case Page::Eq: bus().equalizer = {enabled(page)}; break;
-            case Page::Delay: bus().delay = {enabled(page)}; break;
-            case Page::Room: bus().reverb = {enabled(page)}; break;
-            case Page::Dynamics: bus().compressor = {enabled(page)}; break;
-            case Page::Limiter: song().rack.limiter = {enabled(page)}; break;
+            if (page==Page::Instrument) instrument().levelDb10=-60;
+            else if (auto* s=current()) {
+                const bool on=s->enabled();
+                s->settings=describeFx(s->type())->make();
+                s->power(on);
             }
         });
     }
@@ -209,12 +363,24 @@ struct DeviceRack::Private {
         body->addLayout(knobs,2);
     }
     void refresh() {
-        if (!session || !power) return;
-        for (int i=0; i<7; ++i)
-            if (tab[i]) tab[i]->light(enabled(Page(i)),i == int(page));
-        power->light(enabled(page));
-        power->setToolTip(enabled(page) ? "Bypass device" : "Enable device");
-        status->setText(enabled(page) ? busNames[view.bus] : "Bypass");
+        if (!session) return;
+        auto& fx=bus();
+        if ((selection() && !fx.find(selection())) || (view.bus==Master && !selection()))
+            selection()=fx.count ? fx.entries[fx.count-1].id : 0;
+        const int index=fx.index(selection());
+        const auto target=index<0 ? (view.bus==Master ? Page::Empty : Page::Instrument)
+                                 : Page(int(fx.entries[index].type()));
+        // Any displaced parameter references must be rebound before use,
+        // including after external undo/redo while an inspector is open.
+        if (!rebuilding && (!content || view.slotId!=selection() || boundIndex!=index || page!=target)) {
+            rebuild();
+            return;
+        }
+        syncStrip();
+        if (!power) return;
+        power->light(enabled());
+        power->setToolTip(enabled() ? "Bypass device" : "Enable device");
+        status->setText(enabled() ? (view.slotId ? "#"+QString::number(view.slotId) : busNames[view.bus]) : "Bypass");
         meter->levels = view.meters.bus[view.bus];
         meter->update();
         if (graph) graph->update();
@@ -225,15 +391,6 @@ struct DeviceRack::Private {
         for (auto* pair : latches) pair->setDirection(direction);
         if (eqRow) eqRow->setDirection(direction);
     }
-    void layoutTabs() {
-        if (!tabRow) return;
-        const int columns = compact ? 3 : 6;
-        int n=0;
-        for (auto* b : tab) if (b) {
-            tabRow->addWidget(b,n/columns,n%columns);
-            ++n;
-        }
-    }
     void rebuild() {
         if (rebuilding) return;
         rebuilding = true;
@@ -241,28 +398,47 @@ struct DeviceRack::Private {
         bindings.clear();
         eqRow = nullptr;
         latches.clear();
-        tab.fill(nullptr);
-        power = nullptr; tabRow = nullptr; graph = nullptr; meter = nullptr;
+        power=nullptr; graph=nullptr; meter=nullptr;
+        view.trace={}; view.meters={};
         if (content) {
+            for (auto* editor:content->findChildren<QDoubleSpinBox*>()) editor->blockSignals(true);
             root->removeWidget(content);
             content->hide();
             content->setParent(nullptr);
             content->deleteLater();
             content = nullptr;
         }
-        if (!session) { rebuilding = false; return; }
+        if (!session) { syncStrip(); rebuilding=false; return; }
+        auto& fx=bus();
+        if ((selection() && !fx.find(selection())) || (view.bus==Master && !selection()))
+            selection()=fx.count ? fx.entries[fx.count-1].id : 0;
+        view.slotId=selection();
+        boundIndex=fx.index(view.slotId);
+        page=current()?Page(int(current()->type())):(view.bus==Master?Page::Empty:Page::Instrument);
         content = new QWidget(owner);
         auto* layout = new QVBoxLayout(content);
         layout->setContentsMargins(0,0,0,0);
         layout->setSpacing(0);
-        tabRow = new QGridLayout;
-        tabRow->setSpacing(0);
-        tabRow->setContentsMargins(0,0,0,0);
-        for (int i=0; i<7; ++i) if (available(Page(i))) {
-            tab[i] = button(tabs[i],Button::Tab,"tab_"+keys[i],[this,i]{owner->showDevice(Page(i));});
+        if (page==Page::Empty) {
+            auto* text=caption("Choose a master effect",muted,15);
+            layout->addStretch();
+            layout->addWidget(text,0,Qt::AlignCenter);
+            layout->addSpacing(14);
+            auto* grid=new QGridLayout;
+            grid->setContentsMargins(14,0,14,0);
+            for (int i=0;i<int(FxCatalog.size());++i) {
+                const auto& item=FxCatalog[i];
+                auto* b=button(qstr(item.name),Button::Key,"empty_"+qstr(item.key),[this,kind=item.type]{add(kind);});
+                b->setToolTip(qstr(item.detail));
+                grid->addWidget(b,i/2,i%2);
+            }
+            layout->addLayout(grid);
+            layout->addStretch();
+            root->addWidget(content,1);
+            syncStrip();
+            rebuilding=false;
+            return;
         }
-        layoutTabs();
-        layout->addLayout(tabRow);
         auto* header = new QWidget;
         header->setObjectName("rackHeader");
         header->setAttribute(Qt::WA_StyledBackground);
@@ -271,7 +447,9 @@ struct DeviceRack::Private {
         top->setSpacing(6);
         power = button("Enable device",Button::Power,"devicePower",[this]{setPower();});
         top->addWidget(power);
-        top->addWidget(caption(titles[int(page)],text,15));
+        auto* title=caption(current()?qstr(describeFx(current()->type())->name):"SoundFont",text,15);
+        title->setSizePolicy(QSizePolicy::Preferred,QSizePolicy::Preferred);
+        top->addWidget(title);
         status = caption("",busColors[view.bus],12);
         top->addWidget(status);
         top->addStretch();
@@ -285,6 +463,7 @@ struct DeviceRack::Private {
         body->setSpacing(8);
         layout->addLayout(body,1);
         switch (page) {
+        case Page::Empty: break;
         case Page::Instrument: makeInstrument(); break;
         case Page::Eq: makeEq(); break;
         case Page::Delay: makeDelay(); break;
@@ -294,8 +473,7 @@ struct DeviceRack::Private {
         case Page::Limiter: makeLimiter(); break;
         }
         fitControls(owner->width());
-        root->addWidget(content);
-        content->show();
+        root->addWidget(content,1);
         refresh();
         rebuilding = false;
     }
@@ -404,7 +582,7 @@ void DeviceRack::Private::makeInstrument() {
 }
 
 void DeviceRack::Private::makeEq() {
-    auto& eq = bus().equalizer;
+    auto& eq = bus().get<Equalizer>(view.slotId);
     auto* graphWidget = plot();
     body->addWidget(graphWidget,3);
     auto* bands = row(3);
@@ -453,7 +631,7 @@ void DeviceRack::Private::makeEq() {
 }
 
 void DeviceRack::Private::makeDelay() {
-    auto& d = bus().delay;
+    auto& d = bus().get<Delay>(view.slotId);
     body->addWidget(plot(),3);
     auto* mode = row(5);
     binary(mode,"Sync",d.sync,"delaySync");
@@ -489,7 +667,7 @@ void DeviceRack::Private::makeDelay() {
     });
 }
 void DeviceRack::Private::makeRoom() {
-    auto& r = bus().reverb;
+    auto& r = bus().get<Reverb>(view.slotId);
     body->addWidget(plot(),3);
     auto* knobs = row();
     knobs->addWidget(dial(r.preMs,{"Pre-delay",0,150,12,1," ms"},"preDelay"));
@@ -500,7 +678,7 @@ void DeviceRack::Private::makeRoom() {
     addDials(knobs);
 }
 void DeviceRack::Private::makeUtility() {
-    auto& u = bus().utility;
+    auto& u = bus().get<Utility>(view.slotId);
     body->addWidget(plot(),3);
     auto* mode = row();
     mode->addStretch();
@@ -518,7 +696,7 @@ void DeviceRack::Private::makeUtility() {
     addDials(knobs);
 }
 void DeviceRack::Private::makeDynamics() {
-    auto& c = bus().compressor;
+    auto& c = bus().get<Compressor>(view.slotId);
     body->addWidget(plot(),3);
     auto* upper = row();
     upper->addWidget(dial(c.thresholdDb10,gain("Threshold",-600,0,-180),"threshold"));
@@ -532,7 +710,7 @@ void DeviceRack::Private::makeDynamics() {
     addDials(lower);
 }
 void DeviceRack::Private::makeLimiter() {
-    auto& limit = song().rack.limiter;
+    auto& limit = bus().get<Limiter>(view.slotId);
     body->addWidget(plot(),3);
     auto* knobs = row();
     knobs->addWidget(dial(limit.inputDb10,gain("Input",-180,180),"limitInput"));
@@ -550,6 +728,8 @@ DeviceRack::~DeviceRack() = default;
 void DeviceRack::setSession(History* history, std::function<void()> changed) {
     d->finish(false);
     d->session = history;
+    d->selected={};
+    d->browsing=false;
     d->changed = std::move(changed);
     d->rebuild();
 }
@@ -563,25 +743,37 @@ void DeviceRack::selectBus(int bus) {
     d->finish(true);
     d->view.bus = bus;
     d->view.trace = {};
-    if (!d->available(d->page)) d->page = bus == Master ? Page::Limiter : Page::Instrument;
+    d->browsing=false;
     d->rebuild();
 }
 void DeviceRack::showDevice(Page page) {
-    if (!d->available(page) || d->page == page) return;
-    d->finish(true);
-    d->page = page;
-    d->rebuild();
+    if (!d->session) return;
+    if (page==Page::Instrument) d->choose(0);
+    else if (const int id=d->bus().first(Fx(int(page)))) d->choose(id);
 }
+bool DeviceRack::selectInsert(int id) {
+    if (!d->session || !d->bus().find(id)) return false;
+    d->choose(id);
+    return true;
+}
+int DeviceRack::selectedInsert() const noexcept { return d->view.slotId; }
 void DeviceRack::setMeters(const Meters& meters) {
-    auto& v = d->view;
-    v.meters = meters;
-    v.trace[v.cursor] = meters.bus[v.bus];
-    v.cursor = (v.cursor+1)%v.trace.size();
+    auto& v=d->view;
+    v.meters=meters;
+    auto& level=v.meters.bus[v.bus];
+    if (v.slotId) {
+        const auto* fx=level.find(v.slotId);
+        level.left=fx?fx->left:0.f;
+        level.right=fx?fx->right:0.f;
+        level.reductionDb=level.limitDb=fx?fx->reductionDb:0.f;
+    }
+    v.trace[v.cursor]=level;
+    v.cursor=(v.cursor+1)%v.trace.size();
     if (d->meter) {
-        d->meter->levels = meters.bus[v.bus];
+        d->meter->levels=level;
         d->meter->update();
     }
-    if (d->graph && (d->page == Page::Dynamics || d->page == Page::Limiter || d->page == Page::Utility))
+    if (d->graph && (d->page==Page::Dynamics || d->page==Page::Limiter || d->page==Page::Utility))
         d->graph->update();
 }
 void DeviceRack::setSampleRate(int rate) {
@@ -598,10 +790,6 @@ Page DeviceRack::selectedPage() const noexcept { return d->page; }
 void DeviceRack::resizeEvent(QResizeEvent* e) {
     QWidget::resizeEvent(e);
     d->fitControls(width());
-    const bool narrow = width() < 474;
-    if (narrow != d->compact) {
-        d->compact = narrow;
-        d->layoutTabs();
-    }
+    d->sizeList();
 }
 } // namespace ayaori::devices

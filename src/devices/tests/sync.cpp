@@ -41,7 +41,7 @@ int main() {
             }
         }
         auto song = demo();
-        song.rack.bus[Master].delay = Delay{true,true,false,100,PPQ,0,100,0};
+        song.rack.bus[Master].add(Delay{true,true,false,100,PPQ,0,100,0});
         const auto plan = compile(song,rate);
         Player stream(plan);
         const int time = rate / 2;

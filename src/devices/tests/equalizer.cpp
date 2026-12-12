@@ -62,8 +62,8 @@ int main() {
             stream.render(plan, 0, rate, out.data());
             return rms(out, rate/2, rate);
         };
-        auto& eq = s.rack.bus[0].equalizer;
-        auto& post = s.rack.bus[Master].equalizer;
+        auto& eq = s.rack.bus[0].add(Equalizer{});
+        auto& post = s.rack.bus[Master].add(Equalizer{});
         const double dry = apply();
         eq.enabled = true;
         eq.bands[2] = {Filter::Bell, 440, 60, 120};

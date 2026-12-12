@@ -6,6 +6,6 @@
 
 namespace ayaori::devices {
 std::string encodeRack(const State&);
-State decodeRack(std::string_view& in, const std::filesystem::path* project);
+State decodeRack(std::string_view& in, const std::filesystem::path* project, int schema);
 void saveBanks(const State&, const std::filesystem::path& project);
 }

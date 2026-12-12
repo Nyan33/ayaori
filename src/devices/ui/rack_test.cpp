@@ -80,7 +80,7 @@ int main(int argc, char** argv) {
         CHECK(std::any_of(c.audio.begin(),c.audio.end(),[](float x){return x>.001f;}));
         ++notes;
     });
-    rack.resize(620,560);
+    rack.resize(620,800);
     rack.show();
     pump();
     const auto capture = [&](QString name) {
@@ -103,74 +103,79 @@ int main(int argc, char** argv) {
     click(rack,"audition69");
     CHECK(notes == 1);
     capture("SoundFont");
-    click(rack,"tab_eq");
+    rack.showDevice(Page::Eq); pump();
     CHECK(rack.selectedPage() == Page::Eq);
     auto* graph = control(rack,"responsePlot");
     const auto before = history.song;
     int x = 37+int(std::lround((graph->width()-61)*std::log(1000./20)/std::log(1000.)));
     int y = 16+(graph->height()-43)/2;
     drag(graph,{x,y},{x-17,y-31});
-    CHECK(edits==3 && history.song.rack.bus[2].equalizer.bands[3].gainDb10 > 0);
+    CHECK(edits==3 && history.song.rack.bus[2].firstOf<Equalizer>().bands[3].gainDb10 > 0);
     CHECK(history.undo() && history.song == before);
     CHECK(history.redo()); rack.refresh();
     capture("EQ");
-    click(rack,"tab_delay");
+    rack.showDevice(Page::Delay); pump();
     CHECK(rack.selectedPage() == Page::Delay);
     auto* knob = control(rack,"feedback");
     const auto initial = history.song;
     auto at = knob->rect().center();
     drag(knob,at,at-QPoint(0,39));
-    CHECK(edits==4 && history.song.rack.bus[2].delay.feedback > 32);
+    CHECK(edits==4 && history.song.rack.bus[2].firstOf<Delay>().feedback > 32);
     CHECK(history.undo() && history.song == initial);
     CHECK(history.redo()); rack.refresh();
     capture("Delay");
     click(rack,"delaySync");
-    CHECK(!history.song.rack.bus[2].delay.sync);
+    CHECK(!history.song.rack.bus[2].firstOf<Delay>().sync);
     auto* freeTime = control(rack,"delayTime");
     QTest::keyClick(freeTime,Qt::Key_Up);
-    CHECK(history.song.rack.bus[2].delay.ms == 380);
+    CHECK(history.song.rack.bus[2].firstOf<Delay>().ms == 380);
     click(rack,"delaySync");
     click(rack,"pingPong");
-    CHECK(!history.song.rack.bus[2].delay.pingPong);
+    CHECK(!history.song.rack.bus[2].firstOf<Delay>().pingPong);
     click(rack,"pingPong");
     click(rack,"devicePower");
-    CHECK(!history.song.rack.bus[2].delay.enabled);
+    CHECK(!history.song.rack.bus[2].firstOf<Delay>().enabled);
     click(rack,"devicePower");
-    click(rack,"tab_room"); capture("Room");
-    click(rack,"tab_utility"); click(rack,"mono");
-    CHECK(history.song.rack.bus[2].utility.mono);
+    rack.showDevice(Page::Room); pump(); capture("Room");
+    rack.showDevice(Page::Utility); pump(); click(rack,"mono");
+    CHECK(history.song.rack.bus[2].firstOf<Utility>().mono);
     click(rack,"mono");
     capture("Utility");
     rack.selectBus(Master); pump();
-    CHECK(!rack.findChild<QWidget*>("tab_instrument"));
-    click(rack,"tab_dynamics");
+    CHECK(!rack.findChild<QWidget*>("tab_instrument")->isVisible());
+    rack.showDevice(Page::Dynamics); pump();
     feed(rack,history.song);
     capture("Compressor");
-    click(rack,"tab_limiter");
+    rack.showDevice(Page::Limiter); pump();
     auto* input = control(rack,"limitInput");
     QTest::mouseClick(input,Qt::RightButton);
     auto* box = input->findChild<QDoubleSpinBox*>("typeValue");
     CHECK(box);
     box->setValue(12);
     QTest::keyClick(box,Qt::Key_Return); pump();
-    CHECK(history.song.rack.limiter.inputDb10 == 120);
+    CHECK(history.song.rack.bus[Master].firstOf<Limiter>().inputDb10 == 120);
     const auto gr = feed(rack,history.song);
     CHECK(gr > .1);
     capture("Limiter");
     click(rack,"deviceReset");
-    CHECK(history.song.rack.limiter.inputDb10 == 0);
+    CHECK(history.song.rack.bus[Master].firstOf<Limiter>().inputDb10 == 0);
     rack.selectBus(2);
+    CHECK(history.song.rack.bus[2].append(Fx::Dynamics));
+    CHECK(history.song.rack.bus[2].append(Fx::Limiter));
+    rack.refresh();
     pump();
     for (auto size : {QSize(320,480), QSize(480,480), QSize(360,620)}) {
         rack.resize(size);
-        for (auto tab : {"instrument","utility","eq","delay","room","dynamics"}) {
-            click(rack,QString("tab_")+tab);
+        for (int i=0;i<7;++i) {
+            const QString tab=QStringList{"instrument","utility","eq","delay","room","dynamics","limiter"}.at(i);
+            rack.showDevice(Page(i)); pump();
+            CHECK(rack.selectedPage()==Page(i));
             CHECK(rack.width() == size.width() && rack.height() == size.height());
             for (auto* child : rack.findChildren<QWidget*>()) {
                 if (!child->isVisible() || child->isWindow()) continue;
                 auto top = child->mapTo(&rack,QPoint(0,0));
                 if (!rack.rect().contains(QRect(top,child->size()))) {
-                    std::cerr << "outside: " << child->objectName().toStdString() << " " << tab << "\n";
+                    std::cerr << "outside: " << child->objectName().toStdString() << " " << tab.toStdString() << "\n";
                     return 2;
                 }
             }

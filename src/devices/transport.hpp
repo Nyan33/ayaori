@@ -36,7 +36,7 @@ class Transport final {
     Slot<Cue> cue;
     const int rate;
     int pos{}, age{};
-    std::atomic<bool> run{};
+    std::atomic<bool> run{}, repeat{true};
     std::atomic<int> seek{-1},head{};
     // Bounded SPSC: skip a meter update when the display is stalled. Never
     // stall the renderer. The UI drains all pending peaks in one refresh.
@@ -58,6 +58,9 @@ public:
     }
     void collect() { stream.collect(); cue.collect(); }
     void play() noexcept { run.store(true); }
+    void pause() noexcept { run.store(false); } // Keep playhead and effect memories.
+    void setLoop(bool value) noexcept { repeat.store(value); }
+    bool loops() const noexcept { return repeat.load(); }
     void stop() noexcept { run.store(false); seek.store(0); }
     void jump(int tick) noexcept { seek.store(std::clamp(tick,0,SongTicks-1)); }
     bool playing() const noexcept { return run.load(); }
@@ -75,6 +78,14 @@ public:
                 a.right=std::max(a.right,b.right);
                 a.reductionDb=std::max(a.reductionDb,b.reductionDb);
                 a.limitDb=std::max(a.limitDb,b.limitDb);
+                for (int k=0;k<MaxFx;++k) {
+                    auto& target=a.effect[k];
+                    const auto& m=b.effect[k];
+                    if (target.id!=m.id) target={m.id};
+                    target.left=std::max(target.left,m.left);
+                    target.right=std::max(target.right,m.right);
+                    target.reductionDb=std::max(target.reductionDb,m.reductionDb);
+                }
             }
             i=(i+1)%Capacity;
         }
@@ -86,7 +97,7 @@ public:
     void render(float* out, int frames) noexcept {
         if (frames<=0) return;
         stream.accept([&](Stream* old, Stream& next) {
-            pos = old ? next.continueFrom(*old,pos) : 0;
+            pos = old ? (pos==old->plan.frames ? next.plan.frames : next.continueFrom(*old,pos)) : 0;
         });
         Stream* now=stream.live;
         const int target=seek.exchange(-1);
@@ -98,9 +109,15 @@ public:
         cue.accept([&](Cue*,Cue&){age=0;});
         Meters levels;
         if (now && run.load()) {
-            now->render(pos,frames,out,true);
+            const bool looping=repeat.load();
+            if (pos>=now->plan.frames) pos=0;
+            now->render(pos,frames,out,looping);
             levels=now->player.meters();
-            pos=int((int64_t(pos)+frames)%now->plan.frames);
+            const auto future=int64_t(pos)+frames;
+            if (!looping && future>=now->plan.frames) {
+                pos=now->plan.frames;
+                run.store(false);
+            } else pos=int(future%now->plan.frames);
         } else std::fill_n(out,size_t(frames)*2,0.f);
         if (cue.live && age<rate/5) {
             cue.live->add(age,frames,out);

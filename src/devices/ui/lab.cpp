@@ -282,7 +282,7 @@ public:
         setAudioAvailable(offline || (sink && sink->state()!=QAudio::StoppedState));
         connect(&timer,&QTimer::timeout,this,[this]{refresh();});
         if (!offline) timer.start(33);
-        resize(620,675);
+        resize(620,846);
     }
     ~Lab() override {
         timer.stop();
@@ -294,7 +294,7 @@ public:
         int schema=0;
         auto song=readSong(native(file),&schema);
         // Keep older projects intact until Save As is explicitly chosen.
-        install(std::move(song),schema==4 ? file : QString{});
+        install(std::move(song),schema==6 ? file : QString{});
     }
     void saveTo(const QString& file) {
         saveSong(history.song,native(file));
@@ -316,6 +316,7 @@ public:
         rendering.get();
     }
     void smoke(const QDir& dir);
+    void inserts(const QDir& dir,const QString& path);
     void monitor(const QDir& dir);
 };
 
@@ -341,13 +342,14 @@ void Lab::smoke(const QDir& dir) {
     undo->trigger();
     require(history.song==clean,"Undo");
     redo->trigger();
-    click("tab_delay");
+    rack->showDevice(Page::Delay); QApplication::processEvents();
     click("pingPong");
-    require(!history.song.rack.bus[2].delay.pingPong,"Delay edit");
+    require(!history.song.rack.bus[2].firstOf<Delay>().pingPong,"Delay edit");
     saveTo(project);
     const auto expected=history.song;
     install(studies());
     loadFrom(project);
+    rack->showDevice(Page::Delay);
     require(history.song==expected && !history.canUndo(),"Reload");
     exportTo(wav);
     require(!bounce->isEnabled(),"Export in progress");
@@ -372,7 +374,7 @@ void Lab::smoke(const QDir& dir) {
         if (total%(data.size()*6)==0) refresh();
         if (total==data.size()*90) {
             buses[Master]->click();
-            click("tab_dynamics");
+            rack->showDevice(Page::Dynamics); QApplication::processEvents();
         }
         if (total==data.size()*380) {
             QApplication::processEvents();
@@ -384,6 +386,77 @@ void Lab::smoke(const QDir& dir) {
     require(source.read(data.data(),4096)==4096 && source.transport.tick()==0,"Stop button");
     std::cout << "Rack smoke: SF2 preset, undo/redo, delay, project save/reload; "
               << total/2 << " PCM samples same as WAV via non-aligned QIODevice reads\n";
+}
+
+void Lab::inserts(const QDir& dir,const QString& path) {
+    auto project=dir.filePath("Ten-delays.ayaori");
+    auto wav=dir.filePath("Ten-delays.wav");
+    auto photo=dir.filePath("Ten-delays.png");
+    require(!QFile::exists(project) && !QFile::exists(wav) && !QFile::exists(photo),
+            "Use an empty output folder");
+    loadFrom(path);
+    auto& fx=history.song.rack.bus[1];
+    require(fx.count==10 && fx.index(10)==7 && fx.get<Delay>(10).ms==164 &&
+            fx.find(7) && !fx.find(7)->enabled() && fx.find(8) && fx.find(8)->mix==30,
+            "Expected edited ten-delay input");
+    saveTo(project);
+    const auto expected=history.song;
+    install(studies());
+    loadFrom(project);
+    require(history.song==expected && !history.canUndo(),"Reload ten inserts");
+    resize(620,976);
+    buses[1]->click();
+    require(rack->selectInsert(10),"Select #10 in restored chain");
+    auto* all=rack->findChild<QAbstractButton*>("fxView");
+    require(all && all->isEnabled(),"Expand slots");
+    all->click();
+    QApplication::processEvents();
+    require(rack->findChild<QWidget*>("delayTime")->isVisible(),"Delay inspector");
+    exportTo(wav);
+    finishExport();
+    QFile file(wav);
+    require(file.open(QIODevice::ReadOnly) && file.seek(44),"WAV data");
+    playButton->click();
+    require(source.transport.playing(),"Play button");
+    QByteArray data(4097,Qt::Uninitialized);
+    qint64 total=0;
+    while (!file.atEnd()) {
+        auto reference=file.read(data.size());
+        require(!reference.isEmpty() && source.read(data.data(),reference.size())==reference.size(),
+                "Audio source read");
+        require(!std::memcmp(data.constData(),reference.constData(),size_t(reference.size())),
+                "Playback and exported samples differ");
+        total+=reference.size();
+        if (total%(data.size()*6)==0) refresh();
+        if (total==data.size()*380) {
+            QApplication::processEvents();
+            require(grab().save(photo),"Window capture");
+        }
+    }
+    stopButton->click();
+    require(total==Rate*16*4 && QFile::exists(photo),"Expected stereo length");
+    // Match is not enough if both paths could be dry. Bypass in a copy,
+    // quantize the reference, and check that the ten-slot rack changes it.
+    auto without=expected;
+    without.rack.bus[1]={};
+    Stream bypass(without);
+    require(file.seek(44),"Rewind");
+    std::array<float,1024> scratch{};
+    int changes=0,peak=0;
+    for(int pos=0;pos<bypass.plan.frames;pos+=512) {
+        auto n=std::min(512,bypass.plan.frames-pos);
+        bypass.render(pos,n,scratch.data());
+        auto ref=file.read(4*n);
+        require(ref.size()==4*n,"Read WAV");
+        for (int i=0;i<2*n;++i) {
+            const int sample=int16_t(uint8_t(ref[2*i]) | (uint16_t(uint8_t(ref[2*i+1]))<<8));
+            if (sample!=quantize(scratch[i])) ++changes;
+            peak=std::max(peak,std::abs(sample));
+        }
+    }
+    require(changes>Rate && peak>1000 && peak<32767,"Audible, unclipped effects");
+    std::cout << "Ten-delay host: " << total/2 << " identical playback/WAV PCM samples, "
+              << changes << " differ from bypass, peak " << peak << "/32767\n";
 }
 
 void Lab::monitor(const QDir& dir) {
@@ -413,7 +486,8 @@ int main(int argc, char** argv) {
     app.setApplicationName("Ayaori Rack");
     const auto args=app.arguments();
     const auto arg=args.value(1);
-    const bool smoke=arg=="--smoke", monitor=arg=="--device-smoke";
+    const bool inserts=arg=="--inserts-smoke";
+    const bool smoke=arg=="--smoke" || inserts, monitor=arg=="--device-smoke";
     try {
         Lab window(Route{smoke},smoke);
         window.show();
@@ -422,6 +496,7 @@ int main(int argc, char** argv) {
             require(temporary.isValid(),"Temporary directory");
             QDir out(args.value(2,temporary.path()));
             require(out.mkpath("."),"Output directory");
+            if (inserts) {window.inserts(out,args.value(3)); return 0;}
             if (smoke) {window.smoke(out); return 0;}
             window.monitor(out);
             return app.exec();

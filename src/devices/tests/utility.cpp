@@ -26,15 +26,15 @@ int main() {
     trim.process(stereo,3);
     CHECK(std::abs(20*std::log10(stereo[2]/.5)+6)<1e-5 && stereo[3] == 0);
     auto s = demo();
-    s.rack.bus[0].utility = {true,false,0,100};
-    s.rack.bus[Master].utility = {true,true};
+    s.rack.bus[0].add(Utility{true,false,0,100});
+    s.rack.bus[Master].add(Utility{true,true});
     auto plan = compile(s);
     Player p(plan);
     float test[1024]{};
     p.render(plan,0,512,test);
     CHECK(p.meters().bus[0].left == 0 && p.meters().bus[0].right > 0);
     for (int i=0; i<1024; i+=2) CHECK(std::abs(test[i]-test[i+1]) < 1e-6);
-    s.rack.bus[0].utility.width = 201;
+    s.rack.bus[0].firstOf<Utility>().width = 201;
     CHECK(!s.valid());
     std::cout << "Mono cancellation and sum, width, -6 dB gain, balance, track and master verified\n";
 }

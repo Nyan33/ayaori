@@ -29,7 +29,7 @@ int main(int argc, char** argv) {
     int schema = 0;
     auto data = encode(s);
     auto copy = decode(data, &schema);
-    CHECK(copy == s && schema == 4 && encode(copy) == data);
+    CHECK(copy == s && schema == 6 && encode(copy) == data);
     auto p = compile(s), q = compile(copy);
     std::vector<float> a(2*Rate), b(2*Rate);
     Player(p).render(p,0,Rate,a.data());

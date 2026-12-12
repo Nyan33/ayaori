@@ -5,7 +5,7 @@
 namespace ayaori::devices::ui {
 
 struct View {
-    int bus = 2, band = 3, rate = Rate, tick{};
+    int bus = 2, band = 3, rate = Rate, tick{}, slotId{};
     Meters meters{};
     std::array<Meters::Bus, 180> trace{};
     size_t cursor{};
@@ -20,7 +20,7 @@ class Plot final : public QWidget {
 public:
     Plot(Page, Song&, View&, Edits, QWidget* parent = nullptr);
     std::function<void(int)> selectBand;
-    QSize minimumSizeHint() const override { return {220,page == Page::Eq ? 105 : 130}; }
+    QSize minimumSizeHint() const override { return {220,page == Page::Eq ? 105 : 115}; }
     QSize sizeHint() const override { return {400,224}; }
 private:
     Page page;

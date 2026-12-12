@@ -14,6 +14,7 @@ add_library(ayaori_core
     src/devices/dynamics.cpp
     src/devices/equalizer.cpp
     src/devices/factory_bank.cpp
+    src/devices/fx_dsp.cpp
     src/devices/player.cpp
     src/devices/room.cpp
     src/devices/sampler.cpp
@@ -21,6 +22,8 @@ add_library(ayaori_core
     src/devices/studies.cpp
 )
 configure_file(src/devices/tests/v2.ayaori v2.ayaori COPYONLY)
+configure_file(src/devices/tests/v4.ayaori v4.ayaori COPYONLY)
+configure_file(src/devices/tests/v4-slides.ayaori v4-slides.ayaori COPYONLY)
 configure_file(v1.ayaori v1.ayaori COPYONLY)
 add_executable(ayaori_test tests.cpp)
 target_link_libraries(ayaori_test PRIVATE ayaori_core)
@@ -56,6 +59,14 @@ add_device_test(export)
 add_device_test(realtime)
 add_device_test(slides)
 add_device_test(transport)
+add_device_test(fx_catalog)
+add_device_test(fx_slots)
+add_device_test(fx_dsp)
+add_device_test(fx_blend)
+add_device_test(fx_tails)
+add_device_test(fx_routes)
+add_device_test(fx_projects)
+add_device_test(fx_ten)
 
 if(WIN32)
     enable_language(RC)

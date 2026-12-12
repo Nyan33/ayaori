@@ -92,53 +92,104 @@ void row(IO& io, T& head, Fields&... fields) {
 }
 
 template<class IO, class Config>
-void visit(IO& io, Config& state) {
+void instruments(IO& io, Config& state) {
     io.token("{\"instruments\":[");
-    for (int i = 0; i < Master; ++i) {
+    for (int i=0;i<Master;++i) {
         if (i) io.token(",");
-        auto& p = state.instruments[i];
+        auto& p=state.instruments[i];
         row(io,p.enabled,p.font,p.bank,p.program,p.levelDb10);
     }
-    io.token("],\"buses\":[");
-    for (int i = 0; i <= Master; ++i) {
-        if (i) io.token(",");
-        auto& b = state.bus[i];
-        auto& u = b.utility;
-        io.token("{\"utility\":");
-        row(io,u.enabled,u.mono,u.gainDb10,u.balance,u.width);
-        io.token(",\"eq\":[");
-        io.field(b.equalizer.enabled);
-        for (auto& f : b.equalizer.bands) {
+}
+
+template<class IO, class P>
+void parameters(IO& io,P& p) {
+    using T=std::remove_cvref_t<P>;
+    if constexpr (std::is_same_v<T,Utility>) row(io,p.enabled,p.mono,p.gainDb10,p.balance,p.width);
+    else if constexpr (std::is_same_v<T,Equalizer>) {
+        io.token("["); io.field(p.enabled);
+        for (auto& f:p.bands) {
             io.token(","); row(io,f.type,f.hz,f.gainDb10,f.q100);
         }
-        io.token("],\"delay\":");
-        auto& d = b.delay;
-        row(io,d.enabled,d.sync,d.pingPong,d.ms,d.ticks,d.dry,d.wet,d.feedback);
-        io.token(",\"room\":");
-        auto& r = b.reverb;
-        row(io,r.enabled,r.preMs,r.decayMs,r.damping,r.mix);
-        io.token(",\"comp\":");
-        auto& c = b.compressor;
-        row(io,c.enabled,c.thresholdDb10,c.ratio10,c.attackMs10,c.releaseMs,c.kneeDb10,c.makeupDb10);
+        io.token("]");
+    } else if constexpr (std::is_same_v<T,Delay>)
+        row(io,p.enabled,p.sync,p.pingPong,p.ms,p.ticks,p.dry,p.wet,p.feedback);
+    else if constexpr (std::is_same_v<T,Reverb>)
+        row(io,p.enabled,p.preMs,p.decayMs,p.damping,p.mix);
+    else if constexpr (std::is_same_v<T,Compressor>)
+        row(io,p.enabled,p.thresholdDb10,p.ratio10,p.attackMs10,p.releaseMs,p.kneeDb10,p.makeupDb10);
+    else {
+        static_assert(std::is_same_v<T,Limiter>);
+        row(io,p.enabled,p.inputDb10,p.ceilingDb10,p.releaseMs);
+    }
+}
+
+void migrate4(Reader& io, State& state) {
+    instruments(io,state);
+    // Keep every enabled or customized insert in the exact former order.
+    // Untouched bypass defaults were placeholders, not user instances.
+    auto take=[&](FxBus& bus,auto p) {
+        parameters(io,p);
+        require(p.valid());
+        if (p!=decltype(p){}) require(bus.append(p)!=0);
+    };
+    io.token("],\"buses\":[");
+    for (int i=0;i<=Master;++i) {
+        if (i) io.token(",");
+        auto& bus=state.bus[i];
+        io.token("{\"utility\":"); take(bus,Utility{});
+        io.token(",\"eq\":"); take(bus,Equalizer{});
+        io.token(",\"delay\":"); take(bus,Delay{});
+        io.token(",\"room\":"); take(bus,Reverb{});
+        io.token(",\"comp\":"); take(bus,Compressor{});
         io.token("}");
     }
-    io.token("],\"limiter\":");
-    auto& l = state.limiter;
-    row(io,l.enabled,l.inputDb10,l.ceilingDb10,l.releaseMs);
+    io.token("],\"limiter\":"); take(state.bus[Master],Limiter{});
     io.token("}");
+}
+
+template<class IO, class Config>
+void visit6(IO& io, Config& state) {
+    instruments(io,state);
+    io.token("],\"chains\":[");
+    for (int i=0;i<=Master;++i) {
+        if (i) io.token(",");
+        auto& bus=state.bus[i];
+        io.token("["); io.field(bus.nextId); io.token(","); io.field(bus.count);
+        require(bus.count>=0 && bus.count<=MaxFx);
+        for (int j=0;j<bus.count;++j) {
+            auto& item=bus.entries[j];
+            io.token(",["); io.field(item.id); io.token(",\"");
+            if constexpr (std::is_same_v<IO,Reader>) {
+                const auto n=io.in.find('"');
+                require(n<=32);
+                const auto* entry=describeFx(io.in.substr(0,n));
+                require(entry && entry->latencyFrames==0);
+                item.settings=entry->make();
+                io.in.remove_prefix(n);
+            } else io.token(describeFx(item.type())->key);
+            io.token("\","); io.field(item.mix); io.token(",");
+            std::visit([&](auto& p){parameters(io,p);},item.settings);
+            io.token("]");
+        }
+        io.token("]");
+        require(bus.valid());
+    }
+    io.token("]}");
 }
 } // namespace
 
 std::string encodeRack(const State& state) {
     Writer writer;
-    visit(writer, state);
+    require(state.valid());
+    visit6(writer,state);
     return std::move(writer.out);
 }
 
-State decodeRack(std::string_view& in, const fs::path* project) {
+State decodeRack(std::string_view& in, const fs::path* project, int schema) {
     State state;
     Reader reader{in,project,{}};
-    visit(reader,state);
+    if (schema==4) migrate4(reader,state);
+    else { require(schema==6); visit6(reader,state); }
     require(state.valid());
     return state;
 }

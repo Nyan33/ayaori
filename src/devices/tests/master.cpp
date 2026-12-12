@@ -33,8 +33,8 @@ int main() {
         }
         CHECK(a == b);
         auto stress = song;
-        stress.rack.bus[Master].utility = {true,false,120,0,128};
-        stress.rack.limiter.inputDb10 = 120;
+        stress.rack.bus[Master].insert(0,Utility{true,false,120,0,128});
+        stress.rack.bus[Master].firstOf<Limiter>().inputDb10 = 120;
         auto loud = compile(stress,rate);
         Player guard(loud);
         guard.render(loud,0,rate,b.data());

@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "soundfont.hpp"
-#include "equalizer.hpp"
-#include "delay.hpp"
-#include "dynamics.hpp"
-#include "room.hpp"
+#include "fx.hpp"
 #include <array>
 
 namespace ayaori::devices {
@@ -28,25 +25,10 @@ struct Instrument {
     }
 };
 
-struct Bus {
-    Utility utility;
-    Equalizer equalizer;
-    Delay delay;
-    Reverb reverb;
-    Compressor compressor;
-    bool valid() const noexcept {
-        return utility.valid() && equalizer.valid() && delay.valid() &&
-               reverb.valid() && compressor.valid();
-    }
-    bool operator==(const Bus&) const = default;
-};
-
 struct State {
     std::array<Instrument, Master> instruments{};
-    std::array<Bus, Master + 1> bus{};
-    Limiter limiter;
+    std::array<FxBus, Master + 1> bus{};
     bool valid() const noexcept {
-        if (!limiter.valid()) return false;
         for (auto& b : bus) if (!b.valid()) return false;
         for (auto& i : instruments) if (!i.valid()) return false;
         return true;

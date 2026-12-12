@@ -11,6 +11,14 @@ track and master inserts, save the project and export a WAV without a plug-in
 host. The rack is not yet embedded in the separate desktop branch or the
 old Win32 piano roll.
 
+**Try the mixer:** select **Bass → + Add FX → Stereo delay**, or use
+the row menu to duplicate a setting. Each track and Master can run up to
+**16** effects in order, including repeated instances. Drag a row to move
+it, switch its power to bypass it, or drag its small **Mix** knob to blend
+only that insert. Click the **FX** count to expand the list. See the
+[signal path, keyboard controls and ten-delay test](src/devices/README.md#effect-slots).
+Ordered projects use schema 6. Work on a copy of older sessions.
+
 ```sh
 cmake -S . -B build-rack -DCMAKE_BUILD_TYPE=Release -DAYAORI_DEVICE_RACK=ON
 cmake --build build-rack --parallel

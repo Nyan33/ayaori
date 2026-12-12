@@ -75,12 +75,17 @@ targets. On a future Android front end double-tap dispatches that action
 after ruling out multi-touch navigation; long press replaces right-click.
 No mobile UI is implemented here. F7 and F9 are desktop layout switches.
 
-## Built-in device branch · schema 4
+## Built-in devices and ordered inserts · schema 6
 
 The headless device boundary is `src/devices/`. A prepared `Stream` owns an
 immutable `Plan` and a single-consumer `Player`. Stateful effects run on each
-of three track buses and the stereo sum. The master limiter follows the sum
-and all master inserts. Playback and WAV export never share mutable DSP
+of three track buses and the stereo sum. Each chain holds up to 16 ordered
+instances; a limiter can run in any slot. A new copy inherits settings but
+not processing history. A move keeps the ID and thus compatible history.
+A powered-down slot bypasses processing. Mix zero still runs DSP so that
+later wet changes can reveal existing tails. Output peaks and reduction
+are metered per instance. All registered effects have zero processor
+latency. Playback and WAV export never share mutable DSP
 state. SF2 bytes are immutable, stored once per loaded asset and shared by
 project edits. No parsing or disk I/O belongs in a render call.
 
@@ -101,7 +106,9 @@ a prototype bridge to test the devices before desktop integration; large
 bank operations may still stall the control thread. Qt and Blender are
 not required to compile or run headless tests.
 
-The [device guide](src/devices/README.md) describes the schema 4 manifest,
+The [device guide](src/devices/README.md) describes the schema 6 manifest,
 gesture contract, per-instrument capabilities, limits and reproduction
-commands. Schema 3 belongs to a separate desktop experiment. This branch
-deliberately rejects that schema until a joint migration is implemented.
+commands. The v4 fixed rack migrates to the same audible order with host
+Mix at 100%, including the master limiter last. Schema 3 belongs to a
+separate desktop experiment; 5 is reserved for joint migration. Both are
+rejected rather than silently dropping unsupported data.

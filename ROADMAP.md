@@ -1,6 +1,6 @@
 # Ayaori · Roadmap
 
-All milestones are open. Checked items below refer to the headless prototype only. The native workstation and the optional Windows plug-in experiment can progress independently. Each milestone ends with a reproducible demonstration, not a feature count.
+All milestones are open. Checked items refer only to the engine or explicitly named experiments. The native workstation and the optional Windows plug-in experiment can progress independently. Each milestone ends with a reproducible demonstration, not a feature count.
 
 ## M0 · Hear the same bar everywhere
 
@@ -53,5 +53,11 @@ unified workstation or physical devices.
   moving its neighbour. Verify state recall and mid-slide seek.
 - [x] Exercise the real rack controls offscreen and compare the playback
   source against the exported WAV, not just against a second screenshot.
+- [x] On a blank Bass insert list, add ten independent delays through
+  the Qt menu, edit two, bypass one, drag another to 30%, reorder, undo,
+  redo, save and reopen. Compare every playback sample with the WAV and
+  verify the result differs from the bypassed reference.
+- [x] Keep two v4 fixtures playable after migration to v6, exercise every
+  built-in FX on a track and on Master, and reject oversized or unknown FX.
 - [ ] Integrate with the desktop mixer, migrate both experiment formats and
   verify Android and Windows hardware, device changes, and underrun counts.

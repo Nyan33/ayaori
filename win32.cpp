@@ -453,10 +453,10 @@ struct App {
         if(!fresh && path.empty()) return;
         try {
             int version=2;
-            Song next=fresh?Song{}:readSong(path,&version);legacy=version<2;
+            Song next=fresh?Song{}:readSong(path,&version);legacy=version<2 || version==4;
             audio.stop(); demoProject=false; history=History{}; song=next; saved=song; file=path;
             clip=0; selected=-1; lane=-1;show(Pane::Notes);status=fresh?L"Empty eight-bar project":L"Opened "+file.filename().wstring();
-            if(legacy) status=L"Opened a v1 project. Save under a new name to keep the original.";
+            if(legacy) status=L"Opened a legacy project. Save under a new name to keep the original.";
             update();
         } catch(...) { error(L"Cannot open this file. Your current session is unchanged."); }
     }

@@ -66,7 +66,7 @@ QRectF Plot::grid() const {
     return QRectF(rect()).adjusted(37,16,-24,-27);
 }
 QPointF Plot::node(int index) const {
-    const auto& band = song.rack.bus[view.bus].equalizer.bands[index];
+    const auto& band = song.rack.bus[view.bus].get<Equalizer>(view.slotId).bands[index];
     const auto r = grid();
     return {r.x()+r.width()*logX(band.hz),
             r.center().y() - (band.hasGain() ? band.gainDb10*r.height()/360. : 0.)};
@@ -83,7 +83,7 @@ int Plot::nearest(QPointF point) const {
 
 void Plot::eq(QPainter& p) {
     const auto r = grid();
-    auto config = song.rack.bus[view.bus].equalizer;
+    auto config = song.rack.bus[view.bus].get<Equalizer>(view.slotId);
     const bool active = config.enabled;
     config.enabled = true;
     Eq processor;
@@ -136,7 +136,7 @@ void Plot::eq(QPainter& p) {
     }
 }
 void Plot::delay(QPainter& p) {
-    const auto& d = song.rack.bus[view.bus].delay;
+    const auto& d = song.rack.bus[view.bus].get<Delay>(view.slotId);
     const int bpm = song.value(Tempo,view.tick);
     const double ms = d.sync ? 60000.*d.ticks/(PPQ*bpm) : d.ms;
     const auto r = QRectF(rect()).adjusted(37,41,-22,-26);
@@ -177,7 +177,7 @@ void Plot::delay(QPainter& p) {
 }
 
 void Plot::room(QPainter& p) {
-    const auto& c = song.rack.bus[view.bus].reverb;
+    const auto& c = song.rack.bus[view.bus].get<Reverb>(view.slotId);
     const QRectF r = grid();
     hGrid(p,r,-60,0,15);
     const double end = std::ceil((c.preMs+c.decayMs)/250.) * 250.;
@@ -237,7 +237,7 @@ void Plot::waveform(QPainter& p) {
 }
 
 void Plot::dynamics(QPainter& p) {
-    auto c = song.rack.bus[view.bus].compressor;
+    auto c = song.rack.bus[view.bus].get<Compressor>(view.slotId);
     const auto& bus = view.meters.bus[view.bus];
     Comp comp;
     comp.prepare(c,view.rate);
@@ -321,7 +321,7 @@ void Plot::meter(QPainter& p) {
         drawCurve(p,path,history,history.bottom(),ch ? teal : blue);
     }
     if (master) {
-        const int ceiling = song.rack.limiter.ceilingDb10;
+        const int ceiling = song.rack.bus[view.bus].get<Limiter>(view.slotId).ceilingDb10;
         label(p,{x0,r.top()-9,span,21},"Ceiling  "+signedDb(ceiling),amber,11,rightAlign);
         const double y = history.top()-ceiling*history.height()/600.;
         p.setPen(QPen(amber,1,Qt::DashLine));
@@ -333,6 +333,7 @@ void Plot::paintEvent(QPaintEvent*) {
     p.setRenderHint(QPainter::Antialiasing);
     well(p,QRectF(rect()).adjusted(1,1,-1,-2));
     switch(page) {
+    case Page::Empty: break;
     case Page::Eq: eq(p); break;
     case Page::Instrument: waveform(p); break;
     case Page::Delay: delay(p); break;
@@ -347,7 +348,7 @@ void Plot::mousePressEvent(QMouseEvent* e) {
     int k = nearest(e->position());
     if (k < 0) return;
     selectBand(k);
-    auto& band = song.rack.bus[view.bus].equalizer.bands[k];
+    auto& band = song.rack.bus[view.bus].get<Equalizer>(view.slotId).bands[k];
     if (e->button() == Qt::RightButton) {
         QMenu menu(this);
         for (int i=0; i<int(filterNames.size()); ++i) {
@@ -380,7 +381,7 @@ void Plot::mouseMoveEvent(QMouseEvent* e) {
     }
     const auto r = grid();
     const QPointF target = start + (e->position()-origin)*((e->modifiers()&Qt::ControlModifier) ? .1 : 1.);
-    auto& b = song.rack.bus[view.bus].equalizer.bands[drag];
+    auto& b = song.rack.bus[view.bus].get<Equalizer>(view.slotId).bands[drag];
     const double k = std::clamp((target.x()-r.x())/r.width(),0.,1.);
     b.hz = int(std::lround(20*std::pow(1000.,k)));
     if (b.hasGain()) b.gainDb10 = int(std::lround(std::clamp((r.center().y()-target.y())*360./r.height(),-180.,180.)));
@@ -410,7 +411,7 @@ void Plot::wheelEvent(QWheelEvent* e) {
     int k = nearest(e->position());
     if (k < 0) k = view.band;
     selectBand(k);
-    auto& b = song.rack.bus[view.bus].equalizer.bands[k];
+    auto& b = song.rack.bus[view.bus].get<Equalizer>(view.slotId).bands[k];
     edit.begin();
     const int delta = e->modifiers() & Qt::ControlModifier ? 1 : 5;
     b.q100 = std::clamp(b.q100+(e->angleDelta().y() > 0 ? delta : -delta),10,1200);

@@ -7,7 +7,7 @@
 
 namespace ayaori::devices {
 
-enum class Page { Instrument, Utility, Eq, Delay, Room, Dynamics, Limiter };
+enum class Page { Instrument, Utility, Eq, Delay, Room, Dynamics, Limiter, Empty };
 
 // Control-thread widget. State belongs to the host History, not this panel.
 // Feed it meter snapshots from the UI thread, never the device callback.
@@ -20,6 +20,8 @@ public:
     void setAudition(std::function<void(int track, int pitch, int velocity)> hit);
     void selectBus(int bus);
     void showDevice(Page page);
+    bool selectInsert(int stableId);
+    int selectedInsert() const noexcept;
     void setMeters(const Meters&);
     void setSampleRate(int sampleRate);
     void setPlayhead(int tick);
