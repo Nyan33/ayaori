@@ -223,14 +223,14 @@ public final class Proof extends Activity implements Runnable {
                 File missing=new File(getFilesDir(),"missing.log");
                 try {
                     FaultCheck.missing(new ProcessBuilder("/system/bin/sh","-c",command,"proof",
-                        owner,pid,box.getPath(),"missing").directory(root),missing,AUDIO_START);
+                        owner,pid,box.getPath(),"missing").directory(root),missing,AUDIO_START,this::watch);
                 } finally { if(missing.length()>0) trace(missing,"MISSING"); }
                 Log.i(TAG,"MISSING_REJECTED");
                 check(!disposed,"activity closed");
                 File idle=new File(getFilesDir(),"idle.log");
                 try {
                     FaultCheck.stalled(new ProcessBuilder("/system/bin/sh","-c",command,"proof",
-                        owner,pid,box.getPath(),"dexed").directory(root),idle,AUDIO_START,5000);
+                        owner,pid,box.getPath(),"dexed").directory(root),idle,AUDIO_START,5000,this::watch);
                 } finally { if(idle.length()>0) trace(idle,"IDLE"); }
                 Log.i(TAG,"BLOCKED_PIPE_STOPPED");
                 check(!disposed,"activity closed");

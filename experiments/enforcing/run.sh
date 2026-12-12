@@ -31,6 +31,7 @@ cd work
 w='W:'
 args=
 plugin=note-expression-synth.vst3
+overrides='winemenubuilder.exe=d;mscoree,mshtml='
 screen=640x480
 case "$4" in
     stream|editor|integrated)
@@ -42,6 +43,9 @@ case "$4" in
         args=--android-dexed-window
         plugin=Dexed.vst3
         screen=1024x768
+        if [ ! -x "$5/libayaorivkprobe.so" ]; then
+            overrides='winemenubuilder.exe=d;mscoree,mshtml,winevulkan='
+        fi
         sha256sum editor.exe Dexed.vst3/Contents/x86_64-win/Dexed.vst3 ;;
     dexed|missing)
         worker=stream.exe
@@ -110,7 +114,7 @@ set -- /system/bin/toybox env -i HOME="$r/home/xuser" USER=xuser TMPDIR="$r/tmp"
     PATH="$r/opt/wine/bin:$r/usr/bin:/system/bin" PREFIX="$r/usr" \
     PROTON_NO_NTSYNC=1 WINE_NO_DUPLICATE_EXPLORER=1 \
     BOX64_LOG=0 BOX64_NOBANNER=1 BOX64_DYNAREC=1 WINEPREFIX="$wineprefix" WINEARCH=win64 \
-    WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree,mshtml=' \
+    "WINEDLLOVERRIDES=$overrides" \
     "$@"
 "$@" WINEDEBUG=fixme-all /system/bin/sh -c 'exec "$@"' launch "$box" "$r/opt/wine/bin/wine" "$w\\$worker" \
     "$w\\$plugin" $args <&4 >&3 &

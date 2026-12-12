@@ -153,9 +153,9 @@ Run the Windows x64 probe on a clean profile with the 1.1.1 bundle above:
     <build>/editor.exe instrument/Dexed.vst3 --dexed-window
 
 The opt-in [editor only] [android dexed] [dexed window] CI selectors run
-Windows and desktop Wine only. The two Wine comparisons use 1024x768 X
-displays with GLX disabled, one without Wine Vulkan and one with CPU
-Vulkan. The latter is the required rendering control. Connect the JUCE controller and
+Windows and desktop Wine only. Require a 1024x768 X display with no GLX
+and no Wine Vulkan. Add [lavapipe] to request a second CPU Vulkan test;
+both must then pass. Connect the JUCE controller and
 processor via SDK connection proxies, discover the actual Mono Mode boolean
 by title, click its switch in the plug-in, and require a controller gesture,
 changed switch pixels, and retained state after removing and recreating the
@@ -165,10 +165,32 @@ synthetic image, or fallback UI is used. This is separate from Dexed DSP
 testing and does not, by itself, prove this editor on Android.
 
 
-On ARM use [android dexed] [dexed window] [android gui] [lavapipe] for
+On ARM use [android dexed] [dexed window] [android gui] for
 the JUCE window alone, not audio. This profile contains editor.exe and
 the separately verified Dexed bundle but no SDK sample or stream.exe.
 Use a 1024x768 private X display so the actual 866x674 editor is never
 clipped. A regular 480x800 AVD shows it at aspect-preserving scale.
 Win32 captures have absolute, host-selected destinations because this
 instrument changes the process working directory when loading its theme.
+
+
+On some virtual displays the JUCE software renderer paints the first
+frame and receives the real edit, but an absent vertical blank leaves
+its deferred invalidations queued. See GDIRenderContext in [the pinned
+JUCE source](https://github.com/juce-framework/JUCE/blob/dabd5ad13cd869cba41046947fffc8e5ce5cd662/modules/juce_gui_basics/native/juce_Windowing_windows.cpp#L4676-L4716).
+If the actual changed switch is missing after the gesture, the worker
+asks Windows to repaint the child HWNDs once. No substitute drawing,
+parameter setter or second click is allowed. DEXED_WM_PAINT logs this case.
+
+### Checking DSP recovery after the runner is gone
+
+Run python3 -B experiments/live/dexed_evidence.py path/to/live-evidence
+and add --recovery for the fault-injection lane. The report checks
+the official PE hash, app/launcher/Box64 identities and capabilities,
+MIDI requests on both sides, actual frames played and independent
+Android virtual sound-card output. Recovery additionally requires
+one app and three different Box64 PIDs, in order: rejected module,
+stalled command channel, real playback. Equality to the Windows source
+PCM is reported, not required. The watchdog tests also use isolated
+helper processes for no header, a partial packet, lifecycle cancellation
+and a process that ignores a closed pipe.

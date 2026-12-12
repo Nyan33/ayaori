@@ -9,6 +9,12 @@ import java.util.concurrent.TimeUnit;
 // Isolated negative cases. A deliberate request/reply deadlock exercises
 // timeout recovery without modifying or crashing a third-party plug-in.
 final class FaultCheck {
+    // The Activity must also own processes launched by the negative tests,
+    // so onDestroy can stop them during a long Wine startup.
+    interface Watcher {
+        WorkerGuard watch(Process child,long timeout) throws IOException;
+    }
+
     private static void check(boolean ok,String message) throws IOException {
         if(!ok) throw new IOException(message);
     }
@@ -18,9 +24,9 @@ final class FaultCheck {
         return new String(Files.readAllBytes(log.toPath()),StandardCharsets.UTF_8);
     }
 
-    static void missing(ProcessBuilder command, File log, long startupMillis) throws Exception {
+    static void missing(ProcessBuilder command, File log, long startupMillis, Watcher owner) throws Exception {
         Process p=command.redirectError(log).start();
-        try(WorkerGuard guard=new WorkerGuard(p,startupMillis)) {
+        try(WorkerGuard guard=owner.watch(p,startupMillis)) {
             check(p.waitFor(startupMillis+12000,TimeUnit.MILLISECONDS),"failed worker did not exit");
             guard.check();
             check(p.exitValue()!=0,"missing module accepted");
@@ -30,9 +36,9 @@ final class FaultCheck {
               "wrong failure for missing module");
     }
 
-    static void stalled(ProcessBuilder command,File log,long startupMillis,long idleMillis) throws Exception {
+    static void stalled(ProcessBuilder command,File log,long startupMillis,long idleMillis,Watcher owner) throws Exception {
         Process p=command.redirectError(log).start();
-        try(WorkerGuard guard=new WorkerGuard(p,startupMillis)) {
+        try(WorkerGuard guard=owner.watch(p,startupMillis)) {
             DataInputStream in=guard.open("AYALIVE1");
             OutputStream out=p.getOutputStream();
             out.write('.'); out.flush();

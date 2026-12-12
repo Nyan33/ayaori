@@ -550,12 +550,16 @@ int main(int argc, char** argv) try {
     auto changed = screenshot(window,evidence/"editor-after.bmp");
     int changedPixels = checkboxDelta(image,changed,fixture);
     if (dexed && changedPixels<6) {
-        // Some JUCE backends enqueue a paint after endEdit. Pump the
-        // real window, without a second click or a parameter setter.
-        pump(1800);
+        // A virtual X screen can have no functioning DXGI vblank. The
+        // JUCE GDI peer defers invalidation until a vblank. Invalidate
+        // the actual child HWNDs *after* the real gesture completed.
+        // This performs no drawing and never writes a parameter.
+        check(RedrawWindow(window,nullptr,nullptr,
+                RDW_INVALIDATE|RDW_UPDATENOW|RDW_ALLCHILDREN)!=FALSE,"request child repaint");
+        pump(350);
         changed=screenshot(window,evidence/"editor-after.bmp");
         changedPixels=checkboxDelta(image,changed,fixture);
-        std::cerr << "DEXED_LATE_PAINT changed=" << changedPixels << '\n';
+        std::cerr << "DEXED_WM_PAINT changed=" << changedPixels << '\n';
     }
     check(changedPixels >= 6,"checkbox pixels did not change");
     std::cerr << "EDITOR_OK parameter=" << fixture.parameter << " id=" << target << " before=" << before

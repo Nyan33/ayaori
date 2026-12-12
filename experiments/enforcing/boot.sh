@@ -124,4 +124,8 @@ test "$replay_status" = 0
 test "$monitor_status" = 0
 if [[ ${INTEGRATED:-false} == true ]]; then
     python3 -B experiments/live/check_integrated.py evidence --monitor
+elif [[ ${DEXED:-false} == true ]]; then
+    proof=()
+    if [[ ${RECOVERY:-false} == true ]]; then proof+=(--recovery); fi
+    python3 -B experiments/live/dexed_evidence.py evidence "${proof[@]}"
 fi

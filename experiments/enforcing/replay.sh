@@ -96,11 +96,27 @@ if [[ ${RECOVERY:-false} == true ]]; then
     [[ ${DEXED:-false} == true ]] || { echo 'recovery requires Dexed'; exit 2; }
     args+=(--ez recovery true)
 fi
+# Subscribe before launch. Re-reading only the current logcat ring loses
+# early worker reports on long TCG runs. The observer never clears logs or
+# changes device buffer sizes. Only this activity's lines enter evidence.
+device_log=$(mktemp "$RUNNER_TEMP/ayaori-activity.XXXXXXXX")
+adb logcat -T 1 -v threadtime -s AyaoriProof:I AndroidRuntime:E > "$device_log" &
+observer=$!
+snapshot() {
+    awk '/[[:space:]]AyaoriProof: |AndroidRuntime: Process: dev\.ayaoriqa,/ { print }' "$device_log" > evidence/launch.log
+}
+stop_observer() {
+    kill "$observer" 2>/dev/null || true
+    wait "$observer" 2>/dev/null || true
+    snapshot
+}
+trap stop_observer EXIT
 adb shell am start -W -n dev.ayaoriqa/.Proof "${args[@]}"
 tapped=0
 captured=0
 for _ in $(seq 1 1050); do
-    adb logcat -d -s AyaoriProof:I AndroidRuntime:E > evidence/launch.log
+    kill -0 "$observer" 2>/dev/null || { echo "lost activity log stream"; exit 1; }
+    snapshot
     if [[ $tapped = 0 ]] && grep -q 'AyaoriProof: FRAME_BEFORE' evidence/launch.log; then
         target=$(sed -nE 's/^.*AyaoriProof: FRAME_BEFORE x=([0-9]+) y=([0-9]+).*$/\1 \2/p' evidence/launch.log | tail -1)
         read -r sx sy <<< "$target"
@@ -116,6 +132,8 @@ for _ in $(seq 1 1050); do
     if grep -Eq 'AyaoriProof: TEST_(OK|FAILED)|AndroidRuntime: Process: dev\.ayaoriqa,' evidence/launch.log; then break; fi
     sleep 3
 done
+stop_observer
+trap - EXIT
 grep -Ev 'AyaoriProof: (TRACE|GUI|MISSING|IDLE) ' evidence/launch.log || true
 adb logcat -d | grep -E 'avc:.*(ayaori|box64|wine)|Fatal signal.*(box64|wine)' | tail -40 > evidence/denials.log || true
 cat evidence/denials.log

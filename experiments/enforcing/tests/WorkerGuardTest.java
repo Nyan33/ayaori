@@ -38,19 +38,65 @@ public final class WorkerGuardTest {
         }
     }
 
+    // Use real OS pipes to exercise an absent header, a partial packet
+    // and cancellation. Only this test process can be force-stopped.
+    private static void helper(String mode) throws Exception {
+        System.out.write('!');
+        if(!mode.equals("startup")) System.out.write("AYALIVE1".getBytes("US-ASCII"));
+        if(mode.equals("partial")) System.out.write(new byte[]{0,'.',0,0});
+        System.out.flush();
+        while(System.in.read()>=0) { /* wait for host EOF */ }
+        if(mode.equals("unresponsive")) new java.util.concurrent.CountDownLatch(1).await();
+    }
+
+    private static void pipeFailure(String mode) throws Exception {
+        String exe=System.getProperty("os.name").startsWith("Windows")?"java.exe":"java";
+        String java=new File(new File(System.getProperty("java.home"),"bin"),exe).getAbsolutePath();
+        Process p=new ProcessBuilder(java,"-cp",System.getProperty("java.class.path"),
+                WorkerGuardTest.class.getName(),"--test-pipe",mode).start();
+        try(WorkerGuard guard=new WorkerGuard(p,30000)) {
+            check(p.getInputStream().read()=='!',"test process not ready");
+            if(mode.equals("cancel")) {
+                guard.open("AYALIVE1");
+                guard.close();
+                check(!guard.timedOut(),"cancel became a timeout");
+            } else {
+                guard.arm("test "+mode,350);
+                try {
+                    DataInputStream input=guard.open("AYALIVE1");
+                    input.readFully(new byte[16386]);
+                    throw new AssertionError("incomplete packet accepted");
+                } catch(IOException expected) {
+                    check(guard.timedOut(),"unexpected early EOF");
+                }
+            }
+        }
+        check(!p.isAlive(),"leaked test helper");
+    }
+
     public static void main(String[] args) throws Exception {
+        if(args.length==2 && args[0].equals("--test-pipe")) {
+            helper(args[1]);
+            return;
+        }
+        for(String mode:new String[]{"startup","partial","cancel","unresponsive"}) pipeFailure(mode);
+        System.out.println("PIPE_GUARD_OK missing header, partial packet, lifecycle cancellation, ignored EOF");
         File dir=Files.createTempDirectory("ayaori-guard").toFile();
         String host=new File(args[0]).getAbsolutePath(), plugin=new File(args[1]).getAbsolutePath();
         ProcessBuilder valid=new ProcessBuilder(host,plugin);
         ProcessBuilder missing=new ProcessBuilder(host,new File(dir,"absent.vst3").getAbsolutePath());
-        if(args.length==3 && args[2].equals("--dexed")) {
+        if(args.length>=3 && args[2].equals("--dexed")) {
             valid.command().add("--dexed");
             missing.command().add("--dexed");
         }
-        FaultCheck.missing(missing,new File(dir,"missing.log"),30000);
+        if(args.length==4) {
+            valid.command().add(0,args[3]);
+            missing.command().add(0,args[3]);
+        }
+        FaultCheck.missing(missing,new File(dir,"missing.log"),30000,WorkerGuard::new);
         recovered(valid,new File(dir,"restart1.log"));
         System.out.println("MISSING_RECOVERY_OK rejected load; new process played and released C4");
-        FaultCheck.stalled(valid,new File(dir,"stalled.log"),30000,650);
+        FaultCheck.stalled(valid,new File(dir,"stalled.log"),30000,650,WorkerGuard::new);
         recovered(valid,new File(dir,"restart2.log"));
         System.out.println("STALL_RECOVERY_OK timeout during blocked read; new process played and released C4");
     }

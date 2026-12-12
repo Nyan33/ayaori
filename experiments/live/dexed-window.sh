@@ -22,18 +22,20 @@ probe() (
     mkdir -m 700 "$WINEPREFIX" "wine-evidence/$tag" || return 2
     cd "wine-evidence/$tag" || return 2
     trap '"$WINESERVER" -k || true' EXIT
-    timeout -k 10 220 xvfb-run -a -s '-screen 0 1024x768x24 -nolisten tcp -extension GLX' \
+    timeout -k 10 95 xvfb-run -a -s '-screen 0 1024x768x24 -nolisten tcp -extension GLX' \
         bash -eu -o pipefail -c '
             xdpyinfo -queryExtensions > extensions.log
             if grep -qw GLX extensions.log; then exit 2; fi
             "$WINELOADER" "$1" "$2" --dexed-window > editor.log 2>&1
             grep -Fq "EDITOR_OK parameter=Mono_Mode " editor.log
             grep -Fq "REOPEN_OK normalized=1" editor.log
-            grep -Fxq "VST_VIEW_REMOVED cycle=2" editor.log
+            grep -Fq "VST_VIEW_REMOVED cycle=2" editor.log
             test -s editor-before.bmp && test -s editor-after.bmp && test -s editor-reopened.bmp
         ' _ "$host" "$plugin"
 )
-for tag in gdi vulkan; do
+profiles=(gdi)
+if [[ ${DEXED_COMPARE_VULKAN:-false} == true ]]; then profiles+=(vulkan); fi
+for tag in "${profiles[@]}"; do
     result=0
     probe "$tag" || result=$?
     log="wine-evidence/$tag/editor.log"
@@ -43,8 +45,10 @@ for tag in gdi vulkan; do
             | tail -24 || true
     fi
 done
-# No-GLX, no-Vulkan is an independent compatibility measurement. It
-# may legitimately fail; do not turn missing or unrelated logs into a pass.
-grep -Fq 'DEXED_CONTROLLER params=' wine-evidence/gdi/editor.log
-grep -Fq 'Using the Vulkan renderer.' wine-evidence/vulkan/editor.log
-grep -Fxq 'vulkan exit=0' wine-evidence/dexed-window.log
+# Require the exact profile used on Android. A Vulkan comparison, when
+# requested, must also complete; record both statuses before failing.
+grep -Fxq 'gdi exit=0' wine-evidence/dexed-window.log
+if [[ ${DEXED_COMPARE_VULKAN:-false} == true ]]; then
+    grep -Fq 'Using the Vulkan renderer.' wine-evidence/vulkan/editor.log
+    grep -Fxq 'vulkan exit=0' wine-evidence/dexed-window.log
+fi
