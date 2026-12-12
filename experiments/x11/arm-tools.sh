@@ -57,8 +57,9 @@ case "\${0##*/}" in
   llvm-ar|llvm-ranlib|llvm-strip) exec '$llvm'/\${0##*/} "\$@" ;;
   *) exit 2 ;;
 esac
-exec '$llvm/clang' --target="\$target" --sysroot='$prebuilt/sysroot' \
-   -resource-dir='$prebuilt/lib/clang/18' --ld-path='$llvm/ld.lld' "\$@"
+# Ubuntu clang defaults to libgcc; Android r27c ships compiler-rt and libunwind.
+exec '$llvm/clang' --rtlib=compiler-rt --unwindlib=libunwind --target="\$target" --sysroot='$prebuilt/sysroot' \
+   -resource-dir='$prebuilt/lib/clang/18' -L"$prebuilt/lib/clang/18/lib/linux/\${target%%-*}" --ld-path='$llvm/ld.lld' "\$@"
 EOF
     chmod 0755 "$prebuilt/bin/native-llvm-dispatch"
     for cmd in aarch64-linux-android26-clang x86_64-linux-android26-clang llvm-ar llvm-ranlib llvm-strip; do
