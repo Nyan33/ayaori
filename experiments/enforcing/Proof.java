@@ -7,6 +7,7 @@ import android.system.Os;
 import android.util.Log;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.HashSet;
 import java.util.concurrent.TimeUnit;
 import java.util.zip.*;
@@ -15,6 +16,24 @@ public final class Proof extends Activity implements Runnable {
     private static final String TAG="AyaoriProof";
     private static void check(boolean ok,String msg) throws Exception {
         if(!ok) throw new IOException(msg);
+    }
+    // Mirror GameNative's matching Bionic prefix setup without overwriting
+    // template files or packaging the PE trees twice in the APK.
+    private static void populate(File root,String abi,String folder) throws Exception {
+        File source=new File(root,"opt/wine/lib/wine/"+abi);
+        File dest=new File(root,"home/xuser/.wine/drive_c/windows/"+folder);
+        File[] files=source.listFiles();
+        check(files!=null && dest.isDirectory(),"missing "+abi+" or "+folder);
+        int copied=0;
+        for(File src:files) {
+            File dst=new File(dest,src.getName());
+            if(!src.isFile() || dst.exists()) continue;
+            Files.copy(src.toPath(),dst.toPath());
+            copied++;
+        }
+        check(new File(dest,"kernel32.dll").isFile() &&
+              new File(dest,"ntdll.dll").isFile(),"incomplete "+folder);
+        Log.i(TAG,folder+" copied="+copied);
     }
     public void run() {
         try {
@@ -61,7 +80,10 @@ public final class Proof extends Activity implements Runnable {
                     String[] cells=line.split("\t");
                     File dest=new File(root,cells[1]);
                     dest.getParentFile().mkdirs();
-                    if(cells[0].equals("n")) {
+                    if(cells[0].equals("d")) {
+                        check(dest.isDirectory() || dest.mkdirs(),"prefix directory");
+                    }
+                    else if(cells[0].equals("n")) {
                         File installed=new File(libs,cells[2]);
                         check(installed.isFile() && !installed.canWrite(),"native library not installed");
                         Os.symlink(installed.getPath(),dest.getPath());
@@ -69,6 +91,8 @@ public final class Proof extends Activity implements Runnable {
                     else Os.symlink(cells[2],dest.getPath());
                 }
             }
+            populate(root,"x86_64-windows","system32");
+            populate(root,"i386-windows","syswow64");
             File log=new File(out,"app.log");
             // The test harness itself comes from the signed APK, not a writable script.
             ByteArrayOutputStream cmd=new ByteArrayOutputStream();

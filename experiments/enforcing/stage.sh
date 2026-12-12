@@ -9,7 +9,7 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/utkarshdalal/GameNative/b
 curl -fsSL --retry 3 https://dl.google.com/android/repository/build-tools_r35_linux.zip -o tools.zip
 python3 - <<'PY'
 from pathlib import Path
-import hashlib,shutil,zipfile,subprocess
+import hashlib,shutil,zipfile,subprocess,tarfile
 def verify(name,want):
     with open(name,'rb') as f:
         h=hashlib.sha256()
@@ -28,11 +28,41 @@ with zipfile.ZipFile("tools.zip") as z:
 Path('guest/opt/wine').mkdir(parents=True)
 subprocess.run(['tar','--zstd','-xf','android-box.tzst','-C','guest','./usr/bin/box64'],check=True)
 subprocess.run(['tar','--zstd','-xf','android-x86.wcp','-C','guest/opt/wine','bin/','lib/','share/'],check=True)
+# The release's .wine template is not a self-contained prefix. The
+# Android application supplies its matching PE files at first launch.
+with open('prefixPack.txz','wb') as out:
+    subprocess.run(['tar','--zstd','-xOf','android-x86.wcp','prefixPack.txz'],stdout=out,check=True)
+verify('prefixPack.txz','d8d1d8af905af40ae7f37114de1cf87575f88827fd8e2780cd2f92d7852a8ed0')
+prefix=Path('guest/home/xuser/.wine')
+prefix.mkdir(parents=True)
+# Reject unexpected entries; never install the upstream z: -> / link.
+links={}
+with tarfile.open('prefixPack.txz','r:xz') as pack:
+    for m in pack:
+        rel=Path(m.name).relative_to('.wine')
+        if '..' in rel.parts or any(c in m.name for c in '\r\n\t'):
+            raise ValueError('bad prefix path')
+        dest=prefix/rel
+        if m.issym():
+            links[str(rel)]=m.linkname
+        elif m.isdir():
+            dest.mkdir(parents=True,exist_ok=True)
+        elif m.isfile():
+            dest.parent.mkdir(parents=True,exist_ok=True)
+            with pack.extractfile(m) as src, dest.open('xb') as dst:
+                shutil.copyfileobj(src,dst)
+        else:
+            raise ValueError('unexpected prefix entry')
+if links!={'dosdevices/c:':'../drive_c','dosdevices/z:':'/'}:
+    raise ValueError('unexpected drive links')
 Path('guest/work').mkdir()
+for name,target in {'c:':'../drive_c','w:':'../../../../work','z:':'../../../..'}.items():
+    (prefix/'dosdevices'/name).symlink_to(target)
+
 for f in ('host.exe','notes.csv'): shutil.copyfile('control/'+f,'guest/work/'+f)
 shutil.copytree('control/note-expression-synth.vst3','guest/work/note-expression-synth.vst3')
 PY
-sha256sum android-box.tzst android-x86.wcp windows.zip guest/usr/bin/box64 \
+sha256sum android-box.tzst android-x86.wcp prefixPack.txz windows.zip guest/usr/bin/box64 \
     guest/opt/wine/bin/wine guest/opt/wine/bin/wineserver \
     guest/opt/wine/lib/wine/x86_64-windows/ntdll.dll | tee evidence/runtime.sha256
 python3 experiments/enforcing/pack.py

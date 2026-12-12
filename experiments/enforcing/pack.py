@@ -19,6 +19,9 @@ with zipfile.ZipFile("unsigned.apk","a",compression=zipfile.ZIP_DEFLATED,compres
                 link=os.readlink(f)
                 assert not link.startswith("/") and (f.parent/link).resolve().is_relative_to(base.resolve())
                 modes.append("l\t"+name+"\t"+link)
+            elif f.is_dir() and name.startswith('home/xuser/.wine/'):
+                # Preserve the template's empty temp, profile and system folders.
+                modes.append("d\t"+name)
             elif f.is_file():
                 data=f.read_bytes()
                 # AArch64: use PackageManager's read-only nativeLibraryDir. No

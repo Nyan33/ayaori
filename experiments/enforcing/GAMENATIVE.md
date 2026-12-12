@@ -10,7 +10,10 @@ The same Windows binaries, score and desktop reference come from
   for Android Bionic. The release identifies commit
   [a6ff158](https://github.com/GameNative/proton-wine/blob/a6ff158bac0451eb0b9963c3294e5c9ad13e616d/LICENSE)
   (Wine LGPL-2.1-or-later). Use the runtime bin, lib and share trees and a
-  fresh private Wine prefix. The release's documented PROTON_NO_NTSYNC=1
+  private prefix seeded from the release's own prefixPack.txz. Mirror the
+  [upstream copy step](https://github.com/utkarshdalal/GameNative/blob/b4854de669932a1f3bd769c5604389cf614d6d4a/app/src/main/java/com/winlator/container/ContainerManager.java#L449-L460)
+  into system32 and syswow64. C: is private drive_c, W: contains only the test
+  files and Z: is the application's own rootfs, never the Android root. The release's documented PROTON_NO_NTSYNC=1
   selects a wineserver-only test without a kernel ntsync requirement.
 * [Box64 0.4.2 Bionic](https://github.com/utkarshdalal/GameNative/tree/b4854de669932a1f3bd769c5604389cf614d6d4a/app/src/main/assets/box86_64)
   from the GameNative source tree (blob 7e3794fb0b4e32a2f2dadd2e6a2674b0b2bf0800).

@@ -21,9 +21,15 @@ echo "SELinux context: $(cat /proc/self/attr/current)"
 r=/data/data/dev.ayaoriqa/files/rootfs
 mkdir -p tmp usr/tmp home/xuser
 sha256sum "$box" opt/wine/bin/wine opt/wine/bin/wineserver opt/wine/lib/wine/x86_64-windows/ntdll.dll
+prefix="$r/home/xuser/.wine"
+ls -l "$prefix/dosdevices"
+for dll in ntdll.dll kernel32.dll kernelbase.dll wineboot.exe; do
+    cmp "$prefix/drive_c/windows/system32/$dll" "opt/wine/lib/wine/x86_64-windows/$dll"
+done
+test "$(readlink -f "$prefix/dosdevices/w:")" = "$(readlink -f "$r/work")"
 cd work
 sha256sum host.exe notes.csv note-expression-synth.vst3/Contents/x86_64-win/note-expression-synth.vst3
-w='Z:\data\data\dev.ayaoriqa\files\rootfs\work'
+w='W:'
 render() {
     extra=''
     if [ "$pass" = silent ]; then extra=--silent; fi
@@ -32,7 +38,7 @@ render() {
     /system/bin/toybox env -i HOME="$r/home/xuser" USER=xuser TMPDIR="$r/tmp" \
         PATH="$r/opt/wine/bin:$r/usr/bin:/system/bin" PREFIX="$r/usr" \
         PROTON_NO_NTSYNC=1 WINE_NO_DUPLICATE_EXPLORER=1 \
-        BOX64_LOG=1 BOX64_DYNAREC=1 WINEPREFIX="$r/home/xuser/prefix" WINEARCH=win64 \
+        BOX64_LOG=1 BOX64_DYNAREC=1 WINEPREFIX="$prefix" WINEARCH=win64 \
         WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree,mshtml=' WINEDEBUG=fixme-all \
         /system/bin/sh -c 'exec "$@"' launch "$box" "$r/opt/wine/bin/wine" "$w\\host.exe" \
         "$w\\note-expression-synth.vst3" "$w\\notes.csv" "$w\\$pass.wav" $extra &
@@ -47,15 +53,6 @@ render() {
     wait "$pid"
 }
 for pass in replay silent repeat; do
-    code=0
-    render || code=$?
-    if [ "$code" = 53 ] && [ "$pass" = replay ]; then
-        ls -l "$r/home/xuser/prefix/dosdevices"
-        ln -s "$r/work" "$r/home/xuser/prefix/dosdevices/w:"
-        w='W:'
-        render
-    elif [ "$code" != 0 ]; then
-        exit "$code"
-    fi
+    render
     cp "$pass.wav" "$out/"
 done
