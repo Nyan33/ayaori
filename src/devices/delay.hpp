@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include "../../automation.hpp"
+#include <vector>
+
+namespace ayaori::devices {
+
+struct Delay {
+    bool enabled{}, sync = true, pingPong{};
+    int ms = 375, ticks = 720; // Free time and dotted 1/8 remembered separately.
+    int dry = 100, wet = 24, feedback = 28;
+    bool valid() const noexcept {
+        return ms >= 1 && ms <= 2000 && ticks >= 80 && ticks <= 3840 &&
+            dry >= 0 && dry <= 100 && wet >= 0 && wet <= 100 &&
+            feedback >= 0 && feedback <= 95;
+    }
+    bool operator==(const Delay&) const = default;
+};
+
+class Echo {
+public:
+    void prepare(const Delay&, int rate);
+    void reset() noexcept { cursor = valid = 0; }
+    bool active() const noexcept { return settings.enabled; }
+    void process(const ClockMap&, int first, int frames, float* stereo) noexcept;
+private:
+    struct Pair { float l{}, r{}; };
+    Pair tap(double distance) const noexcept;
+    std::vector<Pair> line;
+    int cursor{}, valid{};
+    Delay settings;
+};
+} // namespace ayaori::devices

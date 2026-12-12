@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "soundfont.hpp"
+#include "equalizer.hpp"
+#include "delay.hpp"
 #include <array>
 
 namespace ayaori::devices {
@@ -20,9 +22,18 @@ struct Instrument {
     bool operator==(const Instrument&) const = default;
 };
 
+struct Bus {
+    Equalizer equalizer;
+    Delay delay;
+    bool valid() const noexcept { return equalizer.valid() && delay.valid(); }
+    bool operator==(const Bus&) const = default;
+};
+
 struct State {
     std::array<Instrument, Master> instruments{};
+    std::array<Bus, Master + 1> bus{};
     bool valid() const noexcept {
+        for (auto& b : bus) if (!b.valid()) return false;
         for (auto& i : instruments) if (!i.valid()) return false;
         return true;
     }

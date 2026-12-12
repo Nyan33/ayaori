@@ -27,6 +27,16 @@ private:
     void process(const Plan& plan, int position, int frames, float* out) noexcept;
     std::array<float, 2 * Block> scratch{};
     std::array<Sampler, Master> sampler;
+    struct Chain {
+        Eq eq;
+        Echo echo;
+        void prepare(const Bus&, const Plan&);
+        void reset() noexcept;
+        bool active() const noexcept;
+        void process(const ClockMap&, float*, int, int) noexcept;
+    };
+    std::array<Chain, Master + 1> chain;
+    void resetChains() noexcept;
     bool dryTracks = true;
     Meters levels;
     int next = -1;
