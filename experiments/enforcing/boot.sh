@@ -55,26 +55,37 @@ emulator -version
 emulator -list-avds
 ls -l /dev/kvm || true
 accel=off
-if emulator -accel-check > evidence/accel.log 2>&1 && tr '\n' ' ' < evidence/accel.log | grep -Eq 'accel:[[:space:]]*0([[:space:]]|$)'; then
+extra=()
+if [[ -r /dev/kvm && -w /dev/kvm ]] && emulator -accel-check > evidence/accel.log 2>&1 && tr '\n' ' ' < evidence/accel.log | grep -Eq 'accel:[[:space:]]*0([[:space:]]|$)'; then
     accel=auto
 else
+    # The AArch64 front end otherwise defaults to gic-version=host,
+    # which requires KVM even when the CPU uses software translation.
     export ANDROID_I_WANT_MY_TCG=yes
+    extra=(-qemu -machine type=virt,gic-version=3 -cpu cortex-a57)
+    echo "Software emulation: ${extra[*]}" >> evidence/accel.log
 fi
 cat evidence/accel.log
 echo "acceleration=$accel"
 adb start-server
 emulator -avd Proof -port 5576 -accel "$accel" -no-window -no-snapshot \
-    -no-audio -no-boot-anim -no-metrics -gpu swiftshader_indirect -show-kernel > emulator.log 2>&1 &
+    -no-audio -no-boot-anim -no-metrics -gpu swiftshader_indirect -show-kernel "${extra[@]}" > emulator.log 2>&1 &
 pid=$!
 cleanup() {
-    tail -120 emulator.log > evidence/boot.log
+    cp emulator.log evidence/boot.log
+    grep -Ei 'GICv3: CPU|Linux version|^qemu-system-|Kernel panic|^FATAL' emulator.log | tail -15 || true
     tail -18 emulator.log
     kill "$pid" 2>/dev/null || true
 }
 trap cleanup EXIT
 for n in $(seq 1 270); do
     kill -0 "$pid" || exit 1
-    if [[ $(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true) = 1 ]]; then break; fi
+    # The emulator launcher can outlive a failed QEMU child.
+    if grep -Eq '^qemu-system-aarch64(-headless)?: .*(requires KVM|failed to initialize|invalid accelerator|unable to find CPU|[Uu]nsupported machine type|Property .* not found)|^FATAL[[:space:]]+\||Kernel panic - not syncing' emulator.log; then
+        echo 'Emulator initialization failed; see boot.log'
+        exit 1
+    fi
+    if [[ $(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true) = 1 ]]; then break; fi
     if (( n % 15 == 1 )); then adb devices -l; tail -3 emulator.log; fi
     sleep 4
 done
