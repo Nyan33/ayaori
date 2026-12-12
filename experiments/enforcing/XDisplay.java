@@ -81,7 +81,8 @@ final class XDisplay {
     private static final String[] STAGES={
         "X11_OK uid=", "VULKAN_XLIB_OK", "VULKAN_PROBE_FAILED",
         "WIN32_AWAIT_DESKTOP", "WINE_CLIENT_JOINED", "WINE_DESKTOP_READY",
-        "WINE_DESKTOP_EXIT", "WIN32_DESKTOP hwnd=", "WIN32_WINDOW_OK",
+        "WINE_DESKTOP_EXIT", "WINE_DESKTOP_INVALID", "WINE_DESKTOP_JOIN_TIMEOUT",
+        "WIN32_OPEN_DESKTOP", "WIN32_DESKTOP hwnd=", "WIN32_WINDOW_OK",
         "WIN32_FAILED", "VST_STAGE load", "UI processor:", "VST_STAGE createView",
         "VST_STAGE attach", "VST_VIEW_ATTACHED", "EDITOR_READY name=",
         "DUPLEX_ARMED", "beginEdit id=", "endEdit id=", "EDITOR_OK parameter=",

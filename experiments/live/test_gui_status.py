@@ -38,6 +38,17 @@ class Stages(unittest.TestCase):
         self.base = self.base.replace("10199", "10126").replace("00000000", "00000001", 1)
         self.assertEqual(self.stage(self.frame), "app-or-incomplete-trace")
 
+    def test_explorer_loop_without_desktop(self):
+        for hwnd in ("00000000C0000005","0xc0000005","0000000000000000"):
+            log = self.x+"WINE_DESKTOP_READY\ndesktop message loop starting on hwnd "+hwnd+"\n"
+            self.assertEqual(self.stage(log),"wine-desktop-invalid")
+            self.assertFalse(stages(self.d)["gates"]["wine_loop"])
+        self.assertEqual(self.stage(self.x+"WINE_DESKTOP_READY\nWINE_DESKTOP_JOIN_TIMEOUT\n"),
+                         "wine-desktop-join")
+        self.assertEqual(self.stage(self.x+"desktop message loop starting on hwnd 0000000000010020\n"),
+                         "win32-or-module")
+        self.assertTrue(stages(self.d)["gates"]["wine_loop"])
+
     def test_partial(self):
         self.assertEqual(self.stage(self.x + "failed to create desktop window\n"), "wine-desktop")
         self.assertEqual(self.stage(self.gdi), "vst-module")

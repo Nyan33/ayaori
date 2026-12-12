@@ -413,22 +413,27 @@ static int checkboxDelta(const Image& a,const Image& b,const Fixture& f) {
 // Hold one ordinary Wine client while Explorer creates the desktop. This
 // is an app-private, single-run handshake. Do not initialize COM or touch
 // USER32 until the shell has seen the desktop message loop.
-static void awaitDesktop() {
-    HANDLE joined=CreateFileW(L"W:\\editor.waiting",GENERIC_WRITE,0,nullptr,CREATE_NEW,
-                              FILE_ATTRIBUTE_NORMAL,nullptr);
+static void markClient(const wchar_t* path) {
+    HANDLE joined=CreateFileW(path,GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
     check(joined!=INVALID_HANDLE_VALUE,"could not mark the editor ready");
     CloseHandle(joined);
+}
+static void awaitDesktop() {
     std::cerr << "WIN32_AWAIT_DESKTOP pid=" << GetCurrentProcessId() << '\n';
+    markClient(L"W:\\editor.waiting");
     const auto until=GetTickCount64()+900000;
     while(GetFileAttributesW(L"W:\\desktop.ready")==INVALID_FILE_ATTRIBUTES) {
         check(GetTickCount64()<until,"desktop handshake timed out");
         Sleep(500);
     }
+    std::cerr << "WIN32_OPEN_DESKTOP" << '\n';
     const HWND desktop=GetDesktopWindow();
     DWORD owner=0;
     const DWORD thread=GetWindowThreadProcessId(desktop,&owner);
     std::cerr << "WIN32_DESKTOP hwnd=" << desktop << " owner=" << owner
               << " thread=" << thread << " client=" << GetCurrentProcessId() << '\n';
+    check(desktop && owner && thread,"no desktop owner");
+    markClient(L"W:\\desktop.joined");
 }
 
 int main(int argc, char** argv) try {

@@ -97,3 +97,13 @@ but editor.exe then had no desktop and CreateWindow failed. The new
 worker joins Wine **before** Explorer; it waits for the desktop message
 loop in its private work directory, then initializes the window. Both
 processes run under the same app UID. The test removes no Android restriction.
+
+
+The [expanded graphics run](https://github.com/Nyan33/ayaori/actions/runs/49013150909)
+created a Vulkan Xlib surface on llvmpipe inside the same ordinary APK.
+Explorer logged a message loop with HWND 0xC0000005 instead of a working
+desktop. The editor did not reach VST load. This does **not** isolate the
+cause to Vulkan. The default GDI profile now keeps the small native closure
+from the working Explorer control, checks for real desktop messages before
+releasing the client and bounds its window-station join. Never reuse
+graphics staging directories across the two profiles.

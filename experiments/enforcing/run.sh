@@ -148,7 +148,7 @@ if [ "$worker" = editor.exe ]; then
         "$r/opt/wine/lib/wine/x86_64-windows/explorer.exe"
     sha256sum "$wineprefix/drive_c/windows/system32/explorer.exe" "$native/libfontconfig.so"
     desklog="$prefix/desktop.log"
-    "$@" WINEDEBUG=fixme-all,+explorer /system/bin/sh -c 'exec "$@"' launch \
+    "$@" WINEDEBUG=fixme-all,+explorer,+seh /system/bin/sh -c 'exec "$@"' launch \
         "$box" "$r/opt/wine/bin/wine" 'C:\windows\system32\explorer.exe' \
         "/desktop=Default,$screen,x11" </dev/null >"$desklog" 2>&1 &
     desktop=$!
@@ -158,7 +158,6 @@ if [ "$worker" = editor.exe ]; then
     count=0
     while [ "$count" -lt 360 ]; do
         if grep -Fq 'desktop message loop starting' "$desklog"; then
-            echo "WINE_DESKTOP_READY"
             break
         fi
         if ! kill -0 "$desktop" 2>/dev/null; then
@@ -169,11 +168,34 @@ if [ "$worker" = editor.exe ]; then
         count=$((count+1))
         sleep 2
     done
-    tail -30 "$desklog"
+    grep -Ei 'EXCEPTION_ACCESS_VIOLATION|dispatch_exception code=c0000005|:err:|:warn:|desktop message loop' "$desklog" |
+        tail -24 || true
+    tail -18 "$desklog"
     if ! kill -0 "$desktop" 2>/dev/null || ! grep -Fq 'desktop message loop starting' "$desklog"; then
         echo "WINE_DESKTOP_EXIT before readiness"; exit 1
     fi
+    # A previous Bionic run printed C0000005 as the HWND and stalled
+    # inside GetDesktopWindow for forty minutes. A trace of the loop is
+    # not proof it received any real desktop window messages.
+    if grep -Eiq 'desktop message loop starting on hwnd (0x)?0*(c0000005|0)([^[:xdigit:]]|$)' "$desklog" ||
+       ! grep -Fq 'desktop_wnd_proc got msg' "$desklog"; then
+        echo "WINE_DESKTOP_INVALID"
+        exit 1
+    fi
+    echo "WINE_DESKTOP_READY"
     printf 'ready\n' > desktop.ready
+    count=0
+    while [ ! -f desktop.joined ] && [ "$count" -lt 120 ]; do
+        if ! kill -0 "$pid" 2>/dev/null; then echo "EDITOR_EXIT on desktop join"; exit 1; fi
+        if ! kill -0 "$desktop" 2>/dev/null; then echo "WINE_DESKTOP_EXIT on join"; tail -24 "$desklog"; exit 1; fi
+        count=$((count+1))
+        sleep 2
+    done
+    if [ ! -f desktop.joined ]; then
+        echo "WINE_DESKTOP_JOIN_TIMEOUT"
+        tail -24 "$desklog"
+        exit 1
+    fi
     status=0
     wait "$pid" || status=$?
     trap 'kill "$desktop" 2>/dev/null || true; kill "$xpid" 2>/dev/null || true' EXIT

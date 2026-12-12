@@ -44,7 +44,9 @@ def stages(folder):
     screen = "1024x768" if dexed else "640x480"
     x11 = bool(sandbox and "server" in valid and has(editor, "^X11_OK uid=" +
                uid.group(1) + rf" screen={screen} xtest=\d+\.\d+ win=\d+ pixel=ffffff$"))
-    desktop = x11 and "desktop" in valid and (
+    bad_desktop = has(editor, r"(?i)desktop message loop starting on hwnd (?:0x)?0*(?:c0000005|0)\b"
+                              r"|^WINE_DESKTOP_INVALID$")
+    desktop = x11 and "desktop" in valid and not bad_desktop and (
         has(editor, "^WINE_DESKTOP_READY$") or "desktop message loop starting on hwnd" in editor)
     # This marker proves Win32 GDI, not plug-in pixels or a VST3 attach.
     win32 = x11 and "box" in valid and has(editor, "^WIN32_WINDOW_OK ")
@@ -84,6 +86,10 @@ def stages(folder):
         failure = "app-or-incomplete-trace"
     elif not x11:
         failure = "x11"
+    elif bad_desktop:
+        failure = "wine-desktop-invalid"
+    elif has(editor, "^WINE_DESKTOP_JOIN_TIMEOUT$"):
+        failure = "wine-desktop-join"
     elif has(editor, "^EDITOR_FAILED: CreateWindow$") and not win32:
         failure = "win32-window"
     elif not (win32 or module):
@@ -112,7 +118,7 @@ def stages(folder):
     errors = []
     for line in editor.splitlines() + launch.splitlines():
         if re.search(r"X11_FAIL|XKB: Failed|Linking lock file|Bad system call|WINE_DESKTOP_EXIT|"
-                     r"VULKAN_FAIL|VULKAN_PROBE_FAILED|WIN32_FAILED|EDITOR_FAILED|VST_STAGE|XWD error|TAP_FAILED|"
+                     r"WINE_DESKTOP_INVALID|WINE_DESKTOP_JOIN_TIMEOUT|VULKAN_FAIL|VULKAN_PROBE_FAILED|WIN32_FAILED|EDITOR_FAILED|VST_STAGE|XWD error|TAP_FAILED|"
                      r"failed to create desktop window|nodrv_CreateWindow|Error initializing native "
                      r"libfontconfig|:err:d3d:|:err:d2d:|:err:vulkan:|:err:x11drv:|: TEST_FAILED", line):
             line = re.sub(r"\x1b\[[0-9;]*m", "", line)
