@@ -71,7 +71,7 @@ final class XDisplay {
             Log.i(TAG,"TAP_SENT x="+x+" y="+y);
         } catch(Exception e) { Log.e(TAG,"TAP_FAILED",e); }
     }
-    void update(File log) throws Exception {
+    void update(File log,boolean integrated,boolean audioMoving) throws Exception {
         if(updated || !log.exists() || log.length()>262144) return;
         String s=new String(Files.readAllBytes(log.toPath()),StandardCharsets.UTF_8);
         if (!desktopSeen && !s.contains("VST_STAGE load")) {
@@ -87,7 +87,7 @@ final class XDisplay {
             }
         }
         Matcher m=Pattern.compile("EDITOR_READY [^\\n]+clientX=(\\d+) clientY=(\\d+) desktopX=(\\d+) desktopY=(\\d+)").matcher(s);
-        if(!m.find()) return;
+        if(!m.find() || (integrated && (!audioMoving || !s.contains("DUPLEX_ARMED ")))) return;
         final boolean after=s.contains("EDITOR_OK parameter=");
         if(shown && !after) return;
         final int x=Integer.parseInt(m.group(3)),y=Integer.parseInt(m.group(4));

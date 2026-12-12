@@ -7,7 +7,7 @@ permissions:
   actions: read
 jobs:
   build:
-    if: "!contains(github.event.head_commit.message, '[editor only]')"
+    if: "!contains(github.event.head_commit.message, '[editor only]') || contains(github.event.head_commit.message, '[wine desktop]')"
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
@@ -15,15 +15,20 @@ jobs:
         with:
           persist-credentials: false
       - name: Regression-test Android GUI failure classification
-        run: python3 -B experiments/live/test_gui_status.py
+        run: |
+          python3 -B experiments/live/test_gui_status.py
+          python3 -B experiments/live/test_integrated.py
       - name: Compile a no-permission test activity
         working-directory: experiments/enforcing
         run: |
           t="$ANDROID_HOME/build-tools/35.0.0"
           jar="$ANDROID_HOME/platforms/android-35/android.jar"
-          javac -d "$RUNNER_TEMP/viewport-test" Xwd.java tests/XwdTest.java
+          javac -d "$RUNNER_TEMP/viewport-test" Xwd.java PullSequence.java tests/XwdTest.java tests/PullSequenceTest.java
           java -cp "$RUNNER_TEMP/viewport-test" dev.ayaoriqa.XwdTest
-          javac -source 8 -target 8 -bootclasspath "$jar:$t/core-lambda-stubs.jar" -d . Proof.java XDisplay.java Xwd.java
+          java -cp "$RUNNER_TEMP/viewport-test" dev.ayaoriqa.PullSequenceTest
+          javac -d "$RUNNER_TEMP/viewport-test" tests/CaptureProof.java tests/CaptureProofTest.java
+          java -Djava.awt.headless=true -cp "$RUNNER_TEMP/viewport-test" dev.ayaoriqa.CaptureProofTest
+          javac -source 8 -target 8 -bootclasspath "$jar:$t/core-lambda-stubs.jar" -d . Proof.java XDisplay.java Xwd.java PullSequence.java WorkerGuard.java FaultCheck.java
           java -cp "$t/lib/d8.jar" com.android.tools.r8.D8 --min-api 26 --lib "$jar" --output . dev/ayaoriqa/*.class
           "$t/aapt" package -f -M AndroidManifest.xml -I "$jar" -F unsigned.apk
           zip -q unsigned.apk classes.dex
@@ -90,6 +95,20 @@ jobs:
           python ../experiments/live/control.py stream.exe ../control/note-expression-synth.vst3
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Get-FileHash *.exe
+      - name: Reject a missing VST3 and recover a blocked stream in fresh workers
+        shell: pwsh
+        env:
+          DEXED: ${{ contains(github.event.head_commit.message, '[android dexed]') }}
+        run: |
+          $src="experiments/enforcing"
+          javac -d guard-tests "$src/WorkerGuard.java" "$src/FaultCheck.java" "$src/tests/WorkerGuardTest.java"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ($env:DEXED -eq "true") {
+            java -cp guard-tests dev.ayaoriqa.WorkerGuardTest workers/stream.exe instrument/Dexed.vst3 --dexed
+          } else {
+            java -cp guard-tests dev.ayaoriqa.WorkerGuardTest workers/stream.exe control/note-expression-synth.vst3
+          }
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: live-hosts
@@ -177,11 +196,13 @@ jobs:
             workers/stream.exe instrument/Dexed.vst3 --wine "$WINELOADER" --out wine-evidence/dexed.json
       - name: Run both modes on a private X display using distribution Wine
         if: "!contains(github.event.head_commit.message, '[android dexed]')"
+        env:
+          WINE_DESKTOP_CHECK: ${{ contains(github.event.head_commit.message, '[wine desktop]') }}
         run: |
           echo 'dbd5c897cada1dabdf48cea01a0b28ce134f898d74f181e01aa1cb7cb479bc3a  windows.zip' | sha256sum -c -
           unzip -q windows.zip -d control
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends wine64 fonts-wine xauth xvfb x11-utils mesa-utils libgl1-mesa-dri mesa-vulkan-drivers libvulkan1
+          sudo apt-get install -y --no-install-recommends wine64 fonts-wine xauth xvfb x11-utils xdotool mesa-utils libgl1-mesa-dri mesa-vulkan-drivers libvulkan1
           bash experiments/live/wine-reference.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
@@ -229,6 +250,8 @@ jobs:
         run: bash experiments/enforcing/stage.sh
       - name: Boot stock Android ARM64, require Enforcing
         env:
+          RECOVERY: ${{ contains(github.event.head_commit.message, '[android recovery]') }}
+          INTEGRATED: ${{ contains(github.event.head_commit.message, '[android live]') }}
           GUI_ONLY: ${{ contains(github.event.head_commit.message, '[android gui]') }}
         shell: bash
         run: bash experiments/enforcing/boot.sh

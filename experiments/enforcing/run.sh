@@ -32,13 +32,15 @@ w='W:'
 args=
 plugin=note-expression-synth.vst3
 case "$4" in
-    stream|editor)
+    stream|editor|integrated)
         worker="$4.exe"
+        if [ "$4" = integrated ]; then worker=editor.exe; args=--android-live; fi
         sha256sum stream.exe editor.exe note-expression-synth.vst3/Contents/x86_64-win/note-expression-synth.vst3 ;;
-    dexed)
+    dexed|missing)
         worker=stream.exe
         args=--dexed
         plugin=Dexed.vst3
+        if [ "$4" = missing ]; then plugin=not-installed.vst3; [ ! -e "$plugin" ] || exit 1; fi
         sha256sum stream.exe Dexed.vst3/Contents/x86_64-win/Dexed.vst3 ;;
     *) exit 2 ;;
 esac
@@ -46,7 +48,7 @@ xlib=${5:-}
 wineprefix="$prefix"
 set --
 if [ "$worker" = editor.exe ]; then
-    args=--android
+    if [ -z "$args" ]; then args=--android; fi
     native="$xlib"
     prefix="$r/usr"
     mkdir -p "$prefix/tmp" "$prefix/bin" "$prefix/share/X11/xkb/compiled"
@@ -106,6 +108,12 @@ set -- /system/bin/toybox env -i HOME="$r/home/xuser" USER=xuser TMPDIR="$r/tmp"
 "$@" WINEDEBUG=fixme-all /system/bin/sh -c 'exec "$@"' launch "$box" "$r/opt/wine/bin/wine" "$w\\$worker" \
     "$w\\$plugin" $args <&4 >&3 &
 pid=$!
+trap 'exit 143' TERM
+if [ "$worker" = editor.exe ]; then
+    trap 'kill "$pid" 2>/dev/null || true; kill "$xpid" 2>/dev/null || true' EXIT
+else
+    trap 'kill "$pid" 2>/dev/null || true' EXIT
+fi
 sleep 0.04
 if [ -e "/proc/$pid/status" ]; then
     who box "$pid" || exit 1
@@ -117,7 +125,6 @@ if [ "$worker" = editor.exe ]; then
     # Launch the editor FIRST. An explorer instance started alone can
     # shut down its desktop and Wine server before the next process opens.
     # Wait until main() has joined the server, before COM or GUI calls.
-    trap 'kill "$pid" 2>/dev/null || true; kill "$xpid" 2>/dev/null || true' EXIT
     count=0
     while [ ! -f editor.waiting ] && [ "$count" -lt 240 ]; do
         if ! kill -0 "$pid" 2>/dev/null; then echo "EDITOR_EXIT before readiness"; exit 1; fi
@@ -165,4 +172,8 @@ if [ "$worker" = editor.exe ]; then
     fi
     exit "$status"
 fi
-wait "$pid"
+status=0
+wait "$pid" || status=$?
+trap - EXIT
+echo "STREAM_EXIT pid=$pid status=$status"
+exit "$status"

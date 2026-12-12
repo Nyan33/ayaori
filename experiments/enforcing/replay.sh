@@ -78,10 +78,20 @@ check_user
 adb shell dumpsys package dev.ayaoriqa | grep -E 'userId=|targetSdk=|versionCode=' | tee evidence/package.log
 grep -F 'targetSdk=35' evidence/package.log
 args=()
-if [[ ${GUI_ONLY:-false} == true ]]; then args=(--ez guiOnly true); fi
+if [[ ${INTEGRATED:-false} == true ]]; then
+    [[ ${GUI_ONLY:-false} != true ]] || { echo "conflicting test modes"; exit 2; }
+    [[ ${DEXED:-false} != true ]] || { echo "conflicting instrument modes"; exit 2; }
+    args=(--ez integrated true)
+elif [[ ${GUI_ONLY:-false} == true ]]; then
+    args=(--ez guiOnly true)
+fi
 if [[ ${DEXED:-false} == true ]]; then
     [[ ${GUI_ONLY:-false} != true ]] || exit 2
     args=(--ez dexed true)
+fi
+if [[ ${RECOVERY:-false} == true ]]; then
+    [[ ${DEXED:-false} == true ]] || { echo 'recovery requires Dexed'; exit 2; }
+    args+=(--ez recovery true)
 fi
 adb shell am start -W -n dev.ayaoriqa/.Proof "${args[@]}"
 tapped=0
@@ -103,7 +113,7 @@ for _ in $(seq 1 1050); do
     if grep -Eq 'AyaoriProof: TEST_(OK|FAILED)|AndroidRuntime: Process: dev\.ayaoriqa,' evidence/launch.log; then break; fi
     sleep 3
 done
-grep -Ev 'AyaoriProof: (TRACE|GUI) ' evidence/launch.log || true
+grep -Ev 'AyaoriProof: (TRACE|GUI|MISSING|IDLE) ' evidence/launch.log || true
 adb logcat -d | grep -E 'avc:.*(ayaori|box64|wine)|Fatal signal.*(box64|wine)' | tail -40 > evidence/denials.log || true
 cat evidence/denials.log
 check_user
@@ -111,7 +121,8 @@ python3 - <<'PY'
 from pathlib import Path
 import base64, re
 log=Path('evidence/launch.log').read_text(errors='replace')
-for label,name in [('GUI','editor'),('TRACE','app')]:
+for label,name in [('GUI','editor'),('TRACE','app'),('MISSING','missing'),('IDLE','idle')]:
+    if 'AyaoriProof: '+label+' ' not in log: continue
     chunks=re.findall(r'AyaoriProof: '+label+r' (\d+)/(\d+) (\S+)',log)
     data=bytearray()
     total=int(chunks[0][1]) if chunks else 0
@@ -126,7 +137,9 @@ for label,name in [('GUI','editor'),('TRACE','app')]:
 PY
 if [[ ${DEXED:-false} != true ]]; then tail -35 evidence/editor.log || true; fi
 grep -F TEST_OK evidence/launch.log
-if [[ ${GUI_ONLY:-false} == true ]]; then
+if [[ ${INTEGRATED:-false} == true ]]; then
+    python3 -B experiments/live/check_integrated.py evidence
+elif [[ ${GUI_ONLY:-false} == true ]]; then
     grep -F 'GUI_ONLY audio not tested' evidence/launch.log
     ! grep -Fq 'TRACK_READY' evidence/launch.log || exit 1
 else
@@ -140,6 +153,19 @@ else
         grep -F 'DEXED_DSP_ONLY' evidence/launch.log
         grep -F 'processor: Dexed class=ABCDEF019182FAEB4447534244657864 version=1.1.1' evidence/app.log
         grep -F 'TRACK_END played=196608 ' evidence/launch.log
+        if [[ ${RECOVERY:-false} == true ]]; then
+            grep -F 'MISSING_REJECTED' evidence/launch.log
+            grep -F 'BLOCKED_PIPE_STOPPED' evidence/launch.log
+            grep -F 'FAIL: VST3 module load:' evidence/missing.log
+            grep -F 'processor: Dexed class=ABCDEF019182FAEB4447534244657864' evidence/idle.log
+            grep -F 'STREAM_EXIT pid=' evidence/app.log | grep -F 'status=0'
+            for log in evidence/{missing,idle}.log; do
+                grep -F 'SELinux context: u:r:untrusted_app:' "$log"
+                grep -Eq '^STREAM_EXIT pid=[0-9]+ status=[1-9][0-9]*$' "$log"
+                while IFS= read -r line; do grep -Fx "$line" "$log"; done < evidence/workers.sha256
+            done
+            echo RECOVERED_TRACK_OK
+        fi
         cp workers/dexed.json evidence/dexed-windows.json
         echo 'DEXED_TRACK_OK (independent QEMU monitor still required)'
         exit 0
@@ -162,4 +188,7 @@ grep -F 'SURFACE_OK side=after' evidence/launch.log
 grep -F 'REOPEN_OK normalized=1' evidence/editor.log
 grep -F 'VST_VIEW_REMOVED cycle=2' evidence/editor.log
 test -s evidence/vst3-android-before.png && test -s evidence/vst3-android-after.png
+javac -d "$RUNNER_TEMP/capture-test" experiments/enforcing/tests/CaptureProof.java
+java -Djava.awt.headless=true -cp "$RUNNER_TEMP/capture-test" dev.ayaoriqa.CaptureProof evidence \
+    | tee evidence/compositor.log
 echo ANDROID_WINDOW_OK

@@ -25,7 +25,7 @@ probe() (
     mkdir "wine-evidence/$tag"
     cd "wine-evidence/$tag"
     trap '"$WINESERVER" -k || true' EXIT
-    timeout -k 10 150 xvfb-run -a -s "-screen 0 640x480x24 -nolisten tcp $option GLX" \
+    timeout -k 10 280 xvfb-run -a -s "-screen 0 640x480x24 -nolisten tcp $option GLX" \
         bash -eu -o pipefail -c '
             xdpyinfo -queryExtensions > extensions.log
             grep -E "GLX|dimensions:|depth of root window" extensions.log
@@ -43,6 +43,11 @@ probe() (
                 for run in control edit; do
                     python3 -B "$4" "$2" "$3" --mode "$run" --wine "$WINELOADER"
                 done
+                if [[ ${WINE_DESKTOP_CHECK:-false} == true ]]; then
+                    timeout 30 "$WINESERVER" -w
+                    mkdir ../desktop && cd ../desktop
+                    python3 -B "$(dirname "$4")/desktop_reference.py" "$2" "$3"
+                fi
             fi
         ' _ "$tag" "$host" "$plugin" "$driver"
 )
@@ -72,3 +77,6 @@ grep -Fq 'Using the Vulkan renderer.' wine-evidence/vulkan/editor.log
 grep -Fxq 'vulkan exit=0' wine-evidence/probes.log
 test -s wine-evidence/vulkan/duplex/duplex-control.json
 test -s wine-evidence/vulkan/duplex/duplex-edit.json
+if [[ ${WINE_DESKTOP_CHECK:-false} == true ]]; then
+    test -s wine-evidence/vulkan/desktop/desktop.json
+fi

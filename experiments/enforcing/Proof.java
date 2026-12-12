@@ -13,10 +13,23 @@ import android.media.*;
 import java.security.MessageDigest;
 import java.util.HashSet;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.FutureTask;
 import java.util.zip.*;
 
 public final class Proof extends Activity implements Runnable {
     private XDisplay display;
+    private volatile boolean audioMoving,disposed;
+    private volatile WorkerGuard active;
+    private static final long AUDIO_START=1200000, EDITOR_START=2400000;
+    private WorkerGuard watch(java.lang.Process child,long timeout) throws IOException {
+        WorkerGuard guard=new WorkerGuard(child,timeout);
+        active=guard;
+        if(disposed) {
+            guard.close();
+            throw new IOException("activity closed");
+        }
+        return guard;
+    }
     private static final String TAG="AyaoriProof";
     private static void check(boolean ok,String msg) throws Exception {
         if(!ok) throw new IOException(msg);
@@ -41,20 +54,12 @@ public final class Proof extends Activity implements Runnable {
     }
     // A single outstanding pull, not a decoded file or an offline score.
     // The test driver issues each new event while the AudioTrack is playing.
-    private void play(java.lang.Process child) throws Exception {
-        DataInputStream in=new DataInputStream(new BufferedInputStream(child.getInputStream()));
+    private void play(java.lang.Process child,WorkerGuard guard,boolean integrated) throws Exception {
+        PullSequence sequence=new PullSequence(integrated);
+        DataInputStream in=guard.open(sequence.header());
         OutputStream commands=child.getOutputStream();
-        byte[] marker="AYALIVE1".getBytes(StandardCharsets.US_ASCII);
-        int matched=0;
-        ByteArrayOutputStream preamble=new ByteArrayOutputStream();
-        for(int i=0;i<65536 && matched<marker.length;i++) {
-            int b=in.read();
-            check(b>=0,"EOF before worker ready: "+preamble.toString("UTF-8"));
-            if(i<512) preamble.write(b);
-            matched=b==marker[matched]?matched+1:(b=='A'?1:0);
-        }
-        check(matched==marker.length,"missing worker signature");
-        final int hz=48000, frames=4096, batches=48;
+        guard.arm("AudioTrack setup",120000);
+        final int hz=48000, frames=4096;
         int min=AudioTrack.getMinBufferSize(hz,AudioFormat.CHANNEL_OUT_STEREO,AudioFormat.ENCODING_PCM_16BIT);
         check(min>0,"invalid AudioTrack minimum");
         AudioTrack track=new AudioTrack.Builder()
@@ -70,9 +75,11 @@ public final class Proof extends Activity implements Runnable {
                 " musicVol="+audio.getStreamVolume(AudioManager.STREAM_MUSIC));
             byte[] pcm=new byte[frames*4];
             MessageDigest hash=MessageDigest.getInstance("SHA-256");
-            int lastHead=0;
-            for(int i=0;i<batches;i++) {
-                int command=(i==8?'C':i==28?'G':(i==20||i==40)?'-':'.');
+            int lastHead=0,armHead=0;
+            while(!sequence.done()) {
+                int i=sequence.count();
+                int command=sequence.command();
+                guard.arm("audio packet",120000);
                 if(command!='.') {
                     int head=track.getPlaybackHeadPosition();
                     Log.i(TAG,"SEND "+(char)command+" seq="+i+" played="+head);
@@ -80,8 +87,14 @@ public final class Proof extends Activity implements Runnable {
                     lastHead=head;
                 }
                 commands.write(command); commands.flush();
-                check(in.read()==i && in.read()==command,"worker framing at "+i);
+                boolean changed=sequence.acknowledge(in);
                 in.readFully(pcm);
+                if(changed) {
+                    int head=track.getPlaybackHeadPosition();
+                    check(audioMoving && head>armHead && track.getPlayState()==AudioTrack.PLAYSTATE_PLAYING,
+                          "edit outside playback");
+                    Log.i(TAG,"TRACK_EDIT seq="+i+" played="+head+" bypass=1");
+                }
                 hash.update(pcm);
                 for(int pos=0;pos<pcm.length;) {
                     int n=track.write(pcm,pos,pcm.length-pos,AudioTrack.WRITE_BLOCKING);
@@ -89,7 +102,17 @@ public final class Proof extends Activity implements Runnable {
                     pos+=n;
                 }
                 if(i==0) track.play();
+                if(integrated && i>=13 && !audioMoving) {
+                    int head=track.getPlaybackHeadPosition();
+                    if(head>8*frames && track.getPlayState()==AudioTrack.PLAYSTATE_PLAYING) {
+                        armHead=head;
+                        Log.i(TAG,"TRACK_ARMED seq="+i+" played="+head);
+                        audioMoving=true;
+                    }
+                }
             }
+            guard.arm("drain and stop",integrated?300000:120000);
+            int batches=sequence.count();
             commands.write('q'); commands.flush();
             long until=android.os.SystemClock.elapsedRealtime()+30000;
             while(track.getPlaybackHeadPosition()<frames*batches && android.os.SystemClock.elapsedRealtime()<until)
@@ -188,19 +211,41 @@ public final class Proof extends Activity implements Runnable {
                 check(!getIntent().getBooleanExtra("guiOnly",false),"conflicting test modes");
                 Log.i(TAG,"DEXED_DSP_ONLY no plugin window requested");
             }
-            if(getIntent().getBooleanExtra("guiOnly",false)) {
+            final boolean integrated=getIntent().getBooleanExtra("integrated",false);
+            if(getIntent().getBooleanExtra("recovery",false)) {
+                check(dexed && !integrated,"recovery requires the Dexed DSP lane");
+                File missing=new File(getFilesDir(),"missing.log");
+                try {
+                    FaultCheck.missing(new ProcessBuilder("/system/bin/sh","-c",command,"proof",
+                        owner,pid,box.getPath(),"missing").directory(root),missing,AUDIO_START);
+                } finally { if(missing.length()>0) trace(missing,"MISSING"); }
+                Log.i(TAG,"MISSING_REJECTED");
+                check(!disposed,"activity closed");
+                File idle=new File(getFilesDir(),"idle.log");
+                try {
+                    FaultCheck.stalled(new ProcessBuilder("/system/bin/sh","-c",command,"proof",
+                        owner,pid,box.getPath(),"dexed").directory(root),idle,AUDIO_START,5000);
+                } finally { if(idle.length()>0) trace(idle,"IDLE"); }
+                Log.i(TAG,"BLOCKED_PIPE_STOPPED");
+                check(!disposed,"activity closed");
+            }
+            check(!(dexed && integrated),"conflicting instrument modes");
+            if(integrated) {
+                Log.i(TAG,"INTEGRATED same UI-enabled VST3 instance");
+            } else if(getIntent().getBooleanExtra("guiOnly",false)) {
                 Log.i(TAG,"GUI_ONLY audio not tested");
             } else {
                 java.lang.Process child=new ProcessBuilder("/system/bin/sh","-c",command,"proof",
                     owner,pid,box.getPath(),dexed?"dexed":"stream").directory(root).redirectError(log).start();
-                try {
-                    play(child);
-                    check(child.waitFor(90,TimeUnit.SECONDS) && child.exitValue()==0,"audio worker exit");
+                try(WorkerGuard guard=watch(child,AUDIO_START)) {
+                    try {
+                        play(child,guard,false);
+                        check(child.waitFor(90,TimeUnit.SECONDS) && child.exitValue()==0,"audio worker exit");
+                    } finally { guard.check(); }
                 } catch(Exception failure) {
                     soundError=failure;
                     Log.e(TAG,"AUDIO_FAILED "+failure,failure);
                 } finally {
-                    if(child.isAlive()) child.destroyForcibly();
                     if(log.length()!=0) trace(log,"TRACE");
                 }
             }
@@ -213,24 +258,43 @@ public final class Proof extends Activity implements Runnable {
             // counts as success. Failure must not hide audio measurements.
             display.auth();
             File editorLog=new File(getFilesDir(),"editor.log");
-            java.lang.Process editor=new ProcessBuilder("/system/bin/sh","-c",command,"proof",
-                owner,pid,box.getPath(),"editor",libs.getPath()).directory(root).redirectErrorStream(true)
-                .redirectOutput(editorLog).start();
+            ProcessBuilder builder=new ProcessBuilder("/system/bin/sh","-c",command,"proof",
+                owner,pid,box.getPath(),integrated?"integrated":"editor",libs.getPath()).directory(root);
+            if(integrated) builder.redirectError(editorLog);
+            else builder.redirectErrorStream(true).redirectOutput(editorLog);
+            java.lang.Process editor=builder.start();
             boolean exited=false;
-            long deadline=android.os.SystemClock.elapsedRealtime()+2400000;
-            while(android.os.SystemClock.elapsedRealtime()<deadline) {
-                if(editor.waitFor(2,TimeUnit.SECONDS)) { exited=true;break; }
-                try { display.update(editorLog); }
-                catch(Exception e) { Log.e(TAG,"XWD error",e); break; }
+            try(WorkerGuard guard=watch(editor,EDITOR_START)) {
+                FutureTask<Void> player=new FutureTask<>(()->{ play(editor,guard,true); return null; });
+                try {
+                    if(integrated) new Thread(player,"Ayaori-track").start();
+                    long deadline=android.os.SystemClock.elapsedRealtime()+EDITOR_START;
+                    while(android.os.SystemClock.elapsedRealtime()<deadline) {
+                        if(editor.waitFor(2,TimeUnit.SECONDS)) { exited=true;break; }
+                        if(integrated && player.isDone()) player.get();
+                        try { display.update(editorLog,integrated,audioMoving); }
+                        catch(Exception e) { Log.e(TAG,"XWD error",e); break; }
+                    }
+                    if(integrated && exited) player.get(45,TimeUnit.SECONDS);
+                } finally {
+                    if(integrated && !player.isDone()) player.cancel(true);
+                    guard.check();
+                }
+            } finally {
+                Log.i(TAG,"EDITOR_EXIT="+(exited?Integer.toString(editor.exitValue()):"timeout"));
+                if(editorLog.length()!=0) trace(editorLog,"GUI");
             }
-            if(!exited) editor.destroyForcibly();
-            Log.i(TAG,"EDITOR_EXIT="+(exited?Integer.toString(editor.exitValue()):"timeout"));
-            if(editorLog.length()!=0) trace(editorLog,"GUI");
             check(exited && editor.exitValue()==0,"editor did not succeed");
             check(display.shown && display.updated,"editor snapshots incomplete");
             if(soundError!=null) throw soundError;
             Log.i(TAG,"TEST_OK");
         } catch(Throwable e) { Log.e(TAG,"TEST_FAILED "+e,e); }
+    }
+    @Override public void onDestroy() {
+        disposed=true;
+        WorkerGuard guard=active;
+        if(guard!=null) new Thread(guard::close,"Ayaori-stop").start();
+        super.onDestroy();
     }
     @Override public void onCreate(Bundle b) {
         super.onCreate(b);

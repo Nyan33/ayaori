@@ -18,13 +18,15 @@ def check(ok, message):
         raise RuntimeError(message)
 
 
-def drive(p, fixed, initial=8):
+def drive(p, fixed, initial=8, on_armed=None, exit_timeout=30):
     check(p.stdout.read(8) == b'AYAEDIT1', 'duplex worker handshake')
     start = time.monotonic()
     notes = [[], []]
     first_change = None
     second = 28 if fixed else None
     for seq in range(512):
+        if seq == 14 and on_armed is not None:
+            on_armed()
         if second is not None and seq == second+20:
             break
         cmd = ('N' if seq in (initial, second) else
@@ -56,7 +58,7 @@ def drive(p, fixed, initial=8):
         raise RuntimeError('no gesture response')
     p.stdin.write(b'q')
     p.stdin.flush()
-    check(p.wait(timeout=30) == 0, 'worker exit')
+    check(p.wait(timeout=exit_timeout) == 0, 'worker exit')
     expected = ('C', 'C' if fixed else 'G')
     for labels, pitch in zip(notes, expected):
         check(labels.count(pitch) >= 20 and not labels.count('G' if pitch=='C' else 'C'),

@@ -120,4 +120,8 @@ bash experiments/enforcing/replay.sh || replay_status=$?
 monitor_status=0
 audio_end || monitor_status=$?
 echo "stream status=$replay_status, output monitor status=$monitor_status"
-test "$replay_status" = 0 && test "$monitor_status" = 0
+test "$replay_status" = 0
+test "$monitor_status" = 0
+if [[ ${INTEGRATED:-false} == true ]]; then
+    python3 -B experiments/live/check_integrated.py evidence --monitor
+fi

@@ -115,3 +115,33 @@ hashes as evidence, not a byte-equality requirement on an FM instrument.
 The host does not send the Steinberg sample's private parameter IDs to
 Dexed. Library console output goes to a separate stream from binary PCM.
 This lane makes no claim about the Dexed editor or arbitrary VST3s.
+
+### Combined live editor on Android
+
+Android's opt-in CI selector is [android live] [lavapipe] (not [android gui]).
+It runs one UI processor and enables taps only after AudioTrack has played
+past the first note onset. ADB taps the actual displayed control. The app
+observes a changed reply on the still-moving AudioTrack before requesting
+the identical note again. The replay gates the command sequence, controller,
+two repaints, re-open and playback head independently of the QEMU recording.
+Only a successful monitor check produces duplex.json. The tap may arrive in
+the quiet interval during continuous playback; this is not proof of same-note
+modulation or low latency. Standalone audio plus GUI remain separate by default.
+
+### Failure handling and launcher controls
+
+WorkerGuard covers both initial handshake and per-packet deadlines.
+On timeout the controller first closes its command pipe so a blocked
+worker can unwind, then bounds shutdown of the owned child. A fresh worker
+is independent of the prior module. The JVM test rejects a missing VST3,
+then deliberately deadlocks request/reply after one real silent block:
+the instrument is unmodified, and this simulates a stuck channel, not a
+crash in the plug-in. A new process must play, release and exit cleanly
+after **each** case. On Android use [android dexed] [android recovery];
+the final fresh process must reach the independently recorded device.
+
+A Linux control with [editor only] [wine check] [wine desktop] also runs
+the exact --android-live client mode on Xvfb without GLX. It disables
+Wine's automatic Explorer for that one x86_64 client to exercise the
+explicit second-client startup barrier, then uses external XTEST input.
+It is not proof of Box64, Android permissions or a physical touch.
