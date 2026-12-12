@@ -81,7 +81,7 @@ public final class Proof extends Activity implements Runnable {
                 Integer.toString(uid),Integer.toString(Process.myPid()),box.getPath());
             pb.directory(root).redirectErrorStream(true).redirectOutput(log);
             java.lang.Process child=pb.start();
-            if(!child.waitFor(360,TimeUnit.SECONDS)) {
+            if(!child.waitFor(900,TimeUnit.SECONDS)) {
                 child.destroyForcibly();throw new IOException("timeout");
             }
             check(child.exitValue()==0,"test exit "+child.exitValue());

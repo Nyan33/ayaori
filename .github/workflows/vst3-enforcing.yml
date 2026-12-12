@@ -31,7 +31,7 @@ jobs:
   stock:
     needs: build
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 42
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:

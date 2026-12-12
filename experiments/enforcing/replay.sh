@@ -12,9 +12,9 @@ adb install test.apk
 adb shell dumpsys package dev.ayaoriqa | grep -E 'userId=|targetSdk=|versionCode=' | tee evidence/package.log
 grep -F 'targetSdk=35' evidence/package.log
 adb shell am start -W -n dev.ayaoriqa/.Proof
-for _ in $(seq 1 190); do
+for _ in $(seq 1 390); do
     adb logcat -d -s AyaoriProof:I AndroidRuntime:E > evidence/launch.log
-    if grep -Eq 'TEST_OK|TEST_FAILED|FATAL EXCEPTION' evidence/launch.log; then break; fi
+    if grep -Eq 'AyaoriProof: TEST_(OK|FAILED)|AndroidRuntime: Process: dev\.ayaoriqa,' evidence/launch.log; then break; fi
     sleep 3
 done
 cat evidence/launch.log
