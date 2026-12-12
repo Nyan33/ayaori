@@ -22,31 +22,9 @@
 #include <cstdio>
 #include <cstring>
 
+#include "smoke_input.hpp"
+
 namespace ui {
-static void sendMouse(QWidget* widget,QPoint p,QEvent::Type type,Qt::MouseButton b=Qt::LeftButton){
-    QMouseEvent event(type,p,widget->mapToGlobal(p),b,type==QEvent::MouseButtonRelease?Qt::NoButton:b,Qt::NoModifier);
-    QApplication::sendEvent(widget,&event);
-}
-static void tap(QWidget* widget,QPoint p,Qt::MouseButton b=Qt::LeftButton) {
-    sendMouse(widget,p,QEvent::MouseButtonPress,b);sendMouse(widget,p,QEvent::MouseButtonRelease,b);
-    QApplication::processEvents();
-}
-static void drag(QWidget* target,QPoint start,QPoint end,Qt::KeyboardModifiers m=Qt::NoModifier){
-    auto event=[&](QPoint p,QEvent::Type type,Qt::MouseButton b,Qt::MouseButtons held){
-        QMouseEvent e(type,p,target->mapToGlobal(p),b,held,m);
-        QApplication::sendEvent(target,&e);
-    };
-    event(start,QEvent::MouseButtonPress,Qt::LeftButton,Qt::LeftButton);
-    event((start+end)/2,QEvent::MouseMove,Qt::NoButton,Qt::LeftButton);
-    event(end,QEvent::MouseMove,Qt::NoButton,Qt::LeftButton);
-    event(end,QEvent::MouseButtonRelease,Qt::LeftButton,Qt::NoButton);
-    QApplication::processEvents();
-}
-static void key(QWidget& w,int k,Qt::KeyboardModifiers m=Qt::NoModifier) {
-    QKeyEvent press(QEvent::KeyPress,k,m),release(QEvent::KeyRelease,k,m);
-    QApplication::sendEvent(&w,&press);QApplication::sendEvent(&w,&release);QApplication::processEvents();
-}
-#define CHECK(x) do{if(!(x)){std::fprintf(stderr,"desktop workflow:%d: %s\n",__LINE__,#x);return 1;}}while(false)
 int smoke(const QString& dir) {
     CHECK(!dir.isEmpty()&&QDir().mkpath(dir));
     CHECK(!QApplication::windowIcon().pixmap(32,32).isNull());
@@ -244,6 +222,9 @@ int smoke(const QString& dir) {
     }
     w.refresh();
     for(int i=0;i<4;i++)CHECK(w.mixer->peak(i,0)>0 && w.mixer->peak(i,1)>0);
+    auto scope=w.findChild<QToolButton*>("showAnalysis");
+    CHECK(scope && scope->isVisible());
+    scope->click();QApplication::processEvents();
     CHECK(capture("mixer"));
     w.resize(860,548);QApplication::processEvents();
     CHECK(gain->isVisible() && master->isVisible() && !w.findChild<QComboBox*>("monitorBus")->isVisible());

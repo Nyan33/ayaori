@@ -1,0 +1,176 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "window.hpp"
+#include "smoke_input.hpp"
+#include "src/devices/ui/insert_list.hpp"
+#include <QDialog>
+#include <QDir>
+#include <QDoubleSpinBox>
+#include <QFile>
+#include <QLineEdit>
+#include <QMenu>
+#include <QPushButton>
+#include <QSlider>
+#include <QTemporaryDir>
+#include <cstring>
+
+namespace ui {
+using devices::DeviceRack;
+using devices::Delay;
+using devices::ui::InsertList;
+
+static void pump() {
+    QApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);
+    QApplication::processEvents();
+    QApplication::processEvents();
+}
+
+int fxSmoke(const QString& dir){
+    CHECK(!dir.isEmpty() && QDir().mkpath(dir));
+    QTemporaryDir tmp;CHECK(tmp.isValid());
+    Window w(true,tmp.filePath("preferences.json"),tmp.path());
+    w.resize(1440,900);w.show();w.activateWindow();pump();
+    const auto empty=w.song;
+    CHECK(w.mode==View::Arrange && empty.rack==devices::State{});
+    key(w,Qt::Key_F9);
+    auto* rack=dynamic_cast<DeviceRack*>(w.mixer->findChild<QWidget*>("deviceRack"));
+    CHECK(w.mode==View::Mixer && rack && rack->isVisible());
+    auto click=[&](QString name,Qt::MouseButton button=Qt::LeftButton) {
+        auto* target=w.findChild<QWidget*>(name);
+        if(!target || !target->isVisible() || !target->isEnabled())return false;
+        tap(target,target->rect().center(),button);pump();return true;
+    };
+    CHECK(click("bus1") && rack->selectedBus()==1);
+    auto& fx=w.song.rack.bus[1];
+    for(int i=1;i<=10;++i){
+        CHECK(click("addFx"));
+        auto* menu=qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        CHECK(menu && menu->objectName()=="fxCatalog");
+        QAction* delay=nullptr; int count=0;
+        for(auto* a:menu->actions()){
+            if(a->isEnabled() && !a->isSeparator())++count;
+            if(a->objectName()=="add_delay")delay=a;
+        }
+        CHECK(count==int(devices::FxCatalog.size()) && delay);
+        if(i==1)CHECK(menu->grab().save(dir+"/catalog.png"));
+        // Follow the same keyboard route supported by the native menu.
+        for(int k=0;k<16 && menu->activeAction()!=delay;++k)key(*menu,Qt::Key_Down);
+        CHECK(menu->activeAction()==delay);
+        key(*menu,Qt::Key_Return);pump();
+        CHECK(fx.count==i && rack->selectedInsert()==i && rack->selectedPage()==devices::Page::Delay);
+    }
+    std::puts("Studio: F9, Bass, ten native Add FX -> Delay menus");
+    auto* list=dynamic_cast<InsertList*>(rack->findChild<QWidget*>("insertList"));
+    CHECK(list && list->isVisible());
+    auto point=[&](int id,InsertList::Part part){return list->bounds(id,part).center();};
+    CHECK(click("delaySync") && click("delayTime",Qt::RightButton));
+    auto* editor=rack->findChild<QDoubleSpinBox*>("typeValue");
+    CHECK(editor && editor->isVisible());
+    editor->setValue(164);key(*editor,Qt::Key_Return);pump();
+    CHECK(fx.get<Delay>(10).ms==164 && !fx.get<Delay>(10).sync);
+    CHECK(!list->bounds(7,InsertList::Power).isEmpty());
+    tap(list,point(9,InsertList::Name));pump();
+    auto* feedback=rack->findChild<QWidget*>("feedback");
+    CHECK(feedback && feedback->isVisible());
+    drag(feedback,feedback->rect().center(),feedback->rect().center()-QPoint(0,35));
+    CHECK(fx.get<Delay>(9).feedback>28 && fx.get<Delay>(10).feedback==28);
+    tap(list,point(7,InsertList::Power));CHECK(!fx.find(7)->enabled());
+    const auto beforeMix=w.song;
+    auto knob=point(8,InsertList::Mix);
+    drag(list,knob,knob+QPoint(0,70));CHECK(fx.find(8)->mix==30);
+    const auto mixed=w.song;
+    key(w,Qt::Key_Z,Qt::ControlModifier);CHECK(w.song==beforeMix);
+    key(w,Qt::Key_Y,Qt::ControlModifier);CHECK(w.song==mixed);
+    drag(list,point(10,InsertList::Grip),point(8,InsertList::Grip));pump();
+    CHECK(fx.index(10)==7 && fx.index(8)==8 && fx.index(9)==9);
+    CHECK(fx.find(8)->mix==30 && !fx.find(7)->enabled());
+    for(int i=1;i<=6;++i)CHECK(fx.get<Delay>(i)==Delay{true} && fx.index(i)==i-1 && fx.find(i)->mix==100);
+    for(int i:{0,2,3})CHECK(w.song.rack.bus[i]==empty.rack.bus[i]);
+    const auto ordered=w.song;
+    key(w,Qt::Key_Z,Qt::ControlModifier);CHECK(w.song==mixed);
+    key(w,Qt::Key_Y,Qt::ControlModifier);CHECK(w.song==ordered);
+    auto project=QDir(dir).absoluteFilePath("Ten-Delays.ayaori");
+    CHECK(w.saveAs(project));
+    int schema=0;CHECK(readSong(pathOf(project),&schema)==ordered && schema==6);
+    auto* balance=w.findChild<QSlider*>("balance1");
+    CHECK(balance && balance->isVisible());
+    auto c=balance->rect().center();drag(balance,c,c-QPoint(0,16));
+    const auto wanted=w.song;
+    CHECK(wanted.tracks[1].balance!=50);
+    auto combined=QDir(dir).absoluteFilePath("Studio-FX.ayaori");
+    CHECK(w.saveAs(combined));
+    CHECK(readSong(pathOf(combined),&schema)==wanted && schema==5);
+    w.load(Song{});w.openFile(project);CHECK(w.song==ordered && !w.history.canUndo());
+    w.openFile(combined);CHECK(w.song==wanted && !w.history.canUndo());
+    key(w,Qt::Key_F9);pump();
+    CHECK(click("bus1") && click("fxView"));
+    CHECK(!list->bounds(1,InsertList::Name).isEmpty() && !list->bounds(10,InsertList::Name).isEmpty());
+    tap(list,point(10,InsertList::Name));pump();
+    CHECK(rack->selectedInsert()==10 && click("fxView"));
+    auto* time=rack->findChild<QWidget*>("delayTime");
+    std::printf("Window %d x %d, rack %d x %d, list height %d, inspector visible %d\n",
+                w.width(),w.height(),rack->width(),rack->height(),list->height(),time && time->isVisible());
+    CHECK(w.size()==QSize(1440,900) && time && time->isVisible());
+    CHECK(list->height()==InsertList::Row*10);
+    if(w.sound.looping())w.loop->click();
+    CHECK(!w.sound.looping() && click("play") && w.sound.playing());
+    const auto plan=compile(w.song);
+    const auto total=plan.frames*4;
+    QByteArray received;
+    bool captured=false;
+    for(int i=0;received.size()<total;++i){
+        auto part=w.sound.read(std::min<qsizetype>(4097,total-received.size()));
+        CHECK(!part.isEmpty());
+        received.append(part);
+        if(i%8==0)w.refresh();
+        if(!captured && w.sound.position()>=3*Rate){
+            w.refresh();
+            CHECK(w.mixer->peak(1,0)>0 && w.mixer->peak(3,1)>0);
+            CHECK(w.grab().save(dir+"/Studio-10-Delay.png"));
+            captured=true;
+        }
+    }
+    CHECK(captured && !w.sound.playing() && w.sound.position()==plan.frames);
+    w.stop();
+    auto path=tmp.filePath("output.wav");
+    bool requested=false;
+    QTimer::singleShot(0,&w,[&]{
+        auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if(!dialog)return;
+        dialog->findChild<QComboBox*>("format")->setCurrentIndex(0);
+        dialog->findChild<QLineEdit*>("destination")->setText(path);
+        requested=true;dialog->findChild<QPushButton*>("render")->click();
+    });
+    key(w,Qt::Key_R,Qt::ControlModifier|Qt::ShiftModifier);
+    QFile file(path);CHECK(requested && file.open(QIODevice::ReadOnly));
+    const auto wave=file.readAll();
+    CHECK(wave.size()==44+total && wave.mid(44)==received);
+    QFile out(dir+"/Studio-FX.wav");CHECK(out.open(QIODevice::WriteOnly) && out.write(wave)==wave.size());
+    auto dry=wanted;dry.rack={};
+    const auto dryPlan=compile(dry);
+    int diff=0,peak=0;
+    for(int pos=0;pos<plan.frames;pos+=512){
+        std::array<float,1024> scratch{};
+        const int n=std::min(plan.frames-pos,512);
+        render(dryPlan,pos,n,scratch.data());
+        for(int i=0;i<2*n;++i){
+            int16_t pcm;
+            std::memcpy(&pcm,received.constData()+pos*4+i*2,2);
+            if(pcm!=quantize(scratch[i]))++diff;
+            peak=std::max(peak,std::abs(int(pcm)));
+        }
+    }
+    std::printf("Play and File Export: %d PCM samples identical; %d differ from dry. Peak %d/32767\n",plan.frames*2,diff,peak);
+    CHECK(diff>plan.frames && peak<32767);
+    w.resize(1100,720);pump();
+    CHECK(rack->width()<480 && rack->isVisible() && list->height()==10*InsertList::Row);
+    CHECK(w.grab().save(dir+"/Studio-compact.png"));
+    CHECK(click("showAnalysis") && click("showRack") && w.song==wanted);
+    CHECK(click("fxView") && time->isVisible());
+    CHECK(w.grab().save(dir+"/Studio-inspector.png"));
+    w.resize(800,680);pump();
+    CHECK(click("backToChannels") && !rack->isVisible() && click("bus1") && rack->isVisible());
+    CHECK(w.song==wanted);
+    std::puts("Two inspector edits, #7 bypass, #8 30%, #10 before #8, undo/redo, v6/v5 reopen, narrow panel OK");
+    return 0;
+}
+} // namespace ui

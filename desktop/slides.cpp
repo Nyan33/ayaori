@@ -174,7 +174,8 @@ void Roll::slideProperties(int k,int i){
         prevFine=n.slides[j].fine.value_or(prevFine);prevPan=n.slides[j].pan.value_or(prevPan);
         prevVolume=n.slides[j].volume.value_or(prevVolume);
     }
-    std::optional<int> pitchValue=original.pitch>=0?std::optional<int>{original.pitch}:std::nullopt;
+    std::optional<int> pitchValue;
+    if(original.pitch>=0)pitchValue=original.pitch;
     if(caps.pitch)pitch=field("Pitch","pitch",24,95,pitchValue,pitchThrough(n,i-1));
     if(caps.fine)fine=field("Fine pitch","fine",-1200,1200,original.fine,prevFine);
     if(caps.pan)pan=field("Pan","pan",-100,100,original.pan,prevPan," %");

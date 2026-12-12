@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include "controls.hpp"
+#include <QScrollBar>
+#include <QTimer>
+
+namespace ayaori::devices::ui {
+
+// Each row addresses a stable bus-local ID, not a pointer into an array that
+// can be reordered by the host. A continuous gesture is one History edit.
+class InsertList final : public QWidget {
+public:
+    static constexpr int Row=42;
+    enum Part { Grip, Power, Name, Mix, Menu };
+    explicit InsertList(Edits, QWidget* parent=nullptr);
+    void sync(FxBus* model,int id,int heightBudget);
+    void reveal(int id);
+    QRect bounds(int id,Part part) const;
+    std::function<void(int)> choose, power, remove, duplicate;
+    std::function<void(int,int)> reorder;
+    std::function<void(int,QPoint)> menu;
+private:
+    Edits edit;
+    FxBus* bus{};
+    int active{}, rows{}, first{}, held{}, initial{}, target=-1, hover=-1;
+    Part dragging=Name;
+    QPoint origin, last;
+    QScrollBar* bar;
+    QTimer scroll;
+    QPixmap dial,on,off;
+    int right() const;
+    int at(QPoint pos) const;
+    int current() const;
+    void single(int id,int percent);
+    void exact(int id);
+    void drop(bool apply);
+    void trackMove(QPoint pos);
+    void paintEvent(QPaintEvent*) override;
+    void resizeEvent(QResizeEvent*) override;
+    void mousePressEvent(QMouseEvent*) override;
+    void mouseReleaseEvent(QMouseEvent*) override;
+    void mouseMoveEvent(QMouseEvent*) override;
+    bool event(QEvent*) override;
+    void keyPressEvent(QKeyEvent*) override;
+    void wheelEvent(QWheelEvent*) override;
+    void focusOutEvent(QFocusEvent*) override;
+    void leaveEvent(QEvent*) override;
+};
+}

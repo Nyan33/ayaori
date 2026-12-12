@@ -2,6 +2,7 @@
 #include "export.hpp"
 #include "atomic_file.hpp"
 #include "midi.hpp"
+#include "src/devices/player.hpp"
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -24,14 +25,24 @@ void wave(std::ostream& out,const Plan& plan,const ExportSpec& opts,int track,in
     put(stride,2);put(bytes*8,2);
     if(fp){put(0,2);out<<"fact";put(4,4);put(frames,4);}
     out<<"data";put(dataSize,4);
-    std::array<float,4096> samples;
+    std::array<float,4096> samples{}, main{};
+    devices::Player player(plan);
+    std::array<float*,devices::Master> taps{};
+    if (track>=0) taps[track]=samples.data();
+    // A partial bounce must include earlier echoes, dynamics and SF2 releases.
+    // Prime the independent stream, never the active playback instance.
+    if (plan.rack!=devices::State{}) {
+        for (int p=0;p<first;p+=2048) {
+            if (monitor) monitor->report((part*1000)/(opts.source==Bus::Stems ? 3 : 1));
+            player.render(plan,p,std::min(2048,first-p),main.data());
+        }
+    }
     std::array<char,4096*4> packed;
     const int parts=opts.source==Bus::Stems?3:1;
     for(int position=first;position<end;position+=2048){
         if(monitor)monitor->report((part*1000+(position-first)*1000LL/frames)/parts);
         int n=std::min(end-position,2048);
-        if(track<0)render(plan,position,n,samples.data());
-        else renderTrack(plan,track,position,n,samples.data());
+        player.render(plan,position,n,track<0?samples.data():main.data(),false,taps);
         char* dest=packed.data();
         for(int i=0;i<n;++i)for(int c=0;c<opts.channels;++c){
             float v=opts.channels==1?(samples[i*2]+samples[i*2+1])*.5f:samples[i*2+c];

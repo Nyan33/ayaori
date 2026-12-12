@@ -3,6 +3,7 @@
 #include "engine.hpp"
 #include "samples.hpp"
 #include "monitor.hpp"
+#include "src/devices/meter_queue.hpp"
 #include <QIODevice>
 #include <QAudioSink>
 #include <atomic>
@@ -23,17 +24,31 @@ public:
         collect();
         delete pending.exchange(new T(std::move(value)));
     }
-    const T* acquire() noexcept {
+    template<class Prepare> T* acquire(Prepare prepare) noexcept {
         if(!retired.load()) {
             if(auto next=pending.exchange(nullptr)){
+                // Transfer compatible DSP buffers before the UI can reclaim
+                // the old snapshot. No construction/destruction on this side.
+                prepare(active,*next);
                 retired.store(active);active=next;
             }
         }
         return active;
     }
+    const T* acquire() noexcept {return acquire([](T*,T&){});}
 };
 class Sound final : public QIODevice {
-    Mailbox<ayaori::Plan> plans;
+    struct Live {
+        ayaori::Plan plan;
+        ayaori::devices::Player player;
+        explicit Live(ayaori::Plan p):plan(std::move(p)),player(plan){}
+    };
+    Mailbox<Live> plans;
+    std::unique_ptr<ayaori::devices::MeterQueue> levels=std::make_unique<ayaori::devices::MeterQueue>();
+    struct Hit {ayaori::devices::Cue cue; unsigned id;};
+    Mailbox<Hit> hits;
+    unsigned nextHit{};
+    std::atomic<unsigned> wantedHit{};
     struct Preview {ayaori::SamplePtr sample; unsigned serial;};
     Mailbox<Preview> previews;
     unsigned nextSerial=0,currentSerial=0;
@@ -46,9 +61,9 @@ class Sound final : public QIODevice {
     int pendingBytes=0;
     QByteArray outputId;
     int bufferFrames=1024;
-    std::atomic<int> seekTo{-1},cursor{0},note{-1},peak{0};
+    std::atomic<int> seekTo{-1},cursor{0},peak{0};
     std::atomic<bool> running{},repeat{true};
-    int voice=-1,age=0;
+    int age=0;
     qint64 readData(char*,qint64) override;
     qint64 writeData(const char*,qint64) override{return -1;}
 public:
@@ -57,8 +72,9 @@ public:
     ~Sound() override;
     bool isSequential() const override{return true;}
     qint64 bytesAvailable() const override{return 8192+QIODevice::bytesAvailable();}
-    void publish(ayaori::Plan plan){plans.publish(std::move(plan));}
-    void collect(){plans.collect();previews.collect();}
+    void publish(ayaori::Plan plan){plans.publish(Live(std::move(plan)));}
+    void collect(){plans.collect();previews.collect();hits.collect();}
+    ayaori::devices::Meters meters(){return levels->meters();}
     void seek(int frame){seekTo.store(frame);}
     int position() const {auto at=seekTo.load();return at<0?cursor.load():at;}
     bool looping() const{return repeat.load();}
@@ -71,8 +87,8 @@ public:
     bool previewing() const{return previewOn.load();}
     int previewPosition() const{return previewFrame.load();}
     void pause(){running.store(false);}
-    void stop(){pause();stopPreview();seek(0);note.store(-2);}
-    bool audition(int track,int pitch,int velocity);
+    void stop(){pause();stopPreview();seek(0);wantedHit.store(0);}
+    bool audition(const ayaori::Song&,int track,int pitch,int velocity);
     bool openOutput();
     bool configure(QByteArray device,int frames);
     int requestedBuffer() const{return bufferFrames;}

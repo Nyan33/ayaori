@@ -12,7 +12,7 @@ Sound::Sound(bool test,bool testFloat):testing(test),floating(test&&testFloat){o
 Sound::~Sound(){if(sink)sink->stop();sink.reset();close();}
 bool Sound::configure(QByteArray device,int frames){
     if(device==outputId && frames==bufferFrames)return false;
-    pause();stopPreview();note.store(-2);
+    pause();stopPreview();wantedHit.store(0);
     if(sink){sink->stop();sink.reset();}
     pendingBytes=0;
     outputId=std::move(device);bufferFrames=frames;return true;
@@ -41,9 +41,11 @@ bool Sound::openOutput(){
     return true;
 }
 bool Sound::start(){if(!openOutput())return false;running.store(true);return true;}
-bool Sound::audition(int track,int pitch,int velocity){
+bool Sound::audition(const Song& song,int track,int pitch,int velocity){
     if(!openOutput())return false;
-    note.store((track<<16)|(pitch<<8)|velocity);return true;
+    if(++nextHit==0)++nextHit;
+    hits.publish({devices::Cue(song,track,pitch,velocity),nextHit});
+    wantedHit.store(nextHit);return true;
 }
 bool Sound::previewSample(SamplePtr sample) {
     if(!sample || !sample->valid() || !openOutput())return false;
@@ -52,35 +54,37 @@ bool Sound::previewSample(SamplePtr sample) {
     return true;
 }
 void Sound::pull(float* out,int frames) noexcept {
-    const auto* plan=plans.acquire();
-    int pos=seekTo.exchange(-1);
-    if(pos<0) pos=cursor.load();
-    if(plan && running.load()){
+    if(frames<=0)return;
+    const int seek=seekTo.exchange(-1);
+    int pos=seek<0?cursor.load():seek;
+    auto* now=plans.acquire([&](Live* old,Live& next) noexcept {
+        if(old && seek<0)next.player.continueFrom(old->player,pos);
+    });
+    if(now && seek>=0)now->player.reset();
+    if(now && running.load()){
         bool looping=repeat.load();
-        int focus=monitor.focus.load(std::memory_order_relaxed);
-#ifdef AYAORI_HAS_RENDER_BUSES
+        const int focus=monitor.focus.load(std::memory_order_relaxed);
         if(focus>=0){
             float stems[3][Monitor::Block*2];
             std::array<float*,3> taps{stems[0],stems[1],stems[2]};
             for(int offset=0;offset<frames;offset+=Monitor::Block){
                 int n=std::min(Monitor::Block,frames-offset);
-                renderBuses(*plan,pos+offset,n,out+offset*2,taps,looping);
+                // The analyzer and the mixer see the very same wet samples
+                // destined for the sink. Never run a second effects chain.
+                now->player.render(now->plan,pos+offset,n,out+offset*2,looping,taps);
+                levels->post(now->player.meters());
                 monitor.push(focus,{stems[0],stems[1],stems[2],out+offset*2},n);
             }
-        }else
-#endif
-        render(*plan,pos,frames,out,looping);
-        pos+=frames;
-        if(pos>=plan->frames){
-            if(looping)pos%=plan->frames;
-            else{pos=plan->frames;running.store(false);}
-        }
-    } else std::fill_n(out,2*frames,0.f);
+        }else now->player.render(now->plan,pos,frames,out,looping);
+        const auto end=int64_t(pos)+frames;
+        if(!looping && end>=now->plan.frames){pos=now->plan.frames;running.store(false);}
+        else pos=int(end%now->plan.frames);
+    }else std::fill_n(out,2*frames,0.f);
     cursor.store(pos);
-    if(auto cmd=note.exchange(-1);cmd!=-1){voice=cmd;age=0;}
-    if(voice>=0){
-        if(plan)ayaori::audition(*plan,voice>>16,(voice>>8)&255,voice&255,age,frames,out);
-        if((age+=frames)>=Rate/5)voice=-1;
+    auto* hit=hits.acquire([this](Hit*,Hit&) noexcept {age=0;});
+    if(hit && hit->id==wantedHit.load() && age<Rate/5){
+        hit->cue.add(age,frames,out);
+        age+=std::min(frames,Rate/5-age);
     }
     auto preview=previews.acquire();
     if(preview && previewOn.load()){

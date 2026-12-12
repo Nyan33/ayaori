@@ -312,7 +312,7 @@ void Window::changeView(View v) {
         "Drag clip edge    Loop        •        Double-click    Piano roll        •        Right-click ruler    Time signature",
         "Right-click ruler    Set loop end        •        B / V / E    Tools        •        Ctrl-drag    Copy        •        Drag note edge    Resize",
         "Click + to create an automation clip        •        Double-click a clip to edit points",
-        "Click channel name    Inspect        •        Right-click gain or mute    Automation        •        Shift-drag    Fine        •        Double-click    Reset"
+        "Click channel name    Inspect        •        Add FX    Insert effect        •        Drag slots    Reorder        •        Right-click gain or mute    Automation"
     };
     if(prefs.touch && v==View::Arrange)status->setText("Drag the right edge to loop     •     Double-tap a clip for the piano roll     •     Project menu for signature markers");
     else if(prefs.touch && v==View::Piano)status->setText("Swipe keys to scroll     •     Pinch to zoom pitch     •     Drag the ruler corner to set the loop end");
@@ -332,7 +332,7 @@ void Window::togglePlay() {
     refresh();
 }
 void Window::preview(int pitch,int velocity) {
-    if(prefs.audition && !sound.audition(track,pitch,velocity))
+    if(prefs.audition && !sound.audition(song,track,pitch,velocity))
         status->setText("No compatible 48 kHz stereo output for preview.");
 }
 void Window::refresh() {
@@ -445,8 +445,9 @@ bool Window::discard(){
     return result==QMessageBox::Discard || (result==QMessageBox::Save && save());
 }
 void Window::load(Song content,QString path){
-    mixer->cancelGesture();mixer->reset();
+    mixer->cancelGesture();
     roll->cancel();sound.stop();history=History{};saved=song=std::move(content);file=path;
+    mixer->reset();
     roll->activeSlide=roll->selected=-1;track=2;slot=0;publish(false);
 }
 void Window::openFile(QString path){

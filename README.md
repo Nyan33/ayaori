@@ -3,12 +3,12 @@
 The cross-platform workspace and Win32 reference host in this branch share
 a C++20 audio engine, offline renderer, Undo history and project format.
 Use **AyaoriStudio** for the file browser, expanded editors, meter markers,
-WAV samples and current export options. **Ayaori.exe** is the smaller Win32
+WAV samples, SoundFonts, serial effect slots and current export options. **Ayaori.exe** is the smaller Win32
 reference, not the new interface.
 
 ### Build the Studio
 
-Install Qt 6.5+ Widgets, Concurrent and Multimedia, select that SDK in
+Install Qt 6.5+ Widgets, Concurrent, Multimedia and Test, select that SDK in
 `CMAKE_PREFIX_PATH` or use Qt's `qt-cmake`, then run:
 
 ```sh
@@ -40,17 +40,25 @@ or deploy the runtime with `windeployqt`. Neither requires Blender at runtime.
   or ride a channel/master fader. Shift-drag for precision, Esc cancels,
   double-click resets. The original 0–100 linear gain is displayed in dB.
   Right-click a channel gain or mute to create/edit automation. Click a bus
-  name to inspect its actual waveform, peak/RMS and spectrum. At compact
-  widths this replaces the strips until **Channels** is pressed.
-  The display drops analysis snapshots if it falls behind, never audio.
+  name to inspect its instrument and inserts. The spectrum icon switches
+  to the live analyzer. Use the mixer icon to get back. At compact widths
+  the back arrow returns to the channel strips.
+- **Add FX** appends an independent stereo effect on the selected channel
+  or Master. Repeat up to 16 times. Expand **FX**, drag a row to reorder,
+  click its power button to bypass it or drag its Mix knob to blend that
+  processor alone. Open the **…** menu to insert, replace, duplicate
+  or remove. The [rack guide](src/devices/README.md#effect-slots) describes
+  the six effects, the instrument and playback limits.
 - **File → Export audio or MIDI** (**Ctrl+Shift+R**) renders an arrangement,
   a placement's time span, or an inclusive range of bars. See
   [interchange and stem routing](desktop/EXPORT.md).
 
 The headless Qt test uses the real Studio executable and temporary settings;
 it drives editor widgets and renders to memory/files, not a physical audio
-device. The Android app, plug-in hosting and built-in device rack are not part
-of this branch. See [interaction references](desktop/INTERACTION.md) and
+device. Run the same executable with --smoke-fx DIR to exercise ten Delay
+inserts, reopen the project and compare the playback stream to the stereo
+WAV from File → Export. The Android app and external plug-in hosting are
+not part of this branch. See [interaction references](desktop/INTERACTION.md) and
 [the original app icon](branding/README.md).
 
 ## Legacy Windows prototype

@@ -1,0 +1,228 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "codec.hpp"
+#include "factory_bank.hpp"
+#include <algorithm>
+#include <charconv>
+#include <cstdio>
+#include <map>
+#include <stdexcept>
+
+namespace ayaori::devices {
+namespace fs = std::filesystem;
+namespace {
+void require(bool ok) {
+    if (!ok) throw std::runtime_error("Invalid device settings");
+}
+
+const SoundFont::Ptr& factory() {
+    static const auto bank = SoundFont::parse(factoryBank());
+    return bank;
+}
+std::string identifier(const SoundFont::Ptr& font) {
+    if (!font) return "";
+    return font->digest() == factory()->digest() ? "studies-1" : font->digest();
+}
+fs::path location(const fs::path& project, std::string_view digest) {
+    require(digest.size() == 64 && digest.find_first_not_of("0123456789abcdef") == digest.npos);
+    auto path = project.parent_path() / ("ayaori-" + std::string(digest) + ".sf2");
+    require(path != project);
+    return path;
+}
+SoundFont::Ptr external(const fs::path& path, std::string_view digest) {
+    if (!fs::is_regular_file(fs::symlink_status(path)))
+        throw std::runtime_error("Missing or linked sound bank: " + path.filename().string());
+    auto bank = SoundFont::load(path);
+    if (bank->digest() != digest)
+        throw std::runtime_error("Sound bank content changed: " + path.filename().string());
+    return bank;
+}
+
+struct Writer {
+    std::string out;
+    void token(std::string_view text) { out += text; }
+    void field(int n) { out += std::to_string(n); }
+    void field(Filter type) { field(int(type)); }
+    void field(const SoundFont::Ptr& font) {
+        token("\""); token(identifier(font)); token("\"");
+    }
+};
+struct Reader {
+    std::string_view& in;
+    const fs::path* project;
+    std::map<std::string,SoundFont::Ptr> cache;
+    void space() { in.remove_prefix(std::min(in.size(),in.find_first_not_of(" \n\t\r"))); }
+    void token(std::string_view text) {
+        space(); require(in.starts_with(text)); in.remove_prefix(text.size());
+    }
+    void field(int& n) {
+        space();
+        require(!in.empty());
+        auto [p, ec] = std::from_chars(in.data(),in.data()+in.size(),n);
+        require(ec == std::errc{} && (in.front() != '0' || p == in.data()+1) && !in.starts_with("-0"));
+        in.remove_prefix(p-in.data());
+    }
+    void field(bool& b) {
+        int n; field(n); require(n == 0 || n == 1); b = n != 0;
+    }
+    void field(Filter& type) { int n; field(n); type = Filter(n); }
+    void field(SoundFont::Ptr& font) {
+        token("\"");
+        const auto end = in.find('"');
+        require(end <= 64);
+        const std::string id(in.substr(0,end));
+        in.remove_prefix(end+1);
+        if (id.empty()) font.reset();
+        else if (id == "studies-1") font = factory();
+        else {
+            if (!project) throw std::runtime_error("Open the project from disk to load external banks");
+            auto& ptr = cache[id];
+            if (!ptr) ptr = external(location(*project,id), id);
+            font = ptr;
+        }
+    }
+};
+
+// One traversal defines both directions. Each block has a fixed length and
+// parameter order. Tag names keep diffs readable without loading a DAW.
+template<class IO, class T, class... Fields>
+void row(IO& io, T& head, Fields&... fields) {
+    io.token("["); io.field(head);
+    ((io.token(","), io.field(fields)), ...);
+    io.token("]");
+}
+
+template<class IO, class Config>
+void instruments(IO& io, Config& state) {
+    io.token("{\"instruments\":[");
+    for (int i=0;i<Master;++i) {
+        if (i) io.token(",");
+        auto& p=state.instruments[i];
+        row(io,p.enabled,p.font,p.bank,p.program,p.levelDb10);
+    }
+}
+
+template<class IO, class P>
+void parameters(IO& io,P& p) {
+    using T=std::remove_cvref_t<P>;
+    if constexpr (std::is_same_v<T,Utility>) row(io,p.enabled,p.mono,p.gainDb10,p.balance,p.width);
+    else if constexpr (std::is_same_v<T,Equalizer>) {
+        io.token("["); io.field(p.enabled);
+        for (auto& f:p.bands) {
+            io.token(","); row(io,f.type,f.hz,f.gainDb10,f.q100);
+        }
+        io.token("]");
+    } else if constexpr (std::is_same_v<T,Delay>)
+        row(io,p.enabled,p.sync,p.pingPong,p.ms,p.ticks,p.dry,p.wet,p.feedback);
+    else if constexpr (std::is_same_v<T,Reverb>)
+        row(io,p.enabled,p.preMs,p.decayMs,p.damping,p.mix);
+    else if constexpr (std::is_same_v<T,Compressor>)
+        row(io,p.enabled,p.thresholdDb10,p.ratio10,p.attackMs10,p.releaseMs,p.kneeDb10,p.makeupDb10);
+    else {
+        static_assert(std::is_same_v<T,Limiter>);
+        row(io,p.enabled,p.inputDb10,p.ceilingDb10,p.releaseMs);
+    }
+}
+
+void migrate4(Reader& io, State& state) {
+    instruments(io,state);
+    // Keep every enabled or customized insert in the exact former order.
+    // Untouched bypass defaults were placeholders, not user instances.
+    auto take=[&](FxBus& bus,auto p) {
+        auto placeholder=decltype(p){};
+        // Defaults are part of the old wire contract. Never turn its
+        // untouched delay placeholders into inserts when presets change.
+        if constexpr (std::is_same_v<decltype(p),Delay>) {
+            placeholder.dry=100; placeholder.wet=24;
+        }
+        parameters(io,p);
+        require(p.valid());
+        if (p!=placeholder) require(bus.append(p)!=0);
+    };
+    io.token("],\"buses\":[");
+    for (int i=0;i<=Master;++i) {
+        if (i) io.token(",");
+        auto& bus=state.bus[i];
+        io.token("{\"utility\":"); take(bus,Utility{});
+        io.token(",\"eq\":"); take(bus,Equalizer{});
+        io.token(",\"delay\":"); take(bus,Delay{});
+        io.token(",\"room\":"); take(bus,Reverb{});
+        io.token(",\"comp\":"); take(bus,Compressor{});
+        io.token("}");
+    }
+    io.token("],\"limiter\":"); take(state.bus[Master],Limiter{});
+    io.token("}");
+}
+
+template<class IO, class Config>
+void visit6(IO& io, Config& state) {
+    instruments(io,state);
+    io.token("],\"chains\":[");
+    for (int i=0;i<=Master;++i) {
+        if (i) io.token(",");
+        auto& bus=state.bus[i];
+        io.token("["); io.field(bus.nextId); io.token(","); io.field(bus.count);
+        require(bus.count>=0 && bus.count<=MaxFx);
+        for (int j=0;j<bus.count;++j) {
+            auto& item=bus.entries[j];
+            io.token(",["); io.field(item.id); io.token(",\"");
+            if constexpr (std::is_same_v<IO,Reader>) {
+                const auto n=io.in.find('"');
+                require(n<=32);
+                const auto* entry=describeFx(io.in.substr(0,n));
+                require(entry && entry->latencyFrames==0);
+                item.settings=entry->make();
+                io.in.remove_prefix(n);
+            } else io.token(describeFx(item.type())->key);
+            io.token("\","); io.field(item.mix); io.token(",");
+            std::visit([&](auto& p){parameters(io,p);},item.settings);
+            io.token("]");
+        }
+        io.token("]");
+        require(bus.valid());
+    }
+    io.token("]}");
+}
+} // namespace
+
+std::string encodeRack(const State& state) {
+    Writer writer;
+    require(state.valid());
+    visit6(writer,state);
+    return std::move(writer.out);
+}
+
+State decodeRack(std::string_view& in, const fs::path* project, int schema) {
+    State state;
+    Reader reader{in,project,{}};
+    if (schema==4) migrate4(reader,state);
+    else { require(schema==6); visit6(reader,state); }
+    require(state.valid());
+    return state;
+}
+
+void saveBanks(const State& state, const fs::path& project) {
+    for (auto& instrument : state.instruments) {
+        const auto id = identifier(instrument.font);
+        if (id.empty() || id == "studies-1") continue;
+        const auto path = location(project,id);
+        if (fs::exists(fs::symlink_status(path))) {
+            // Existing assets are immutable; never truncate even a damaged file.
+            (void)external(path,id);
+            continue;
+        }
+#ifdef _WIN32
+        auto* out = _wfopen(path.c_str(), L"wbx");
+#else
+        auto* out = std::fopen(path.c_str(), "wbx");
+#endif
+        if (!out) throw std::runtime_error("Cannot create sound bank beside the project");
+        auto bytes = instrument.font->bytes();
+        const size_t n = std::fwrite(bytes.data(), 1, bytes.size(), out);
+        if (std::fclose(out) != 0 || n != bytes.size()) {
+            std::error_code ec;
+            fs::remove(path, ec);
+            throw std::runtime_error("Cannot save sound bank beside the project");
+        }
+    }
+}
+} // namespace ayaori::devices

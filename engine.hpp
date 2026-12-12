@@ -3,6 +3,9 @@
 #include "automation.hpp"
 #include "samples.hpp"
 #include "meter.hpp"
+#include "src/devices/state.hpp"
+#include <memory>
+#include <optional>
 #include <array>
 #include <cstdint>
 #include <vector>
@@ -10,8 +13,22 @@
 namespace ayaori {
 constexpr int PPQ = 960, Step = PPQ / 4, ClipTicks = 16 * PPQ, SongTicks = 2 * ClipTicks;
 constexpr int Rate = 48000, MaxNotes = 256;
+#define AYAORI_HAS_NOTE_SLIDES 1
+#define AYAORI_HAS_SLIDE_EXPRESSION 1
+struct SlideCapabilities {
+    bool pitch{}, fine{}, pan{}, volume{};
+};
+struct Slide {
+    // Relative ticks. A pitch of -1 leaves the last absolute MIDI key
+    // unchanged. Omitted targets inherit; explicit zero is a valid target.
+    int offset, length, pitch;
+    std::optional<int> fine{}, pan{}, volume{}; // cents, -100..100, 0..127
+    bool operator==(const Slide&) const = default;
+};
 struct Note {
     int id, tick, length, pitch, velocity;
+    std::vector<Slide> slides{};
+    int fine = 0, pan = 0; // Initial cents and stereo balance. Volume starts at velocity.
     bool operator==(const Note&) const = default;
 };
 struct Clip {
@@ -54,6 +71,7 @@ struct Track {
 struct Song {
     int bpm = 120, nextId = 1;
     Meter meter;
+    devices::State rack;
     int master=100;
     std::array<Track, 3> tracks;
     std::vector<Automation> automation;
@@ -82,6 +100,8 @@ template<class Visitor> void forEachClipNote(const Track& track,int slot,Visitor
 template<class Visitor> void forEachPlacedNote(const Song& s,int track,Visitor&& visit){
     for(int slot=0;slot<2;++slot)forEachClipNote(s.tracks[track],slot,visit);
 }
+SlideCapabilities slideCapabilities(const Song&,int track) noexcept;
+bool supportsSlides(const Song&,int track) noexcept;
 Song demo();
 struct History {
     Song song;
@@ -97,9 +117,33 @@ struct Event {
     int frame, track, pitch, id;
     bool on;
 };
+// Analytic integral of an exponential frequency ramp. The age is local
+// to one held note, never a bend shared with another voice.
+struct PitchCurve {
+    struct Expression {
+        double volume = 1, pan = 0;
+        // Interpolate toward the requested side, retaining the original
+        // stereo image at centre and never boosting either channel.
+        void apply(double& left, double& right) const noexcept;
+    };
+    struct Position { double phase; Expression expression; };
+    struct Segment {
+        int first, end;
+        double phase, ratio, slope, phaseEnd, ratioEnd;
+        Expression startMix, endMix;
+        double at(int age) const noexcept;
+    };
+    std::vector<Segment> segments;
+    double initialRatio = 1;
+    Expression initialMix;
+    Position position(int age) const noexcept;
+    double at(int age) const noexcept;
+};
 struct Tone {
     int first, end, track, pitch;
     double level, radians;
+    int velocity = 127;
+    std::shared_ptr<const PitchCurve> glide{};
 };
 struct Plan {
     int rate, frames;
@@ -108,6 +152,7 @@ struct Plan {
     ClockMap clock;
     std::array<GainMap,3> gains;
     std::array<SampleSlot,3> samples;
+    devices::State rack;
     std::array<int,3> balance{50,50,50};
     int master=100;
 };
@@ -120,7 +165,9 @@ void render(const Plan&, int position, int frames, float* stereo, bool loop = fa
 // for playback. No second synth pass; null taps cost no buffer space.
 #define AYAORI_HAS_RENDER_BUSES 1
 void renderBuses(const Plan&,int position,int frames,float* stereo,std::array<float*,3> taps,bool loop=false) noexcept;
-void renderTrack(const Plan&, int track, int position, int frames, float* stereo) noexcept;
+// Stateless instrument feeds only. Use devices::Player for post-FX audio.
+void renderTrack(const Plan&, int track, int position, int frames, float* stereo,
+                 float* drySum=nullptr) noexcept;
 void audition(const Plan&, int track, int pitch, int velocity, int age, int frames, float* stereo) noexcept;
 void audition(int track, int pitch, int velocity, int age, int frames, float* stereo) noexcept;
 int16_t quantize(float sample) noexcept;

@@ -453,7 +453,12 @@ struct App {
         if(!fresh && path.empty()) return;
         try {
             int version=2;
-            Song next=fresh?Song{}:readSong(path,&version);legacy=version<2;
+            Song next=fresh?Song{}:readSong(path,&version);
+            if(version>=4){
+                error(L"Open projects with devices or note expression in AyaoriStudio.exe.");
+                return;
+            }
+            legacy=version<2;
             audio.stop(); demoProject=false; history=History{}; song=next; saved=song; file=path;
             clip=0; selected=-1; lane=-1;show(Pane::Notes);status=fresh?L"Empty eight-bar project":L"Opened "+file.filename().wstring();
             if(legacy) status=L"Opened a v1 project. Save under a new name to keep the original.";

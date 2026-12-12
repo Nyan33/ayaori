@@ -1,0 +1,274 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "insert_list.hpp"
+#include <QApplication>
+#include <QKeyEvent>
+#include <QMouseEvent>
+#include <QSpinBox>
+#include <QWheelEvent>
+#include <cmath>
+
+namespace ayaori::devices::ui {
+InsertList::InsertList(Edits changes,QWidget* parent)
+    : QWidget(parent), edit(std::move(changes)),bar(new QScrollBar(Qt::Vertical,this)),
+      dial(":/ayaori/devices/dial.png"),on(":/ayaori/devices/power-on.png"),off(":/ayaori/devices/power-off.png") {
+    setObjectName("insertList");
+    setFocusPolicy(Qt::StrongFocus);
+    setMouseTracking(true);
+    setAccessibleName("Ordered effects");
+    setAccessibleDescription("Up or Down: select. Shift: move. B: bypass. Left or Right: mix. Menu: more.");
+    bar->setObjectName("insertScroll");
+    bar->setStyleSheet("QScrollBar:vertical{background:#14171b;width:12px;}"
+        "QScrollBar::handle:vertical{background:#58616b;border:3px solid #14171b;border-radius:4px;min-height:12px;}"
+        "QScrollBar::handle:vertical:hover{background:#ffb85a;}"
+        "QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0;}"
+        "QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{background:none;}");
+    connect(bar,&QScrollBar::valueChanged,this,[this](int value){first=value;update();});
+    scroll.setInterval(95);
+    connect(&scroll,&QTimer::timeout,this,[this] {
+        if (held && dragging==Grip) {
+            bar->setValue(first+(last.y()<0?-1:1));
+            trackMove(last);
+        }
+    });
+}
+void InsertList::sync(FxBus* model,int id,int budget) {
+    const bool switched=model!=bus;
+    const bool revealSelection=switched || active!=id;
+    if (switched || (held && (!model || !model->find(held)))) {
+        scroll.stop(); held=0; target=-1;
+        if (auto* box=findChild<QSpinBox*>()) {
+            box->blockSignals(true); box->hide(); box->deleteLater();
+        }
+    }
+    active=id;
+    bus=model;
+    rows=bus?std::min(bus->count,std::max(1,budget/Row)):0;
+    setFixedHeight(Row*rows);
+    setVisible(rows>0);
+    bar->setRange(0,bus?bus->count-rows:0);
+    bar->setPageStep(rows);
+    bar->setVisible(bar->maximum()>0);
+    if (switched) bar->setValue(0);
+    if (rows && revealSelection) reveal(active);
+    update();
+}
+void InsertList::reveal(int id) {
+    if (!bus || !rows) return;
+    const int row=bus->index(id);
+    if (row>=0) bar->setValue(std::clamp(first,row-rows+1,row));
+}
+int InsertList::right() const { return width()-(bar->maximum()>0 ? 12 : 0); }
+int InsertList::current() const {
+    return bus && bus->count ? std::max(0,bus->index(active)) : -1;
+}
+int InsertList::at(QPoint pos) const {
+    if (!bus || pos.x()<0 || pos.x()>=right() || pos.y()<0 || pos.y()>=rows*Row) return -1;
+    const int row=first+pos.y()/Row;
+    return row<bus->count ? row : -1;
+}
+QRect InsertList::bounds(int id,Part part) const {
+    if (!bus) return {};
+    const int i=bus->index(id);
+    if (i<first || i>=first+rows) return {};
+    const int y=(i-first)*Row, end=right();
+    switch(part) {
+    case Grip: return {0,y,44,Row};
+    case Power: return {44,y,39,Row};
+    case Name: return {83,y,end-207,Row};
+    case Mix: return {end-124,y,90,Row};
+    case Menu: return {end-34,y,34,Row};
+    }
+    return {};
+}
+void InsertList::resizeEvent(QResizeEvent*) { bar->setGeometry(width()-12,0,12,height()); }
+void InsertList::paintEvent(QPaintEvent*) {
+    QPainter p(this);
+    p.setRenderHints(QPainter::Antialiasing|QPainter::SmoothPixmapTransform);
+    p.fillRect(rect(),recess);
+    if (!bus) return;
+    for (int i=first;i<std::min(bus->count,first+rows);++i) {
+        const auto& s=bus->entries[i];
+        const auto grip=bounds(s.id,Grip);
+        const int legend=width()>=465 ? 30 : 0;
+        const auto name=bounds(s.id,Name).adjusted(0,0,-legend,0);
+        const auto mix=bounds(s.id,Mix);
+        const int y=grip.y()+Row/2;
+        const bool selected=s.id==active, enabled=s.enabled();
+        p.fillRect(0,grip.top(),right(),Row-1,selected?QColor("#38332e"):hover==i?steel:QColor("#20242a"));
+        if (selected) p.fillRect(0,grip.top()+1,3,Row-3,amber);
+        p.setPen(Qt::NoPen);
+        p.setBrush(hover==i?muted:QColor("#636d78"));
+        for (int j=-1;j<2;++j) for (int x : {10,15}) p.drawEllipse(QPointF(x,y+5*j),1.25,1.25);
+        label(p,grip.adjusted(20,0,0,0),QString("%1").arg(i+1,2,10,QChar('0')),selected?amber:muted,12,
+              Qt::AlignCenter,QFont::Medium,true);
+        p.drawPixmap(bounds(s.id,Power).adjusted(2,3,-1,-3),enabled?on:off);
+        const auto* info=describeFx(s.type());
+        QString title=QString::fromUtf8(info->name.data(),qsizetype(info->name.size()));
+        int matches=0;
+        for(int j=0;j<bus->count;++j) if(bus->entries[j].type()==s.type()) ++matches;
+        if (name.width()<166) title=QStringList{"","Utility","EQ","Delay","Room","Comp","Limiter"}.at(int(s.type()));
+        if (matches>1) title+="  #"+QString::number(s.id);
+        const auto font=type(14,QFont::DemiBold);
+        const auto shown=QFontMetrics(font).elidedText(title,Qt::ElideRight,name.width()-10);
+        label(p,name.adjusted(5,0,0,0),shown,!enabled?muted:selected?amber:text,14,
+              Qt::AlignLeft|Qt::AlignVCenter,QFont::DemiBold);
+        if (legend) label(p,QRect(name.right(),grip.top(),legend,Row),"Mix",muted,11);
+        p.save();
+        if (!enabled) p.setOpacity(.53);
+        const int f=qRound(s.mix*.6);
+        p.drawPixmap(mix.adjusted(2,3,-52,-3),dial,QRect(f%8*128,f/8*128,128,128));
+        label(p,mix.adjusted(36,0,-3,0),QString::number(s.mix)+"%",s.mix==100?text:amber,12,
+              Qt::AlignCenter,QFont::DemiBold,true);
+        p.restore();
+        p.setBrush(muted);
+        p.setPen(Qt::NoPen);
+        for (int k=-1;k<=1;++k) p.drawEllipse(QPointF(right()-18+6*k,y),1.65,1.65);
+        if (held && dragging==Grip && i==target) {
+            const int edge=target>bus->index(held)?grip.bottom()-2:grip.top();
+            p.fillRect(3,edge,right()-5,3,amber);
+        }
+    }
+    focusOutline(p,this);
+}
+void InsertList::single(int id,int value) {
+    if (!bus || !bus->find(id)) return;
+    value=std::clamp(value,0,100);
+    if (value==bus->find(id)->mix) return;
+    edit.begin(); bus->find(id)->mix=value; edit.commit();
+}
+void InsertList::exact(int id) {
+    if (held || findChild<QSpinBox*>()) return;
+    auto* box=new QSpinBox(this);
+    box->setObjectName("typeMix");
+    box->setRange(0,100);
+    box->setSuffix("%");
+    box->setButtonSymbols(QAbstractSpinBox::NoButtons);
+    box->setAlignment(Qt::AlignCenter);
+    box->setGeometry(bounds(id,Mix).adjusted(1,5,-1,-5));
+    box->setValue(bus->find(id)->mix);
+    connect(box,&QSpinBox::editingFinished,this,[this,id,box]{
+        box->blockSignals(true);
+        const int n=box->value();
+        box->hide(); box->deleteLater();
+        single(id,n);
+        setFocus();
+    });
+    box->show(); box->setFocus(); box->selectAll();
+}
+void InsertList::mousePressEvent(QMouseEvent* e) {
+    auto point=e->position().toPoint();
+    int row=at(point);
+    if (row<0 || held) return;
+    const int id=bus->entries[row].id;
+    const bool knob=bounds(id,Mix).contains(point);
+    if (e->button()==Qt::RightButton) {
+        if (knob) exact(id); else menu(id,e->globalPosition().toPoint());
+        return;
+    }
+    if (e->button()!=Qt::LeftButton) return;
+    if (bounds(id,Power).contains(point)) { power(id); return; }
+    if (bounds(id,Menu).contains(point)) { menu(id,mapToGlobal(bounds(id,Menu).bottomLeft())); return; }
+    if (knob && e->modifiers()&Qt::AltModifier) { single(id,100); return; }
+    origin=point; held=id; target=-1;
+    if (knob) {
+        dragging=Mix; initial=bus->find(id)->mix; edit.begin();
+    } else dragging=Name;
+}
+void InsertList::trackMove(QPoint pos) {
+    last=pos;
+    target=first+std::clamp(pos.y()/Row,0,rows-1);
+    if (pos.y()<0 || pos.y()>=height()) {
+        if (!scroll.isActive()) scroll.start();
+    } else scroll.stop();
+    update();
+}
+void InsertList::mouseMoveEvent(QMouseEvent* e) {
+    auto pos=e->position().toPoint();
+    if (held && dragging==Mix) {
+        auto* s=bus->find(held);
+        if (!s) return;
+        const int delta=(origin.y()-pos.y())/((e->modifiers()&Qt::ControlModifier)?5:1);
+        int value=std::clamp(initial+delta,0,100);
+        if (s->mix!=value) { s->mix=value; edit.paint(); }
+    } else if (held) {
+        if (dragging!=Grip && (origin-pos).manhattanLength()<QApplication::startDragDistance()) return;
+        dragging=Grip; setCursor(Qt::ClosedHandCursor); trackMove(pos);
+    } else {
+        hover=at(pos);
+        if (hover>=0) {
+            int id=bus->entries[hover].id;
+            if (bounds(id,Mix).contains(pos)) {
+                setCursor(Qt::SizeVerCursor); setToolTip("Slot mix   ·   Drag, wheel, Alt to reset, right click to type");
+            } else if (bounds(id,Power).contains(pos)) {
+                setCursor(Qt::PointingHandCursor); setToolTip(bus->find(id)->enabled()?"Bypass this effect":"Enable this effect");
+            } else {
+                setCursor(bounds(id,Grip).contains(pos)?Qt::OpenHandCursor:Qt::PointingHandCursor);
+                setToolTip("Select or drag to reorder   ·   Shift + wheel to move   ·   Right click for options");
+            }
+        }
+        update();
+    }
+}
+void InsertList::drop(bool apply) {
+    if (!held) return;
+    scroll.stop();
+    const int id=held, destination=target;
+    held=0; target=-1;
+    unsetCursor();
+    if (dragging==Mix) {
+        if (apply) edit.commit(); else edit.cancel();
+    } else if (apply && dragging==Grip) reorder(id,destination);
+    else if (apply) choose(id);
+    update();
+}
+void InsertList::mouseReleaseEvent(QMouseEvent* e) { if(e->button()==Qt::LeftButton) drop(true); }
+void InsertList::leaveEvent(QEvent*) { hover=-1; update(); }
+void InsertList::focusOutEvent(QFocusEvent* e) { drop(true); QWidget::focusOutEvent(e); }
+void InsertList::wheelEvent(QWheelEvent* e) {
+    const int n=e->angleDelta().y();
+    if (!n || held) return;
+    const int d=n>0?1:-1;
+    const auto pt=e->position().toPoint();
+    int row=at(pt);
+    if (row<0) return;
+    auto& s=bus->entries[row];
+    if (e->modifiers()&Qt::ShiftModifier) reorder(s.id,row-d);
+    else if (bounds(s.id,Mix).contains(pt)) single(s.id,s.mix+d);
+    else bar->setValue(first-d);
+}
+bool InsertList::event(QEvent* e) {
+    if (e->type()==QEvent::ShortcutOverride && hasFocus() && current()>=0) {
+        auto* key=static_cast<QKeyEvent*>(e);
+        switch (key->key()) {
+        case Qt::Key_Delete: case Qt::Key_Menu:
+        case Qt::Key_Up: case Qt::Key_Down: case Qt::Key_Right: case Qt::Key_Left:
+            if (key->modifiers() & ~Qt::ShiftModifier) break;
+            e->accept(); return true;
+        case Qt::Key_B: if (key->modifiers()==Qt::NoModifier) {e->accept(); return true;} break;
+        case Qt::Key_D: if (key->modifiers()==Qt::ControlModifier) {e->accept(); return true;} break;
+        }
+    }
+    return QWidget::event(e);
+}
+void InsertList::keyPressEvent(QKeyEvent* e) {
+    if (held) { if (e->key()==Qt::Key_Escape) drop(false); return; }
+    const int row=current();
+    if (row<0) return;
+    const auto& s=bus->entries[row];
+    const int d=e->key()==Qt::Key_Down ? 1 : -1;
+    switch(e->key()) {
+    case Qt::Key_Up: case Qt::Key_Down:
+        if (e->modifiers()&Qt::ShiftModifier) reorder(s.id,row+d);
+        else choose(bus->entries[std::clamp(row+d,0,bus->count-1)].id);
+        break;
+    case Qt::Key_Left: single(s.id,s.mix-1); break;
+    case Qt::Key_Right: single(s.id,s.mix+1); break;
+    case Qt::Key_B: power(s.id); break;
+    case Qt::Key_Delete: remove(s.id); break;
+    case Qt::Key_D: if (e->modifiers()&Qt::ControlModifier) duplicate(s.id); break;
+    case Qt::Key_Menu: reveal(s.id); menu(s.id,mapToGlobal(bounds(s.id,Menu).bottomLeft())); break;
+    case Qt::Key_Return: case Qt::Key_Enter: choose(s.id); break;
+    default: QWidget::keyPressEvent(e);
+    }
+}
+}

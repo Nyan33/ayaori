@@ -1,7 +1,7 @@
 name: Studio desktop
 on:
   push:
-    branches: ['feature/ayaori-interface']
+    branches: ['experiment/studio-fx']
   workflow_dispatch:
 permissions:
   contents: read
@@ -75,6 +75,33 @@ jobs:
           foreach ($item in 'night.mid','night.ayaori','patterns.png','preferences.png','mixer.png','mixer-compact.png','export-stems.png','export-midi.png','piano.png','touch-arrange.png','touch-piano.png','touch-small.png') {
             if ((Get-Item "$proof/$item").Length -lt 64) { throw "Missing proof: $item" }
           }
+      - name: Exercise packaged mixer and save separate FX proof
+        shell: pwsh
+        run: |
+          $env:PATH = "$env:SystemRoot\system32;$env:SystemRoot"
+          $env:QT_PLUGIN_PATH = ''
+          $env:QT_QPA_PLATFORM = 'windows'
+          $env:QT_MEDIA_BACKEND = 'windows'
+          $folder = (Resolve-Path AyaoriStudio).Path
+          $proof = (New-Item -ItemType Directory -Force proof-fx).FullName
+          $process = Start-Process -FilePath "$folder/AyaoriStudio.exe" -ArgumentList '--smoke-fx proof-fx' -WorkingDirectory $PWD -PassThru
+          if (!$process.WaitForExit(90000)) { $process.Kill(); throw 'Mixer smoke timeout' }
+          if ($process.ExitCode) { throw "Mixer smoke exited $($process.ExitCode)" }
+          foreach ($item in 'Ten-Delays.ayaori','Studio-FX.ayaori','catalog.png','Studio-10-Delay.png','Studio-compact.png','Studio-inspector.png') {
+            if ((Get-Item "$proof/$item").Length -lt 64) { throw "Missing mixer proof: $item" }
+          }
+          if ((Get-Item "$proof/Studio-FX.wav").Length -ne 3072044) { throw 'Bad PCM16 master length' }
+      - name: Keep packaged mixer proof separately
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: AyaoriStudio-FX-proof
+          path: |
+            proof-fx/
+            build/desktop/proof-fx/
+            build/desktop/proof-slides/
+          if-no-files-found: warn
+          retention-days: 7
       - name: Keep the verified test folder
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

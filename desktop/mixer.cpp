@@ -2,6 +2,7 @@
 #include "window.hpp"
 #include "console.hpp"
 #include "analyzer.hpp"
+#include "src/devices/ui/device_rack.hpp"
 #include <QCheckBox>
 #include <QPushButton>
 #include <QResizeEvent>
@@ -144,13 +145,15 @@ public:
 struct Mixer::Surface final:QWidget{
     Window& w;
     std::array<Strip*,4> strips{};
-    QWidget *console,*right;
+    QWidget *console,*right,*analysis;
     Analyzer* analyzer;
-    QPushButton* back;
+    devices::DeviceRack* rack;
+    Button* back;
+    Button* backFromRack;
     QComboBox* choice;
     QCheckBox* hold;
     int focus=3;
-    bool detail=false;
+    bool detail=false,showSpectrum=false;
     explicit Surface(Window& window):w(window){
         auto board=row(this,9,8);
         console=new QWidget;
@@ -162,10 +165,35 @@ struct Mixer::Surface final:QWidget{
         }
         board->addWidget(console,58);
         right=new QWidget;right->setMinimumWidth(334);
-        auto content=column(right,11,8);
-        auto header=new QHBoxLayout;header->setSpacing(8);content->addLayout(header);
-        back=new QPushButton("Channels");header->addWidget(back);
-        connect(back,&QPushButton::clicked,this,[this]{detail=false;fit();});
+        auto stack=column(right);
+        rack=new devices::DeviceRack;
+        stack->addWidget(rack,1);
+        rack->setSession(&w.history,[this]{w.publish();});
+        rack->setSampleRate(Rate);
+        rack->selectBus(focus);
+        rack->setPreview([this]{
+            if(w.sound.playing())w.sound.publish(compile(w.song));
+        });
+        rack->setAudition([this](int bus,int key,int velocity){
+            if(!w.sound.audition(w.song,bus,key,velocity))
+                w.status->setText("No compatible 48 kHz stereo output for preview.");
+        });
+        auto scope=new Button(G::Spectrum,"Spectrum and waveform");
+        scope->setObjectName("showAnalysis");
+        rack->addHeaderControl(scope);
+        connect(scope,&QToolButton::clicked,this,[this]{showSpectrum=true;fit();sync();});
+        auto channels=[this]{detail=false;fit();};
+        backFromRack=new Button(G::Back,"Channels");
+        backFromRack->setObjectName("backToChannels");
+        rack->addHeaderControl(backFromRack);
+        connect(backFromRack,&QToolButton::clicked,this,channels);
+        analysis=new QWidget;
+        stack->addWidget(analysis,1);
+        auto content=column(analysis,8,8);
+        auto header=new QHBoxLayout;header->setSpacing(6);content->addLayout(header);
+        back=button(header,G::Back,"Channels",channels);
+        button(header,G::Mixer,"Instrument and effects",[this]{showSpectrum=false;fit();sync();})
+            ->setObjectName("showRack");
         choice=new QComboBox;choice->setObjectName("monitorBus");choice->setAccessibleName("Monitor source");
         for(auto name:trackName)choice->addItem(name);
         choice->setCurrentIndex(focus);header->addWidget(choice,1);
@@ -180,6 +208,7 @@ struct Mixer::Surface final:QWidget{
         });
         connect(hold,&QCheckBox::toggled,this,[this](bool on){analyzer->hold=on;});
         board->addWidget(right,42);
+        analysis->hide();
         setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Expanding);
     }
     void clearPeaks(){
@@ -189,12 +218,16 @@ struct Mixer::Surface final:QWidget{
     }
     void select(int i){
         focus=i;detail=true;choice->setCurrentIndex(i);
+        rack->selectBus(i);
         analyzer->select(i);hold->setChecked(analyzer->hold);
         w.sound.monitor.focus.store(i);sync();fit();
     }
     void fit(){
         bool small=width()<965;
         back->setVisible(small);
+        backFromRack->setVisible(small);
+        rack->setVisible(!showSpectrum);
+        analysis->setVisible(showSpectrum);
         console->setVisible(!small||!detail);
         right->setVisible(!small||detail);
     }
@@ -202,7 +235,14 @@ struct Mixer::Surface final:QWidget{
         auto& m=w.sound.monitor;
         m.drain([this](auto& packet){analyzer->feed(packet);});
         for(int i=0;i<4;++i)strips[i]->sync(i==focus);
-        if(right->isVisible())analyzer->refresh();
+        auto peaks=w.sound.meters();
+        if(!right->isVisible())return;
+        if(showSpectrum)analyzer->refresh();
+        else{
+            rack->setPlayhead(w.tick());
+            rack->setMeters(peaks);
+            rack->refresh();
+        }
     }
     void resizeEvent(QResizeEvent*)override{fit();}
     void paintEvent(QPaintEvent*)override{QPainter p(this);p.fillRect(rect(),floorInk);}
@@ -214,18 +254,23 @@ Mixer::Mixer(Window& w):Pane(w){
 }
 void Mixer::sync(){surface->sync();}
 void Mixer::reset(){
+    surface->showSpectrum=false;
+    surface->rack->setSession(&w.history,[this]{w.publish();});
+    surface->fit();
     surface->analyzer->reset();surface->hold->setChecked(false);
+    (void)w.sound.meters();
     w.sound.monitor.drain([](auto&){});
     for(auto& p:w.sound.monitor.peak)p.store(0);
     for(auto s:surface->strips)s->meter->clear();
 }
 bool Mixer::cancelGesture(){
+    if(surface->rack->cancelGesture())return true;
     for(auto s:surface->strips)if(s->fader->cancel() || (s->knob && s->knob->cancel()))return true;
     return false;
 }
 int Mixer::selectedBus()const{return surface->focus;}
 float Mixer::peak(int bus,int channel)const{return surface->strips[bus]->meter->peak[channel];}
 void Mixer::resizeEvent(QResizeEvent*){surface->fit();}
-void Mixer::showEvent(QShowEvent*){surface->detail=false;surface->fit();w.sound.monitor.focus.store(surface->focus);}
+void Mixer::showEvent(QShowEvent*){surface->detail=false;surface->fit();w.sound.monitor.focus.store(surface->focus);surface->sync();}
 void Mixer::hideEvent(QHideEvent*){w.sound.monitor.focus.store(-1);}
 }

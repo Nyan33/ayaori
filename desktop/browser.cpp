@@ -302,7 +302,10 @@ void Browser::attach(int track){
 #endif
     w.sound.stopPreview();
     constexpr int roots[]={36,41,60};
-    w.edit([&]{w.song.tracks[track].sample={sample,roots[track]};});
+    w.edit([&]{
+        w.song.tracks[track].sample={sample,roots[track]};
+        w.song.rack.instruments[track].enabled=false;
+    });
     w.select(track,w.slot);
     w.status->setText(QFileInfo(selection).fileName()+"  →  "+trackName[track]+
         "     •     Root "+noteName(roots[track])+"     •     Project menu: change root or restore instrument");

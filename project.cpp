@@ -2,6 +2,9 @@
 #include "project.hpp"
 #include "atomic_file.hpp"
 #include "sample_codec.hpp"
+#include "src/devices/codec.hpp"
+#include "src/devices/player.hpp"
+#include <map>
 #include <charconv>
 #include <fstream>
 #include <sstream>
@@ -20,15 +23,27 @@ static void check(bool ok) {
     if (!ok) throw std::runtime_error("Invalid or unsupported Ayaori project");
 }
 // A deliberately narrow JSON profile: canonical key order; arrays of integers.
-// v3 only embeds validated canonical PCM. A project never authorizes external file reads.
+// v3 embeds canonical PCM. The device formats accept only a fixed factory
+// bank or digest-addressed, verified companion files beside the manifest.
 static constexpr size_t MaxProject = 24 * 1024 * 1024;
 std::string encode(const Song& s) {
     check(s.valid());
     std::ostringstream o;
     o.imbue(std::locale::classic());
     bool extended=s.master!=100 || s.meter!=Meter{} || std::any_of(s.tracks.begin(),s.tracks.end(),[](auto& t){return t.balance!=50 || bool(t.sample.data) || t.placements!=std::array<Placement,2>{};});
+    bool hasSlides = false, hasInitialMix = false;
+    for (const auto& t : s.tracks)
+        for (const auto& c : t.clips)
+            for (const auto& n : c.notes) {
+                hasSlides |= !n.slides.empty();
+                hasInitialMix |= (n.fine || n.pan);
+            }
+    const bool devicesPresent = hasInitialMix || hasSlides || s.rack != devices::State{};
+    // v5 is the explicit combination. Never reinterpret v3 or v6 or
+    // force projects using only one extension into the combined format.
+    const int version = devicesPresent ? (extended ? 5 : 6) : (extended ? 3 : 2);
     auto first=s.meter.points.front();
-    o << "{\"schema\":" << (extended?3:2) << ",\"ppq\":960,\"meter\":[" << first.numerator
+    o << "{\"schema\":" << version << ",\"ppq\":960,\"meter\":[" << first.numerator
       << ',' << first.denominator << "],\"bpm\":" << s.bpm
       << ",\"nextId\":" << s.nextId << ",\"tracks\":[";
     int id = 0;
@@ -43,7 +58,9 @@ std::string encode(const Song& s) {
             bool comma = false;
             for (auto& n : c.notes) {
                 if (comma) o << ',';
-                o << '[' << n.id << ',' << n.tick << ',' << n.length << ',' << n.pitch << ',' << n.velocity << ']';
+                o << '[' << n.id << ',' << n.tick << ',' << n.length << ',' << n.pitch << ',' << n.velocity;
+                if (n.fine || n.pan) o << ',' << n.fine << ',' << n.pan;
+                o << ']';
                 comma = true;
             }
             o << "]}";
@@ -94,9 +111,31 @@ std::string encode(const Song& s) {
             o << '[' << t+1 << ',' << slot << ',' << p.source << ',' << p.length << ']';
         }
     }
-    return o.str() + "]}\n";
+    o << "]";
+    if (devicesPresent) o << ",\"rack\":" << devices::encodeRack(s.rack);
+    if (hasSlides) {
+        o << ",\"slides\":[";
+        bool comma = false;
+        for (const auto& t : s.tracks) for (const auto& c : t.clips) {
+            for (const auto& n : c.notes) for (const auto& g : n.slides) {
+                if (comma) o << ',';
+                comma = true;
+                o << '[' << n.id << ',' << g.offset << ',' << g.length << ',';
+                if (g.pitch == -1) o << "null"; else o << g.pitch;
+                if (g.fine || g.pan || g.volume) {
+                    for (auto v : {g.fine,g.pan,g.volume}) {
+                        o << ',';
+                        if (v) o << *v; else o << "null";
+                    }
+                }
+                o << ']';
+            }
+        }
+        o << ']';
+    }
+    return o.str() + "}\n";
 }
-Song decode(std::string_view in,int* schema) {
+static Song parseSong(std::string_view in, int* schema, const fs::path* path) {
     check(in.size() <= MaxProject);
     auto space = [&] { in.remove_prefix(std::min(in.size(), in.find_first_not_of(" \n\t\r"))); };
     auto token = [&](std::string_view t) {
@@ -110,12 +149,27 @@ Song decode(std::string_view in,int* schema) {
         check(ec == std::errc{} && (in.front() != '0' || p == in.data()+1));
         in.remove_prefix(p-in.data()); return n;
     };
+    auto signedNumber = [&] {
+        space();
+        if (!in.starts_with("-")) return number();
+        in.remove_prefix(1);
+        check(!in.empty() && in.front() >= '1' && in.front() <= '9');
+        return -number();
+    };
+    auto target = [&]() -> std::optional<int> {
+        space();
+        if (!in.starts_with("null")) return signedNumber();
+        token("null");
+        return {};
+    };
     Song s;
-    token("{\"schema\":"); int version=number(); check(version>=1 && version<=3);
-    check(version==3 || in.size()<=256*1024);
+    token("{\"schema\":"); int version=number(); check(version>=1 && version<=6);
+    const bool studio=version==3 || version==5;
+    const bool rack=version==4 || version==5 || version==6;
+    check(studio || in.size()<=(rack?512:256)*1024);
     token(",\"ppq\":960,\"meter\":[");
     auto& first=s.meter.points.front();first.numerator=number();token(",");first.denominator=number();
-    check(version==3 || first==Signature{});
+    check(studio || first==Signature{});
     token("],\"bpm\":");s.bpm=number();
     token(",\"nextId\":"); s.nextId = number(); token(",\"tracks\":[");
     int id = 0;
@@ -136,8 +190,13 @@ Song decode(std::string_view in,int* schema) {
                 check(c.notes.size() < MaxNotes);
                 token("["); int nid = number(); token(","); int tick = number();
                 token(","); int length = number(); token(","); int pitch = number();
-                token(","); int velocity = number(); token("]");
-                c.notes.push_back({nid, tick, length, pitch, velocity}); space();
+                token(","); int velocity = number(); space();
+                Note n{nid,tick,length,pitch,velocity};
+                if (rack && in.starts_with(",")) {
+                    token(","); n.fine = signedNumber();
+                    token(","); n.pan = signedNumber();
+                }
+                token("]"); c.notes.push_back(n); space();
             }
             token("]}");
         }
@@ -162,7 +221,7 @@ Song decode(std::string_view in,int* schema) {
             s.automation.push_back(std::move(a));
         }
     }
-    if(version>=3){
+    if(studio){
         token("],\"samples\":[");space();
         int previous=0;
         while(!in.starts_with("]")){
@@ -198,16 +257,51 @@ Song decode(std::string_view in,int* schema) {
             }
         }
     }
-    token("]}"); space(); check(in.empty() && s.valid());
+    token("]");
+    if (rack) {
+        token(",\"rack\":");
+        s.rack = devices::decodeRack(in,path,version==5 ? 6 : version);
+        space();
+        if (in.starts_with(",")) {
+            token(",\"slides\":["); space();
+            std::map<int,Note*> notes;
+            for (auto& t : s.tracks) for (auto& c : t.clips)
+                for (auto& n : c.notes) notes.emplace(n.id,&n);
+            bool more = false;
+            while (!in.starts_with("]")) {
+                if (more) token(",");
+                token("["); auto it = notes.find(number()); token(",");
+                check(it != notes.end() && it->second->slides.size() < size_t(ClipTicks / Step));
+                int offset = number(); token(","); int length = number(); token(",");
+                auto key = target();
+                check(!key || *key >= 24);
+                Slide g{offset,length,key.value_or(-1)};
+                space();
+                if (in.starts_with(",")) {
+                    token(","); g.fine = target();
+                    token(","); g.pan = target();
+                    token(","); g.volume = target();
+                }
+                token("]"); space();
+                it->second->slides.push_back(g);
+                more = true;
+            }
+            token("]");
+        }
+    }
+    token("}"); space(); check(in.empty() && s.valid());
     if (schema) *schema=version;
     return s;
+}
+Song decode(std::string_view in,int* schema) {
+    return parseSong(in,schema,nullptr);
 }
 Song readSong(const fs::path& path,int* schema) {
     std::ifstream f(path, std::ios::binary | std::ios::ate);
     auto len = f.tellg();
     check(len >= 0 && len <= std::streamoff(MaxProject));
     std::string in(size_t(len), '\0'); f.seekg(0);
-    check(bool(f.read(in.data(), len))); return decode(in,schema);
+    check(bool(f.read(in.data(), len))); return parseSong(in,schema,&path);
 }
 // Stage in an exclusively created sibling directory. Never truncate the target.
 void io::writeAtomic(const fs::path& path, const std::function<void(std::ostream&)>& write) {
@@ -234,6 +328,8 @@ void io::writeAtomic(const fs::path& path, const std::function<void(std::ostream
 void saveSong(const Song& song, const fs::path& path) {
     if (fs::exists(path)) (void)readSong(path); // Protect newer/unknown schemas.
     auto data = encode(song);
+    check(data.size()<=MaxProject);
+    devices::saveBanks(song.rack,path);
     io::writeAtomic(path, [&](auto& o) { o << data; });
 }
 void writeWav(const Plan& plan, const fs::path& path) {
@@ -243,9 +339,10 @@ void writeWav(const Plan& plan, const fs::path& path) {
         put(1,2); put(2,2); put(plan.rate,4); put(plan.rate*4,4); put(4,2); put(16,2);
         o << "data"; put(plan.frames*4,4);
         std::array<float, 4096> buf;
+        devices::Player player(plan);
         for (int p = 0; p < plan.frames; p += 2048) {
             int n = std::min(2048, plan.frames-p);
-            render(plan, p, n, buf.data());
+            player.render(plan, p, n, buf.data());
             for (int i = 0; i < n*2; ++i) put(uint16_t(quantize(buf[i])),2);
         }
     });

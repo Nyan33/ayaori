@@ -3,8 +3,30 @@ project(Ayaori VERSION 0.1.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+if(MSVC)
+    add_compile_options(/utf-8 /permissive-)
+endif()
 
 add_library(ayaori_core engine.cpp project.cpp automation.cpp samples.cpp meter.cpp export.cpp midi.cpp)
+target_sources(ayaori_core PRIVATE
+    src/devices/codec.cpp
+    src/devices/delay.cpp
+    src/devices/digest.cpp
+    src/devices/dynamics.cpp
+    src/devices/equalizer.cpp
+    src/devices/factory_bank.cpp
+    src/devices/fx_dsp.cpp
+    src/devices/player.cpp
+    src/devices/room.cpp
+    src/devices/sampler.cpp
+    src/devices/soundfont.cpp
+    src/devices/studies.cpp
+)
+configure_file(src/devices/tests/studio-v3.ayaori studio-v3.ayaori COPYONLY)
+configure_file(src/devices/tests/rack-v6.ayaori rack-v6.ayaori COPYONLY)
+configure_file(src/devices/tests/v4.ayaori v4.ayaori COPYONLY)
+configure_file(src/devices/tests/v4-slides.ayaori v4-slides.ayaori COPYONLY)
+configure_file(src/devices/tests/v2.ayaori device-v2.ayaori COPYONLY)
 configure_file(v1.ayaori v1.ayaori COPYONLY)
 configure_file(v2.ayaori v2.ayaori COPYONLY)
 add_executable(ayaori_test tests.cpp)
@@ -33,6 +55,43 @@ add_executable(monitor_test monitor_test.cpp)
 target_link_libraries(monitor_test PRIVATE ayaori_core)
 add_test(NAME realtime_monitor COMMAND monitor_test)
 
+function(add_device_test name)
+    add_executable(device_${name} src/devices/tests/${name}.cpp)
+    target_link_libraries(device_${name} PRIVATE ayaori_core)
+    if(MINGW)
+        target_link_options(device_${name} PRIVATE -static)
+    endif()
+    add_test(NAME device_${name} COMMAND device_${name})
+endfunction()
+add_device_test(routes)
+add_device_test(bank)
+add_device_test(sampler)
+add_device_test(response)
+add_device_test(equalizer)
+add_device_test(echo)
+add_device_test(sync)
+add_device_test(utility)
+add_device_test(compressor)
+add_device_test(limiter)
+add_device_test(room)
+add_device_test(master)
+add_device_test(codec)
+add_device_test(history)
+add_device_test(export)
+add_device_test(realtime)
+add_device_test(slides)
+add_device_test(transport)
+add_device_test(fx_catalog)
+add_device_test(fx_slots)
+add_device_test(fx_dsp)
+add_device_test(fx_blend)
+add_device_test(fx_tails)
+add_device_test(fx_routes)
+add_device_test(fx_projects)
+add_device_test(fx_ten)
+add_device_test(studio_compat)
+add_device_test(studio_bounce)
+
 if(WIN32)
     enable_language(RC)
     add_executable(Ayaori WIN32 win32.cpp automation_dialog.rc)
@@ -54,6 +113,10 @@ endif()
 # The cross-platform studio is opt-in. The core/tests and Win32 reference
 # continue to configure without a Qt SDK.
 option(AYAORI_DESKTOP "Build the Qt 6 studio workspace" OFF)
+option(AYAORI_DEVICE_RACK "Also build the standalone rack lab" OFF)
+if(AYAORI_DEVICE_RACK OR AYAORI_DESKTOP)
+    add_subdirectory(src/devices/ui)
+endif()
 if(AYAORI_DESKTOP)
     add_subdirectory(desktop)
 endif()
