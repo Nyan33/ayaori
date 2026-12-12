@@ -54,5 +54,5 @@ render() {
 }
 for pass in replay silent repeat; do
     render
-    cp "$pass.wav" "$out/"
+    test -s "$pass.wav"
 done

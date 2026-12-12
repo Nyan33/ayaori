@@ -32,3 +32,11 @@ unprivileged app and child identities, matching input hashes, real VST3
 processing, two bit-identical reference renders and a no-note silence render.
 A pass establishes only offline replay under the tested policy; **not** strict
 W^X for every JIT allocation, production readiness or real-time performance.
+
+## Evidence and privacy
+
+Android keeps its audio files in private storage. The test activity checks
+the header, size and peak and reports each full-file SHA-256 via logcat.
+The runner compares these to the pinned Windows reference files and checks
+the three sets of plug-in traces. No WAV is pulled from the emulator. No
+reference WAV or expected output digest is included in the test APK.

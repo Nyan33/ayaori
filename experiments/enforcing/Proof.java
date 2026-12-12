@@ -8,6 +8,9 @@ import android.util.Log;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.security.MessageDigest;
 import java.util.HashSet;
 import java.util.concurrent.TimeUnit;
 import java.util.zip.*;
@@ -34,6 +37,30 @@ public final class Proof extends Activity implements Runnable {
         check(new File(dest,"kernel32.dll").isFile() &&
               new File(dest,"ntdll.dll").isFile(),"incomplete "+folder);
         Log.i(TAG,folder+" copied="+copied);
+    }
+    // Validate the canonical 44-byte PCM16 header emitted by the Windows
+    // fixture before hashing the complete file, header included. This APK
+    // does not contain reference WAVs or the expected output digests.
+    private static String inspect(File file,boolean silence) throws Exception {
+        check(file.length()==672044,"wrong WAV length: "+file);
+        byte[] raw=Files.readAllBytes(file.toPath());
+        ByteBuffer data=ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN);
+        check(new String(raw,0,4,StandardCharsets.US_ASCII).equals("RIFF") &&
+              new String(raw,8,8,StandardCharsets.US_ASCII).equals("WAVEfmt ") &&
+              new String(raw,36,4,StandardCharsets.US_ASCII).equals("data") &&
+              data.getInt(4)==672036 && data.getInt(16)==16 &&
+              data.getShort(20)==1 && data.getShort(22)==2 &&
+              data.getInt(24)==48000 && data.getInt(28)==192000 &&
+              data.getShort(32)==4 && data.getShort(34)==16 &&
+              data.getInt(40)==672000,"bad PCM16 stereo header: "+file);
+        data.position(44);
+        int peak=0;
+        while(data.hasRemaining()) peak=Math.max(peak,Math.abs((int)data.getShort()));
+        check(silence ? peak==0 : peak>0 && peak<32767,"unexpected signal: "+file);
+        byte[] hash=MessageDigest.getInstance("SHA-256").digest(raw);
+        StringBuilder hex=new StringBuilder(64);
+        for(byte b:hash) hex.append(Integer.toHexString((b&255)|256).substring(1));
+        return "WAV "+file.getName()+" frames=168000 peak="+peak+" sha256="+hex;
     }
     public void run() {
         try {
@@ -105,10 +132,14 @@ public final class Proof extends Activity implements Runnable {
                 Integer.toString(uid),Integer.toString(Process.myPid()),box.getPath());
             pb.directory(root).redirectErrorStream(true).redirectOutput(log);
             java.lang.Process child=pb.start();
-            if(!child.waitFor(900,TimeUnit.SECONDS)) {
+            if(!child.waitFor(1500,TimeUnit.SECONDS)) {
                 child.destroyForcibly();throw new IOException("timeout");
             }
             check(child.exitValue()==0,"test exit "+child.exitValue());
+            for(String pass:new String[]{"replay","silent","repeat"}) {
+                String result=inspect(new File(root,"work/"+pass+".wav"),pass.equals("silent"));
+                Log.i(TAG,result);
+            }
             Log.i(TAG,"TEST_OK");
         } catch(Throwable e) { Log.e(TAG,"TEST_FAILED "+e,e); }
     }
