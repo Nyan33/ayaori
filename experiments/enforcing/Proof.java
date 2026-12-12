@@ -207,11 +207,17 @@ public final class Proof extends Activity implements Runnable {
             String owner=Integer.toString(uid),pid=Integer.toString(Process.myPid());
             Exception soundError=null;
             boolean dexed=getIntent().getBooleanExtra("dexed",false);
+            boolean dexedWindow=getIntent().getBooleanExtra("dexedWindow",false);
             if(dexed) {
                 check(!getIntent().getBooleanExtra("guiOnly",false),"conflicting test modes");
                 Log.i(TAG,"DEXED_DSP_ONLY no plugin window requested");
             }
             final boolean integrated=getIntent().getBooleanExtra("integrated",false);
+            if(dexedWindow) {
+                check(!dexed && !integrated && getIntent().getBooleanExtra("guiOnly",false),
+                      "invalid Dexed window profile");
+                Log.i(TAG,"DEXED_WINDOW real JUCE controller");
+            }
             if(getIntent().getBooleanExtra("recovery",false)) {
                 check(dexed && !integrated,"recovery requires the Dexed DSP lane");
                 File missing=new File(getFilesDir(),"missing.log");
@@ -259,7 +265,7 @@ public final class Proof extends Activity implements Runnable {
             display.auth();
             File editorLog=new File(getFilesDir(),"editor.log");
             ProcessBuilder builder=new ProcessBuilder("/system/bin/sh","-c",command,"proof",
-                owner,pid,box.getPath(),integrated?"integrated":"editor",libs.getPath()).directory(root);
+                owner,pid,box.getPath(),integrated?"integrated":dexedWindow?"dexed-window":"editor",libs.getPath()).directory(root);
             if(integrated) builder.redirectError(editorLog);
             else builder.redirectErrorStream(true).redirectOutput(editorLog);
             java.lang.Process editor=builder.start();

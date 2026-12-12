@@ -31,11 +31,18 @@ cd work
 w='W:'
 args=
 plugin=note-expression-synth.vst3
+screen=640x480
 case "$4" in
     stream|editor|integrated)
         worker="$4.exe"
         if [ "$4" = integrated ]; then worker=editor.exe; args=--android-live; fi
         sha256sum stream.exe editor.exe note-expression-synth.vst3/Contents/x86_64-win/note-expression-synth.vst3 ;;
+    dexed-window)
+        worker=editor.exe
+        args=--android-dexed-window
+        plugin=Dexed.vst3
+        screen=1024x768
+        sha256sum editor.exe Dexed.vst3/Contents/x86_64-win/Dexed.vst3 ;;
     dexed|missing)
         worker=stream.exe
         args=--dexed
@@ -67,7 +74,7 @@ if [ "$worker" = editor.exe ]; then
     umask 077
     [ -s "$XAUTHORITY" ]
     "$native/libayaorixvfb.so" "$DISPLAY" -nolisten tcp -auth "$XAUTHORITY" -noreset -fbdir "$prefix/tmp" \
-        -screen 0 640x480x24 -fp "$prefix/share/fonts/misc" >"$prefix/xserver.log" 2>&1 &
+        -screen 0 "${screen}x24" -fp "$prefix/share/fonts/misc" >"$prefix/xserver.log" 2>&1 &
     xpid=$!
     trap 'kill "$xpid" 2>/dev/null || true' EXIT
     "$native/libayaorix11probe.so" || { cat "$prefix/xserver.log"; exit 1; }
@@ -139,7 +146,7 @@ if [ "$worker" = editor.exe ]; then
     desklog="$prefix/desktop.log"
     "$@" WINEDEBUG=fixme-all,+explorer /system/bin/sh -c 'exec "$@"' launch \
         "$box" "$r/opt/wine/bin/wine" 'C:\windows\system32\explorer.exe' \
-        '/desktop=Default,640x480,x11' </dev/null >"$desklog" 2>&1 &
+        "/desktop=Default,$screen,x11" </dev/null >"$desklog" 2>&1 &
     desktop=$!
     trap 'kill "$pid" 2>/dev/null || true; kill "$desktop" 2>/dev/null || true; kill "$xpid" 2>/dev/null || true' EXIT
     sleep 1

@@ -85,7 +85,10 @@ if [[ ${INTEGRATED:-false} == true ]]; then
 elif [[ ${GUI_ONLY:-false} == true ]]; then
     args=(--ez guiOnly true)
 fi
-if [[ ${DEXED:-false} == true ]]; then
+if [[ ${DEXED_WINDOW:-false} == true ]]; then
+    [[ ${DEXED:-false} == true && ${GUI_ONLY:-false} == true && ${RECOVERY:-false} != true ]] || exit 2
+    args+=(--ez dexedWindow true)
+elif [[ ${DEXED:-false} == true ]]; then
     [[ ${GUI_ONLY:-false} != true ]] || exit 2
     args=(--ez dexed true)
 fi
@@ -135,7 +138,7 @@ for label,name in [('GUI','editor'),('TRACE','app'),('MISSING','missing'),('IDLE
         continue
     Path('evidence/'+name+'.log').write_bytes(data)
 PY
-if [[ ${DEXED:-false} != true ]]; then tail -35 evidence/editor.log || true; fi
+if [[ -f evidence/editor.log ]]; then tail -35 evidence/editor.log; fi
 grep -F TEST_OK evidence/launch.log
 if [[ ${INTEGRATED:-false} == true ]]; then
     python3 -B experiments/live/check_integrated.py evidence
@@ -182,7 +185,14 @@ test "$tapped:$captured" = 1:1
 grep -F 'TAP_SENT x=' evidence/launch.log
 grep -F 'EDITOR_EXIT=0' evidence/launch.log
 grep -F 'X11_OK uid=' evidence/editor.log
-grep -F 'EDITOR_OK parameter=' evidence/editor.log
+if [[ ${DEXED_WINDOW:-false} == true ]]; then
+    grep -F 'DEXED_WINDOW real JUCE controller' evidence/launch.log
+    grep -F 'UI processor: ABCDEF019182FAEB4447534244657864' evidence/editor.log
+    grep -F 'DEXED_CONTROLLER params=' evidence/editor.log
+    grep -F 'EDITOR_OK parameter=Mono_Mode ' evidence/editor.log
+else
+    grep -F 'EDITOR_OK parameter=Bypass_Note_Expression ' evidence/editor.log
+fi
 grep -F 'SURFACE_OK side=before' evidence/launch.log
 grep -F 'SURFACE_OK side=after' evidence/launch.log
 grep -F 'REOPEN_OK normalized=1' evidence/editor.log

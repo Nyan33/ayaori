@@ -8,11 +8,15 @@ import java.nio.IntBuffer;
 
 // Kept Android-independent for byte-order and capture regression tests.
 final class Xwd {
-    static final int W=640,H=480;
+    // Accept only the fixed, bounded lab profiles, not dimensions from
+    // an untrusted frame or a potentially misbehaving plug-in.
+    static final Xwd SYNTH=new Xwd(640,480), DEXED=new Xwd(1024,768);
+    final int W,H;
+    private Xwd(int width,int height) { W=width; H=height; }
 
     // XWD file header is big endian; Xvfb's 24-bit TrueColor pixels are
     // stored in 32-bit little-endian words on the ARM64 guest.
-    static int[] decode(byte[] bytes) throws IOException {
+    int[] decode(byte[] bytes) throws IOException {
         ByteBuffer data=ByteBuffer.wrap(bytes);
         if(data.remaining()<100 || data.getInt(4)!=7 || data.getInt(8)!=2 ||
            data.getInt(12)!=24 || data.getInt(16)!=W || data.getInt(20)!=H ||
@@ -41,7 +45,7 @@ final class Xwd {
     // Compare the visible client against a top-down 32-bit Win32 BitBlt
     // of the same view. Small differences such as cursor pixels or a
     // blinking activity LED are acceptable. A decorated desktop isn't.
-    static int compare(int[] rgb,byte[] bmp,int x,int y) throws IOException {
+    int compare(int[] rgb,byte[] bmp,int x,int y) throws IOException {
         if(rgb.length!=W*H || bmp.length<54) throw new IOException("incomplete frame");
         ByteBuffer data=ByteBuffer.wrap(bmp).order(ByteOrder.LITTLE_ENDIAN);
         int width=data.getInt(18),height=-data.getInt(22);
@@ -62,7 +66,7 @@ final class Xwd {
             throw new IOException("Win32 and X11 differ: "+matched+"/"+(width*height));
         return matched;
     }
-    static int delta(int[] a,int[] b,int x,int y) throws IOException {
+    int delta(int[] a,int[] b,int x,int y) throws IOException {
         if(a.length!=W*H || b.length!=W*H || x<11 || y<9 || x>W-9 || y>H-10)
             throw new IOException("checkbox bounds");
         int changes=0;

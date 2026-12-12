@@ -145,6 +145,9 @@ jobs:
           cd screenshots
           ../workers/editor.exe ../instrument/Dexed.vst3 --dexed-window 2>&1 | Tee-Object editor.log
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($image in @("before","after","reopened")) {
+            if (!(Test-Path -PathType Leaf "editor-$image.bmp")) { throw "missing editor-$image.bmp" }
+          }
       - name: Attach real VST3 HWND, click a parameter, verify repaint and callbacks
         if: "!contains(github.event.head_commit.message, '[android dexed]')"
         shell: pwsh
@@ -206,24 +209,11 @@ jobs:
           trap '"$WINESERVER" -k || true' EXIT
           timeout -k 10 220 env -u DISPLAY python3 -B experiments/live/dexed.py run \
             workers/stream.exe instrument/Dexed.vst3 --wine "$WINELOADER" --out wine-evidence/dexed.json
-      - name: Exercise the same JUCE window with no GLX or Vulkan in Wine
+      - name: Compare ordinary and CPU Vulkan Wine rendering of the JUCE editor
         if: contains(github.event.head_commit.message, '[dexed window]')
         run: |
-          sudo apt-get install -y --no-install-recommends xauth xvfb x11-utils
-          export WINEARCH=win64 WINEPREFIX="$RUNNER_TEMP/ayaori-dexed-window" WINEDEBUG=fixme-all
-          export WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree,mshtml,winevulkan='
-          export WINESERVER=/usr/lib/wine/wineserver64 WINELOADER=/usr/lib/wine/wine64
-          trap '"$WINESERVER" -k || true' EXIT
-          cd wine-evidence
-          timeout -k 10 220 xvfb-run -a -s '-screen 0 1024x768x24 -nolisten tcp -extension GLX' \
-            bash -eu -o pipefail -c '
-              xdpyinfo -queryExtensions > extensions.log
-              if grep -qw GLX extensions.log; then exit 2; fi
-              "$WINELOADER" ../workers/editor.exe ../instrument/Dexed.vst3 --dexed-window 2>&1 | tee editor.log
-            '
-          grep -Fq 'EDITOR_OK parameter=Mono_Mode ' editor.log
-          grep -Fq 'REOPEN_OK normalized=1' editor.log
-          grep -Fxq 'VST_VIEW_REMOVED cycle=2' editor.log
+          sudo apt-get install -y --no-install-recommends xauth xvfb x11-utils mesa-vulkan-drivers libvulkan1
+          bash experiments/live/dexed-window.sh
       - name: Run both modes on a private X display using distribution Wine
         if: "!contains(github.event.head_commit.message, '[android dexed]')"
         env:
@@ -247,6 +237,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     env:
       DEXED: ${{ contains(github.event.head_commit.message, '[android dexed]') }}
+      DEXED_WINDOW: ${{ contains(github.event.head_commit.message, '[dexed window]') }}
     timeout-minutes: 85
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -267,7 +258,7 @@ jobs:
           curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" \
             https://api.github.com/repos/Nyan33/ayaori/actions/artifacts/16595062771/zip -o windows.zip
       - name: Build X11 into private staging on this runner only
-        if: "!contains(github.event.head_commit.message, '[android dexed]')"
+        if: "!contains(github.event.head_commit.message, '[android dexed]') || contains(github.event.head_commit.message, '[dexed window]')"
         env:
           AYAORI_VULKAN: ${{ contains(github.event.head_commit.message, '[lavapipe]') && '1' || '0' }}
         shell: bash
@@ -286,7 +277,7 @@ jobs:
         shell: bash
         run: bash experiments/enforcing/boot.sh
       - name: Record independent X11, desktop, VST and input stages
-        if: always() && !contains(github.event.head_commit.message, '[android dexed]')
+        if: always() && (!contains(github.event.head_commit.message, '[android dexed]') || contains(github.event.head_commit.message, '[dexed window]'))
         run: |
           mkdir -p evidence
           python3 -B experiments/live/gui_status.py evidence | tee evidence/gui-report.json

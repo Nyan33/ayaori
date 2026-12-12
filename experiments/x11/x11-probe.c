@@ -45,15 +45,15 @@ int main(int argc,char** argv) {
     check(getuid()>=10000 && getuid()<20000,"not ordinary Android app UID");
     check(argc == 1 || (argc == 4 && strcmp(argv[1],"click") == 0),
           "usage: x11-probe [click X Y]");
-    const int clickx = argc == 4 ? coord(argv[2],640) : 0;
-    const int clicky = argc == 4 ? coord(argv[3],480) : 0;
     Display* d = connect_display();
     int screen = DefaultScreen(d);
     int ev,err,major,minor;
     check(XTestQueryExtension(d,&ev,&err,&major,&minor),"no XTEST");
     if(argc == 4) {
-        check(clickx < DisplayWidth(d,screen) && clicky < DisplayHeight(d,screen),
-              "click outside X screen");
+        int width=DisplayWidth(d,screen),height=DisplayHeight(d,screen);
+        check((width==640 && height==480)||(width==1024 && height==768),
+              "unexpected private X screen");
+        const int clickx=coord(argv[2],width),clicky=coord(argv[3],height);
         click(d,screen,clickx,clicky);
         printf("X11_CLICK uid=%d x=%d y=%d\n",getuid(),clickx,clicky);
         XCloseDisplay(d);

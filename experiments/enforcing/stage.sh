@@ -14,6 +14,8 @@ python3 - <<'PY'
 from pathlib import Path
 import hashlib,shutil,zipfile,subprocess,tarfile,os
 dexed=os.environ.get('DEXED')=='true'
+dexed_window=os.environ.get('DEXED_WINDOW')=='true'
+if dexed_window and not dexed: raise RuntimeError('invalid instrument profile')
 def verify(name,want):
     with open(name,'rb') as f:
         h=hashlib.sha256()
@@ -65,11 +67,14 @@ for name,target in {'c:':'../drive_c','w:':'../../../../work','z:':'../../../..'
     (prefix/'dosdevices'/name).symlink_to(target)
 
 if dexed:
-    shutil.copyfile('workers/stream.exe','guest/work/stream.exe')
+    host='editor.exe' if dexed_window else 'stream.exe'
+    shutil.copyfile('workers/'+host,'guest/work/'+host)
     shutil.copytree('instrument/Dexed.vst3','guest/work/Dexed.vst3')
     shutil.copyfile('instrument/LICENSE','guest/work/Dexed-LICENSE')
 else:
     for f in ('stream.exe','editor.exe'): shutil.copyfile('workers/'+f,'guest/work/'+f)
+    shutil.copytree('control/note-expression-synth.vst3','guest/work/note-expression-synth.vst3')
+if not dexed or dexed_window:
     usr=Path('guest/usr')
     shutil.copytree('stage/guest',usr/'guestlibs')
     shutil.copyfile('stage/assets/aliases.tsv',usr/'aliases.tsv')
@@ -78,10 +83,11 @@ else:
             if '..' in Path(name).parts or Path(name).is_absolute():
                 raise ValueError('bad X11 resource')
             x.extract(name,usr)
-    shutil.copytree('control/note-expression-synth.vst3','guest/work/note-expression-synth.vst3')
 PY
 if [[ ${DEXED:-false} == true ]]; then
-    (cd guest/work; sha256sum stream.exe Dexed.vst3/Contents/x86_64-win/Dexed.vst3) | tee evidence/workers.sha256
+    host=stream.exe
+    if [[ ${DEXED_WINDOW:-false} == true ]]; then host=editor.exe; fi
+    (cd guest/work; sha256sum "$host" Dexed.vst3/Contents/x86_64-win/Dexed.vst3) | tee evidence/workers.sha256
     fixture=instrument/Dexed.vst3/Contents/x86_64-win/Dexed.vst3
 else
     (cd guest/work; sha256sum stream.exe editor.exe note-expression-synth.vst3/Contents/x86_64-win/note-expression-synth.vst3) | tee evidence/workers.sha256

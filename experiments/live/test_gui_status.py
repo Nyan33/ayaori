@@ -48,6 +48,19 @@ class Stages(unittest.TestCase):
         self.assertEqual(self.stage(self.attached), "vst-paint")
         self.assertEqual(self.stage(self.frame), "android-input")
 
+    def test_dexed_is_not_the_sample(self):
+        tap = "AyaoriProof: DEXED_WINDOW real JUCE controller\nAyaoriProof: TAP_SENT x=2 y=3\n"
+        self.assertEqual(self.stage(self.frame + self.edit + self.end, tap), "x11")
+        dx = (self.frame.replace("640x480", "1024x768")
+              .replace("41466D9BB0654576B641098F686371B3", "ABCDEF019182FAEB4447534244657864")
+              .replace("Note Expression Synth", "Dexed").replace("380", "866").replace("420", "674"))
+        point = "DEXED_CONTROLLER params=2264 mono_id=1823063846\n"
+        edit = (self.edit + self.end).replace("Bypass_Note_Expression", "Mono_Mode")
+        self.assertEqual(self.stage(dx + point + edit, tap), "vst-parameter")
+        edit = edit.replace("id=5", "id=1823063846")
+        self.assertEqual(self.stage(dx + edit, tap), "vst-parameter")
+        self.assertEqual(self.stage(dx + point + edit, tap), "android-capture")
+
     def test_requires_callbacks_and_repaint(self):
         tap = "AyaoriProof: TAP_SENT x=2 y=3\n"
         self.assertEqual(self.stage(self.frame + self.end, tap), "vst-parameter")

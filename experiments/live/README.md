@@ -153,8 +153,9 @@ Run the Windows x64 probe on a clean profile with the 1.1.1 bundle above:
     <build>/editor.exe instrument/Dexed.vst3 --dexed-window
 
 The opt-in [editor only] [android dexed] [dexed window] CI selectors run
-Windows and desktop Wine only. The latter uses a 1024x768 X display with
-GLX and Wine's Vulkan module disabled. Connect the JUCE controller and
+Windows and desktop Wine only. The two Wine comparisons use 1024x768 X
+displays with GLX disabled, one without Wine Vulkan and one with CPU
+Vulkan. The latter is the required rendering control. Connect the JUCE controller and
 processor via SDK connection proxies, discover the actual Mono Mode boolean
 by title, click its switch in the plug-in, and require a controller gesture,
 changed switch pixels, and retained state after removing and recreating the
@@ -162,3 +163,12 @@ editor. Geometry references: source/ui/PluginEditor.{h,cpp} and
 source/ui/GlobalEditor.cpp in the pinned release. No parameter setter,
 synthetic image, or fallback UI is used. This is separate from Dexed DSP
 testing and does not, by itself, prove this editor on Android.
+
+
+On ARM use [android dexed] [dexed window] [android gui] [lavapipe] for
+the JUCE window alone, not audio. This profile contains editor.exe and
+the separately verified Dexed bundle but no SDK sample or stream.exe.
+Use a 1024x768 private X display so the actual 866x674 editor is never
+clipped. A regular 480x800 AVD shows it at aspect-preserving scale.
+Win32 captures have absolute, host-selected destinations because this
+instrument changes the process working directory when loading its theme.

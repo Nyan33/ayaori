@@ -17,7 +17,8 @@ import java.util.regex.*;
 // A diagnostic Xvfb viewport, only for this process's authenticated X server.
 // Reads pixels from the live display, not the plug-in's screenshot BMPs.
 final class XDisplay {
-    static final int W=Xwd.W,H=Xwd.H;
+    final Xwd surface;
+    final int W,H;
     static final String TAG="AyaoriProof";
     final Activity owner;
     final File usr;
@@ -27,6 +28,9 @@ final class XDisplay {
     boolean shown,updated,desktopSeen;
     int[] initial;
     XDisplay(Activity a) {
+        surface=a.getIntent().getBooleanExtra("dexedWindow",false)?Xwd.DEXED:Xwd.SYNTH;
+        W=surface.W;
+        H=surface.H;
         owner=a;
         lib=a.getApplicationInfo().nativeLibraryDir;
         usr=new File(a.getFilesDir(),"rootfs/usr");
@@ -78,7 +82,7 @@ final class XDisplay {
             Matcher probe=Pattern.compile("WIN32_WINDOW_OK x=(\\d+) y=(\\d+) left=158249 right=a631c3").matcher(s);
             if(probe.find()) {
                 int px=Integer.parseInt(probe.group(1)),py=Integer.parseInt(probe.group(2));
-                int[] rgb=Xwd.decode(Files.readAllBytes(new File(usr,"tmp/Xvfb_screen0").toPath()));
+                int[] rgb=surface.decode(Files.readAllBytes(new File(usr,"tmp/Xvfb_screen0").toPath()));
                 if(px>=0 && px<W-72 && py>=0 && py<H-24 &&
                    rgb[(py+24)*W+px+24]==0xff158249 && rgb[(py+24)*W+px+72]==0xffa631c3) {
                     desktopSeen=true;
@@ -92,17 +96,17 @@ final class XDisplay {
         if(shown && !after) return;
         final int x=Integer.parseInt(m.group(3)),y=Integer.parseInt(m.group(4));
         int left=x-Integer.parseInt(m.group(1)),top=y-Integer.parseInt(m.group(2));
-        int[] rgb=Xwd.decode(Files.readAllBytes(new File(usr,"tmp/Xvfb_screen0").toPath()));
+        int[] rgb=surface.decode(Files.readAllBytes(new File(usr,"tmp/Xvfb_screen0").toPath()));
         // The BMP is read for verification only. Display always uses the
         // live framebuffer, never this host snapshot or a CI screenshot.
         String side=after?"after":"before";
         File bmp=new File(owner.getFilesDir(),"rootfs/work/editor-"+side+".bmp");
         if(bmp.length()<54 || bmp.length()>54+W*H*4)
             throw new IOException("invalid window capture size "+bmp.length());
-        int matched=Xwd.compare(rgb,Files.readAllBytes(bmp.toPath()),left,top);
+        int matched=surface.compare(rgb,Files.readAllBytes(bmp.toPath()),left,top);
         if(!after) initial=rgb;
         if(after && initial==null) throw new IOException("missing first paint");
-        int repaint=after?Xwd.delta(initial,rgb,x,y):0;
+        int repaint=after?surface.delta(initial,rgb,x,y):0;
         if(after && repaint<6) throw new IOException("no X11 checkbox repaint");
         Log.i(TAG,"SURFACE_OK side="+side+" matched="+matched+" changed="+repaint);
         final Bitmap frame=Bitmap.createBitmap(rgb,W,H,Bitmap.Config.ARGB_8888);

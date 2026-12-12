@@ -251,7 +251,7 @@ static Image desktopPixels(HWND window) {
     check(copied,"desktop BitBlt");
     return image;
 }
-static Image screenshot(HWND window, const char* path) {
+static Image screenshot(HWND window, const fs::path& path) {
     auto image = desktopPixels(window);
     BITMAPINFO info{};
     info.bmiHeader.biSize = sizeof(info.bmiHeader);
@@ -432,20 +432,23 @@ static void awaitDesktop() {
 int main(int argc, char** argv) try {
     std::cerr << std::unitbuf;
     const std::string mode = argc==3 ? argv[2] : "";
-    const bool dexed = mode=="--dexed-window";
+    const bool dexed = mode=="--dexed-window" || mode=="--android-dexed-window";
     const auto& fixture = dexed ? dexedFixture : synthFixture;
-    const bool android = mode=="--android" || mode=="--android-live";
+    const bool android = mode=="--android" || mode=="--android-live" || mode=="--android-dexed-window";
     const bool manual = android || mode=="--manual";
     const bool control = mode=="--live-control";
     const bool live = control || mode=="--live" || mode=="--android-live";
     check(argc==2 || (argc==3 && (manual || live || dexed)),
-          "usage: editor plugin.vst3 [--manual|--android|--live|--android-live|--live-control|--dexed-window]");
+          "usage: editor plugin.vst3 [--manual|--android|--live|--android-live|--live-control|--dexed-window|--android-dexed-window]");
     if (live) ayaori::probe::binaryPipes();
     if (android) awaitDesktop();
     // Windows CI captures into its requested working directory. The Android
     // Activity verifies the private worker's screen readback on its work drive.
     const auto pluginPath = fs::absolute(argv[1]);
     if (manual) fs::current_path(pluginPath.parent_path());
+    // A module may set the process working directory (Dexed does so in
+    // DXLookNFeel). Its data directory must never become our evidence sink.
+    const auto evidence=fs::current_path();
     SetProcessDPIAware();
     struct Apartment {
         HRESULT setup = CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
@@ -499,7 +502,7 @@ int main(int argc, char** argv) try {
     HWND window = attach(s,cls,fixture);
     const double before = s.controller->getParamNormalized(target);
     check(before == 0. || before == 1.,"checkbox initial value");
-    auto image = screenshot(window,"editor-before.bmp");
+    auto image = screenshot(window,evidence/"editor-before.bmp");
     check(!dexed || (before==0. && image.w==fixture.width && image.h==fixture.height),
           "unexpected initial Dexed profile");
     const POINT clickAt{MulDiv(fixture.x,image.w,fixture.width),MulDiv(fixture.y,image.h,fixture.height)};
@@ -544,8 +547,16 @@ int main(int argc, char** argv) try {
     POINT clear{MulDiv(185,image.w,fixture.width),MulDiv(34,image.h,fixture.height)};
     if (ClientToScreen(window,&clear)) SetCursorPos(clear.x,clear.y);
     pump(350);
-    const auto changed = screenshot(window,"editor-after.bmp");
-    const int changedPixels = checkboxDelta(image,changed,fixture);
+    auto changed = screenshot(window,evidence/"editor-after.bmp");
+    int changedPixels = checkboxDelta(image,changed,fixture);
+    if (dexed && changedPixels<6) {
+        // Some JUCE backends enqueue a paint after endEdit. Pump the
+        // real window, without a second click or a parameter setter.
+        pump(1800);
+        changed=screenshot(window,evidence/"editor-after.bmp");
+        changedPixels=checkboxDelta(image,changed,fixture);
+        std::cerr << "DEXED_LATE_PAINT changed=" << changedPixels << '\n';
+    }
     check(changedPixels >= 6,"checkbox pixels did not change");
     std::cerr << "EDITOR_OK parameter=" << fixture.parameter << " id=" << target << " before=" << before
               << " after=" << after << " changedCheckboxPixels=" << changedPixels << '\n';
@@ -560,7 +571,7 @@ int main(int argc, char** argv) try {
     pump(150);
     HWND replacement=attach(s,cls,fixture);
     check(s.controller->getParamNormalized(target)==after,"lost parameter when reopening");
-    const auto reopened=screenshot(replacement,"editor-reopened.bmp");
+    const auto reopened=screenshot(replacement,evidence/"editor-reopened.bmp");
     const int stillChanged=checkboxDelta(image,reopened,fixture);
     const int drift=checkboxDelta(changed,reopened,fixture);
     check(stillChanged>=6 && drift<stillChanged,"checkbox did not persist across reopen");

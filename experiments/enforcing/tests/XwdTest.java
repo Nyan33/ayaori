@@ -16,8 +16,8 @@ final class XwdTest {
     static void require(boolean ok) {
         if(!ok) throw new AssertionError();
     }
-    static final int w=Xwd.W,h=Xwd.H;
-    static byte[] surface(byte[] client,int x,int y,boolean reversed) {
+    static byte[] surface(Xwd screen,byte[] client,int x,int y,boolean reversed) {
+        int w=screen.W,h=screen.H;
         int offset=112+256*12;
         ByteBuffer image=ByteBuffer.allocate(offset+w*h*4);
         image.putInt(0,112).putInt(4,7).putInt(8,2).putInt(12,24).putInt(16,w).putInt(20,h)
@@ -39,24 +39,29 @@ final class XwdTest {
             .putInt(18,150).putInt(22,-240).putShort(26,(short)1).putShort(28,(short)32);
         for(int n=0;n<150*240;n++) fixture.putInt(54+n*4,n*250375);
         byte[] bmp=fixture.array();
-        for(boolean reverse:new boolean[]{false,true}) {
-            byte[] raw=surface(bmp,35,34,reverse);
-            int[] got=Xwd.decode(raw);
-            require(Xwd.compare(got,bmp,35,34)==150*240);
-            reject(()->Xwd.compare(got,bmp,36,34));
-            reject(()->Xwd.compare(got,bmp,Integer.MAX_VALUE,34));
-            reject(()->Xwd.compare(got,new byte[53],0,0));
-            reject(()->Xwd.delta(got,got,0,0));
-            require(Xwd.delta(got,got,70,80)==0);
+        for(Xwd screen:new Xwd[]{Xwd.SYNTH,Xwd.DEXED}) for(boolean reverse:new boolean[]{false,true}) {
+            byte[] raw=surface(screen,bmp,35,34,reverse);
+            Xwd other=screen==Xwd.SYNTH?Xwd.DEXED:Xwd.SYNTH;
+            reject(()->other.decode(raw));
+            int[] got=screen.decode(raw);
+            require(screen.compare(got,bmp,35,34)==150*240);
+            reject(()->screen.compare(got,bmp,36,34));
+            reject(()->screen.compare(got,bmp,Integer.MAX_VALUE,34));
+            reject(()->screen.compare(got,new byte[53],0,0));
+            reject(()->screen.delta(got,got,0,0));
+            require(screen.delta(got,got,70,80)==0);
             ByteBuffer.wrap(raw).putInt(76,Integer.MAX_VALUE);
-            reject(()->Xwd.decode(raw));
+            reject(()->screen.decode(raw));
         }
-        reject(()->Xwd.decode(new byte[8]));
+        reject(()->Xwd.SYNTH.decode(new byte[8]));
         if(args.length==2) {
             byte[] a=Files.readAllBytes(Paths.get(args[0])),b=Files.readAllBytes(Paths.get(args[1]));
-            int[] aa=Xwd.decode(surface(a,28,51,false)),bb=Xwd.decode(surface(b,28,51,true));
-            require(Xwd.compare(aa,a,28,51)==380*420 && Xwd.compare(bb,b,28,51)==380*420);
-            int changed=Xwd.delta(aa,bb,53,369);
+            boolean dexed=ByteBuffer.wrap(a).order(ByteOrder.LITTLE_ENDIAN).getInt(18)==866;
+            Xwd screen=dexed?Xwd.DEXED:Xwd.SYNTH;
+            int[] aa=screen.decode(surface(screen,a,28,51,false)),bb=screen.decode(surface(screen,b,28,51,true));
+            int total=dexed?866*674:380*420;
+            require(screen.compare(aa,a,28,51)==total && screen.compare(bb,b,28,51)==total);
+            int changed=screen.delta(aa,bb,dexed?303:53,dexed?565:369);
             require(changed>=6);
             System.out.println("Windows capture roundtrip OK, changed checkbox pixels="+changed);
         }

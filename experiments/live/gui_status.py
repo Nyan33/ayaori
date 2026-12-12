@@ -40,19 +40,29 @@ def stages(folder):
         else:
             sandbox = False
     sandbox = sandbox and {"app", "launcher"}.issubset(valid)
+    dexed = "AyaoriProof: DEXED_WINDOW real JUCE controller" in launch
+    screen = "1024x768" if dexed else "640x480"
     x11 = bool(sandbox and "server" in valid and has(editor, "^X11_OK uid=" +
-               uid.group(1) + r" screen=640x480 xtest=\d+\.\d+ win=\d+ pixel=ffffff$"))
+               uid.group(1) + rf" screen={screen} xtest=\d+\.\d+ win=\d+ pixel=ffffff$"))
     desktop = x11 and "desktop" in valid and (
         has(editor, "^WINE_DESKTOP_READY$") or "desktop message loop starting on hwnd" in editor)
     # This marker proves Win32 GDI, not plug-in pixels or a VST3 attach.
     win32 = x11 and "box" in valid and has(editor, "^WIN32_WINDOW_OK ")
     projection = win32 and has(launch, r"AyaoriProof: WIN32_X11_CONFIRMED x=\d+ y=\d+$")
-    module = x11 and "box" in valid and has(editor, "^UI processor: 41466D9BB0654576B641098F686371B3$")
-    frame = module and has(editor, r"^EDITOR_READY name=Note Expression Synth width=\d+ height=\d+ ")
+    cls = "ABCDEF019182FAEB4447534244657864" if dexed else "41466D9BB0654576B641098F686371B3"
+    name = "Dexed" if dexed else "Note Expression Synth"
+    target = "Mono_Mode" if dexed else "Bypass_Note_Expression"
+    # Match the parameter independently discovered in the real JUCE
+    # controller. A trace from the other fixture cannot satisfy this gate.
+    controller = re.search(r"^DEXED_CONTROLLER params=[1-9]\d* mono_id=(\d+)$", editor, re.M)
+    param_id = controller[1] if dexed and controller else "5"
+    module = x11 and "box" in valid and has(editor, rf"^UI processor: {cls}$")
+    frame = module and has(editor, rf"^EDITOR_READY name={name} width=\d+ height=\d+ ")
     attached = module and (frame or has(editor, "^VST_VIEW_ATTACHED "))
-    gesture = bool(frame and re.search(
-        r"^beginEdit id=5\n(?:performEdit id=5 normalized=1\n)+endEdit id=5\n", editor, re.M))
-    param = gesture and has(editor, r"^EDITOR_OK parameter=Bypass_Note_Expression id=5 "
+    gesture = bool(frame and (not dexed or controller) and re.search(
+        rf"^beginEdit id={param_id}\n(?:performEdit id={param_id} normalized=1\n)+endEdit id={param_id}\n",
+        editor, re.M))
+    param = gesture and has(editor, rf"^EDITOR_OK parameter={target} id={param_id} "
                            r"before=0 after=1 changedCheckboxPixels=(?:[6-9]|[1-9]\d+)$")
     tap = frame and has(launch, r"AyaoriProof: TAP_SENT x=\d+ y=\d+$")
     screenshots = all((folder / f"vst3-android-{s}.png").is_file() and
@@ -108,7 +118,7 @@ def stages(folder):
             line = re.sub(r"\x1b\[[0-9;]*m", "", line)
             if line not in errors:
                 errors.append(line[:320])
-    return {"gates": flags, "first_unconfirmed": failure, "messages": errors[-20:]}
+    return {"instrument": name, "gates": flags, "first_unconfirmed": failure, "messages": errors[-20:]}
 
 
 if __name__ == "__main__":
