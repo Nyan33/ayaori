@@ -38,3 +38,23 @@ the GUI, not Android playback. Push without that tag for both gates.
 
 No claims about phone latency, stable real-time performance, arbitrary
 plug-ins, production packaging or simultaneous editing and playback.
+
+## Interpreting a failed GUI run
+
+Run python3 experiments/live/gui_status.py path/to/unpacked/live-evidence
+to read the same phase report as CI. It distinguishes the app-private X11
+self-test, Wine desktop, Win32 GDI, module load, view attachment, display,
+Android input and parameter edit. The temporary two-color window is removed
+**before** loading the VST; its pixels are independently sampled in Win32
+and the Android activity. Neither that probe nor Wine's desktop trace counts
+as plug-in success. A missing trace is not proof of a specific root cause.
+The required Android input, callback, repaint and screenshot checks are
+still authoritative. Failure reports and captures may not exist when setup
+fails before the app starts.
+
+For an optional rendering control use both commit tags [editor only]
+and [wine check]. The same Windows executable and VST3 are run on a
+Linux x86_64 host under distribution Wine, once with software OpenGL
+and once without GLX. Each pass has a private prefix and temporary X
+display. This isolates an OpenGL dependency on that Wine build; it
+does not prove an Android diagnosis, input path or working phone.

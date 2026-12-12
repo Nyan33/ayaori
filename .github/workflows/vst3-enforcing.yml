@@ -14,6 +14,8 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+      - name: Regression-test Android GUI failure classification
+        run: python3 -B experiments/live/test_gui_status.py
       - name: Compile a no-permission test activity
         working-directory: experiments/enforcing
         run: |
@@ -113,6 +115,40 @@ jobs:
           name: editor-evidence
           path: screenshots/
           retention-days: 7
+  wine-reference:
+    if: "contains(github.event.head_commit.message, '[wine check]')"
+    needs: workers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: live-hosts
+          path: workers
+      - name: Fetch the exact Windows artifact
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" \
+            https://api.github.com/repos/Nyan33/ayaori/actions/artifacts/16595062771/zip -o windows.zip
+      - name: Run both modes on a private X display using distribution Wine
+        run: |
+          echo 'dbd5c897cada1dabdf48cea01a0b28ce134f898d74f181e01aa1cb7cb479bc3a  windows.zip' | sha256sum -c -
+          unzip -q windows.zip -d control
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends wine64 fonts-wine xauth xvfb x11-utils mesa-utils libgl1-mesa-dri
+          bash experiments/live/wine-reference.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: wine-reference-evidence
+          path: wine-evidence/
+          retention-days: 7
+          if-no-files-found: warn
   stock:
     if: "!contains(github.event.head_commit.message, '[editor only]')"
     needs: [build, workers]
@@ -149,6 +185,11 @@ jobs:
           GUI_ONLY: ${{ contains(github.event.head_commit.message, '[android gui]') }}
         shell: bash
         run: bash experiments/enforcing/boot.sh
+      - name: Record independent X11, desktop, VST and input stages
+        if: always()
+        run: |
+          mkdir -p evidence
+          python3 -B experiments/live/gui_status.py evidence | tee evidence/gui-report.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:

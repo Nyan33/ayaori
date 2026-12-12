@@ -1,0 +1,108 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Separate the stages of the Android VST3 probe, including failed runs.
+
+A diagnostic report is not an alternative to the mandatory replay.sh gates.
+Call this against a downloaded live-evidence directory, not the Windows artifact.
+"""
+import json
+from pathlib import Path
+import re
+import sys
+
+
+def read(folder, name):
+    f = folder / name
+    return f.read_text(errors="replace") if f.is_file() else ""
+
+
+def has(log, pattern):
+    return re.search(pattern, log, re.M) is not None
+
+
+def stages(folder):
+    editor = read(folder, "editor.log")
+    launch = read(folder, "launch.log")
+    device = read(folder, "device.log")
+    package = read(folder, "package.log")
+    uid = re.search(r"\buserId=(1\d{4})\b", package)
+    sandbox = bool(uid and has(device, r"^Enforcing$") and has(device, r"^arm64-v8a$") and
+                   has(editor, r"^SELinux context: u:r:untrusted_app:") and
+                   has(package, r"\btargetSdk=35\b"))
+    # Producers guard /proc/<pid>/status and fail if processes don't share
+    # the app identity. Recheck their evidence rather than trusting TEST_OK.
+    roles = re.findall(r"^(app|launcher|server|desktop|box) PID=\d+\s*\n"
+                       r"Uid:\s*([0-9 \t]+)\n(?:Gid:[^\n]*\n)?CapEff:\s*([a-fA-F0-9]+)\s*$",
+                       editor, re.M)
+    valid = set()
+    for role, ids, caps in roles:
+        if uid and ids.split() == [uid.group(1)] * 4 and int(caps, 16) == 0:
+            valid.add(role)
+        else:
+            sandbox = False
+    sandbox = sandbox and {"app", "launcher"}.issubset(valid)
+    x11 = bool(sandbox and "server" in valid and has(editor, "^X11_OK uid=" +
+               uid.group(1) + r" screen=640x480 xtest=\d+\.\d+ win=\d+ pixel=ffffff$"))
+    desktop = x11 and "desktop" in valid and (
+        has(editor, "^WINE_DESKTOP_READY$") or "desktop message loop starting on hwnd" in editor)
+    # This marker proves Win32 GDI, not plug-in pixels or a VST3 attach.
+    win32 = x11 and "box" in valid and has(editor, "^WIN32_WINDOW_OK ")
+    projection = win32 and has(launch, r"AyaoriProof: WIN32_X11_CONFIRMED x=\d+ y=\d+$")
+    module = x11 and "box" in valid and has(editor, "^UI processor: 41466D9BB0654576B641098F686371B3$")
+    frame = module and has(editor, r"^EDITOR_READY name=Note Expression Synth width=\d+ height=\d+ ")
+    attached = module and (frame or has(editor, "^VST_VIEW_ATTACHED "))
+    gesture = bool(frame and re.search(
+        r"^beginEdit id=5\n(?:performEdit id=5 normalized=1\n)+endEdit id=5\n", editor, re.M))
+    param = gesture and has(editor, r"^EDITOR_OK parameter=Bypass_Note_Expression id=5 "
+                           r"before=0 after=1 changedCheckboxPixels=(?:[6-9]|[1-9]\d+)$")
+    tap = frame and has(launch, r"AyaoriProof: TAP_SENT x=\d+ y=\d+$")
+    screenshots = all((folder / f"vst3-android-{s}.png").is_file() and
+                      (folder / f"vst3-android-{s}.png").stat().st_size > 32 for s in ("before", "after"))
+    exited = has(launch, r"AyaoriProof: EDITOR_EXIT=0$") and has(launch, r"AyaoriProof: TEST_OK$")
+    flags = dict(sandbox=sandbox, x11=x11, wine_loop=desktop, win32_gdi=win32, win32_x11=projection,
+                 ui_module=module, attached=attached, editor_ready=frame, android_tap=tap,
+                 parameter_changed=param, capture_files=screenshots, clean_exit=exited)
+    # Do not invent a root cause from a log line. The first missing stage
+    # and direct error messages are independent signals.
+    if not sandbox:
+        failure = "app-or-incomplete-trace"
+    elif not x11:
+        failure = "x11"
+    elif not (win32 or module):
+        if has(editor, r"WINE_DESKTOP_EXIT|failed to create desktop window|nodrv_CreateWindow"):
+            failure = "wine-desktop"
+        elif not desktop and not has(editor, r"^box PID="):
+            failure = "wine-launch"
+        else:
+            failure = "win32-or-module"
+    elif not module:
+        failure = "vst-module"
+    elif not attached:
+        failure = "vst-attach"
+    elif not frame:
+        failure = "vst-paint"
+    elif not tap:
+        failure = "android-input"
+    elif not param:
+        failure = "vst-parameter"
+    elif not screenshots:
+        failure = "android-capture"
+    elif not exited:
+        failure = "worker-exit"
+    else:
+        failure = None
+    errors = []
+    for line in editor.splitlines() + launch.splitlines():
+        if re.search(r"X11_FAIL|XKB: Failed|Linking lock file|Bad system call|WINE_DESKTOP_EXIT|"
+                     r"WIN32_FAILED|EDITOR_FAILED|VST_STAGE|XWD error|TAP_FAILED|"
+                     r"failed to create desktop window|nodrv_CreateWindow|Error initializing native "
+                     r"libfontconfig|:err:d3d:|:err:d2d:|:err:vulkan:|:err:x11drv:|: TEST_FAILED", line):
+            line = re.sub(r"\x1b\[[0-9;]*m", "", line)
+            if line not in errors:
+                errors.append(line[:320])
+    return {"gates": flags, "first_unconfirmed": failure, "messages": errors[-20:]}
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2 or not Path(sys.argv[1]).is_dir():
+        raise SystemExit("usage: python3 gui_status.py path/to/live-evidence")
+    print(json.dumps(stages(Path(sys.argv[1])), indent=2))

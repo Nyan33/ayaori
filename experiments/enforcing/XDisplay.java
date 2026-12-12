@@ -25,7 +25,7 @@ final class XDisplay {
     final ImageView view;
     final String lib;
     volatile boolean acceptsTap;
-    boolean shown,updated;
+    boolean shown,updated,desktopSeen;
     XDisplay(Activity a) {
         owner=a;
         lib=a.getApplicationInfo().nativeLibraryDir;
@@ -101,6 +101,18 @@ final class XDisplay {
     void update(File log) throws Exception {
         if(updated || !log.exists() || log.length()>262144) return;
         String s=new String(Files.readAllBytes(log.toPath()),StandardCharsets.UTF_8);
+        if (!desktopSeen && !s.contains("VST_STAGE load")) {
+            Matcher probe=Pattern.compile("WIN32_WINDOW_OK x=(\\d+) y=(\\d+) left=158249 right=a631c3").matcher(s);
+            if(probe.find()) {
+                int px=Integer.parseInt(probe.group(1)),py=Integer.parseInt(probe.group(2));
+                int[] rgb=decode(Files.readAllBytes(new File(usr,"tmp/Xvfb_screen0").toPath()));
+                if(px>=0 && px<W-72 && py>=0 && py<H-24 &&
+                   rgb[(py+24)*W+px+24]==0xff158249 && rgb[(py+24)*W+px+72]==0xffa631c3) {
+                    desktopSeen=true;
+                    Log.i(TAG,"WIN32_X11_CONFIRMED x="+px+" y="+py);
+                }
+            }
+        }
         Matcher m=Pattern.compile("EDITOR_READY [^\\n]+desktopX=(\\d+) desktopY=(\\d+)").matcher(s);
         if(!m.find()) return;
         final boolean after=s.contains("EDITOR_OK parameter=");

@@ -198,6 +198,48 @@ static void click(HWND window, POINT at) {
     mouse[1].mi.dwFlags = MOUSEEVENTF_LEFTUP;
     check(SendInput(2,mouse,sizeof(INPUT)) == 2,"SendInput(mouse)");
 }
+// Distinguish translator/desktop failures from VST failures. This small
+// probe is destroyed before LoadLibraryW. It is not a plug-in screenshot.
+static void probeDesktop(bool manual) {
+    HWND h = CreateWindowExW(WS_EX_TOPMOST|WS_EX_TOOLWINDOW,L"STATIC",
+        L"Ayaori GDI probe",WS_POPUP|SS_BLACKRECT,12,12,96,56,nullptr,
+        nullptr,GetModuleHandleW(nullptr),nullptr);
+    if (!h) {
+        std::cerr << "WIN32_FAILED CreateWindow error=" << GetLastError() << '\n';
+        return;
+    }
+    ShowWindow(h,SW_SHOW);
+    UpdateWindow(h);
+    pump(150);
+    HDC dc = GetDC(h);
+    RECT client{};
+    POINT xy{0,0};
+    const auto left = RGB(0x15,0x82,0x49);
+    const auto right = RGB(0xa6,0x31,0xc3);
+    bool drew = dc && GetClientRect(h,&client) && ClientToScreen(h,&xy);
+    if (drew) {
+        RECT a{0,0,48,56}, b{48,0,96,56};
+        HBRUSH la=CreateSolidBrush(left), rb=CreateSolidBrush(right);
+        drew = la && rb && FillRect(dc,&a,la) && FillRect(dc,&b,rb);
+        if(la) DeleteObject(la);
+        if(rb) DeleteObject(rb);
+        GdiFlush();
+    }
+    if (dc) ReleaseDC(h,dc);
+    HDC desk = GetDC(nullptr);
+    bool painted = drew && desk && GetPixel(desk,xy.x+24,xy.y+24)==left &&
+        GetPixel(desk,xy.x+72,xy.y+24)==right;
+    if(desk) ReleaseDC(nullptr,desk);
+    if (painted) {
+        std::cout << "WIN32_WINDOW_OK x=" << xy.x << " y=" << xy.y
+                  << " left=158249 right=a631c3" << '\n';
+        // Let the Android Activity independently see these two desktop
+        // samples via the private X server, not from a Windows BMP file.
+        if (manual) pump(7000);
+    } else std::cerr << "WIN32_FAILED desktop readback" << '\n';
+    DestroyWindow(h);
+}
+
 int main(int argc, char** argv) try {
     std::cout << std::unitbuf;
     check(argc == 2 || (argc == 3 && std::string(argv[2]) == "--manual"),
@@ -209,6 +251,8 @@ int main(int argc, char** argv) try {
         ~Apartment() { if (SUCCEEDED(setup)) CoUninitialize(); }
     } apartment;
     check(SUCCEEDED(apartment.setup),"COM STA");
+    probeDesktop(manual);
+    std::cout << "VST_STAGE load" << '\n';
     auto context = owned(new HostApplication);
     std::string error;
     auto module = VST3::Hosting::Module::create(fs::absolute(argv[1]).u8string(),error);
@@ -231,6 +275,7 @@ int main(int argc, char** argv) try {
     check(s.controller->initialize(context.get()) == kResultOk,"controller initialize");
     s.ei = true;
     check(s.controller->setComponentHandler(s.handler.get()) == kResultOk,"setComponentHandler");
+    std::cout << "VST_STAGE createView" << '\n';
     s.view = owned(s.controller->createView(ViewType::kEditor));
     check(s.view != nullptr,"IEditController::createView returned null");
     check(s.view->isPlatformTypeSupported(kPlatformTypeHWND) == kResultTrue,
@@ -255,8 +300,10 @@ int main(int argc, char** argv) try {
           SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) != FALSE,"initial editor bounds");
     ShowWindow(window,SW_SHOW);
     SetForegroundWindow(window);
+    std::cout << "VST_STAGE attach" << '\n';
     check(s.view->attached(window,kPlatformTypeHWND) == kResultOk,"IPlugView::attached");
     s.attached = true;
+    std::cout << "VST_VIEW_ATTACHED width=" << size.getWidth() << " height=" << size.getHeight() << '\n';
     pump(850);
     const double before = s.controller->getParamNormalized(bypass);
     check(before == 0. || before == 1.,"checkbox initial value");

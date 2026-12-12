@@ -216,6 +216,8 @@ public final class Proof extends Activity implements Runnable {
             if(!exited) editor.destroyForcibly();
             Log.i(TAG,"EDITOR_EXIT="+(exited?Integer.toString(editor.exitValue()):"timeout"));
             if(editorLog.length()!=0) trace(editorLog,"GUI");
+            check(exited && editor.exitValue()==0,"editor did not succeed");
+            check(display.shown && display.updated,"editor snapshots incomplete");
             if(soundError!=null) throw soundError;
             Log.i(TAG,"TEST_OK");
         } catch(Throwable e) { Log.e(TAG,"TEST_FAILED "+e,e); }

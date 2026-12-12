@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Tests of diagnostics only; synthetic inputs do not exercise Android."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from gui_status import stages
+
+
+class Stages(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.d = Path(tmp.name)
+        (self.d / "device.log").write_text("arm64-v8a\nEnforcing\n")
+        (self.d / "package.log").write_text("userId=10126\ntargetSdk=35\n")
+        self.base = "SELinux context: u:r:untrusted_app:s0\n"
+        for role in ("app", "launcher", "server", "desktop", "box"):
+            self.base += f"{role} PID=100\nUid:\t10126\t10126\t10126\t10126\nCapEff:\t00000000\n"
+        self.x = "X11_OK uid=10126 screen=640x480 xtest=2.2 win=2097153 pixel=ffffff\n"
+        self.gdi = self.x + "WINE_DESKTOP_READY\nWIN32_WINDOW_OK x=1 y=2 left=158249 right=a631c3\n"
+        self.module = self.gdi + "UI processor: 41466D9BB0654576B641098F686371B3\n"
+        self.attached = self.module + "VST_VIEW_ATTACHED width=380 height=420\n"
+        self.frame = self.attached + "EDITOR_READY name=Note Expression Synth width=380 height=420 desktopX=3\n"
+        self.end = "EDITOR_OK parameter=Bypass_Note_Expression id=5 before=0 after=1 changedCheckboxPixels=52\n"
+        self.edit = "beginEdit id=5\nperformEdit id=5 normalized=1\nendEdit id=5\n"
+
+    def stage(self, log, launch=""):
+        (self.d / "editor.log").write_text((self.base + log).replace("\n", "\r\n"))
+        (self.d / "launch.log").write_text(launch)
+        return stages(self.d)["first_unconfirmed"]
+
+    def test_device(self):
+        self.assertEqual(stages(self.d)["first_unconfirmed"], "app-or-incomplete-trace")
+        self.assertEqual(self.stage(""), "x11")
+        self.base = self.base.replace("10126", "10199", 1)
+        self.assertEqual(self.stage(self.frame), "app-or-incomplete-trace")
+        self.base = self.base.replace("10199", "10126").replace("00000000", "00000001", 1)
+        self.assertEqual(self.stage(self.frame), "app-or-incomplete-trace")
+
+    def test_partial(self):
+        self.assertEqual(self.stage(self.x + "failed to create desktop window\n"), "wine-desktop")
+        self.assertEqual(self.stage(self.gdi), "vst-module")
+        self.assertEqual(self.stage(self.module), "vst-attach")
+        self.assertEqual(self.stage(self.attached), "vst-paint")
+        self.assertEqual(self.stage(self.frame), "android-input")
+
+    def test_requires_callbacks_and_repaint(self):
+        tap = "AyaoriProof: TAP_SENT x=2 y=3\n"
+        self.assertEqual(self.stage(self.frame + self.end, tap), "vst-parameter")
+        self.assertEqual(self.stage(self.frame + self.edit + self.end.replace("52", "4"), tap), "vst-parameter")
+        full = self.frame + self.edit + self.end
+        self.assertEqual(self.stage(full, tap), "android-capture")
+        for p in ("before", "after"):
+            (self.d / ("vst3-android-" + p + ".png")).write_bytes(b"fixture" * 7)
+        self.assertEqual(self.stage(full, tap), "worker-exit")
+        self.assertIsNone(self.stage(full, tap + "AyaoriProof: EDITOR_EXIT=0\nAyaoriProof: TEST_OK\n"))
+
+
+if __name__ == "__main__":
+    unittest.main()
