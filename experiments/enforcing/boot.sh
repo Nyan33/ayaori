@@ -26,6 +26,8 @@ unzip -qo emu.zip -d "$ANDROID_HOME"
 rm emu.zip
 sudo apt-get update -qq
 sudo apt-get install -y --no-install-recommends adb libpcre2-16-0 libpulse0 libnss3 libxkbcommon0
+mkdir -p "$ANDROID_HOME/platform-tools" "$ANDROID_HOME/platforms"
+ln -s "$(command -v adb)" "$ANDROID_HOME/platform-tools/adb"
 # No repository or Actions credentials are supplied to the emulator process.
 get sys-img/android/arm64-v8a-33_r02.zip 69883e92b77f8705af135ee86e1d87589f8f113e "$ANDROID_HOME/$img"
 export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
@@ -44,7 +46,7 @@ hw.keyboard=yes
 hw.gpu.enabled=yes
 hw.gpu.mode=swiftshader_indirect
 disk.dataPartition.size=3G
-image.sysdir.1=$img/arm64-v8a/
+image.sysdir.1=$ANDROID_HOME/$img/arm64-v8a/
 tag.id=default
 tag.display=Default
 target=android-33
