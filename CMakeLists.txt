@@ -25,3 +25,10 @@ if(WIN32)
         target_link_options(automation_test PRIVATE -static)
     endif()
 endif()
+
+# The cross-platform studio is opt-in. The core/tests and Win32 reference
+# continue to configure without a Qt SDK.
+option(AYAORI_DESKTOP "Build the Qt 6 studio workspace" OFF)
+if(AYAORI_DESKTOP)
+    add_subdirectory(desktop)
+endif()

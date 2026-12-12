@@ -1,0 +1,336 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "window.hpp"
+#include <QApplication>
+#include <QCloseEvent>
+#include <QFileDialog>
+#include <QKeyEvent>
+#include <QMessageBox>
+#include <QShortcut>
+#include <QSignalBlocker>
+#include <algorithm>
+#include <cmath>
+
+namespace ui {
+std::filesystem::path pathOf(const QString& path) {
+#ifdef _WIN32
+    return std::filesystem::path(path.toStdWString());
+#else
+    return std::filesystem::path(path.toUtf8().constData());
+#endif
+}
+namespace {
+struct Peak final:Pane {
+    using Pane::Pane;
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);int x=26;
+        glyph(p,G::Sound,QRectF(1,height()/2-9,18,18),dim);
+        auto r=QRect(x,height()/2-7,width()-x-2,14);
+        p.fillRect(r,seam);
+        int n=(r.width()-4)/5;
+        auto db=w.level?20*std::log10(w.level*.0001):-60.;
+        int count=int(n*std::clamp((db+54.)/54.,0.,1.));
+        for(int i=0;i<n;++i)for(int y:{-4,1})
+            p.fillRect(x+2+i*5,height()/2+y,4,3,i<count?(i>=n-1?red:i>=n-4?amber:sea):grid);
+    }
+};
+}
+Window::Window(bool test):testing(test),sound(test) {
+    setMinimumSize(820,520);
+    auto top=column(this);
+    buildTransport(top);
+    body=new QSplitter(Qt::Horizontal);
+    body->setHandleWidth(3);
+    body->setChildrenCollapsible(false);
+    top->addWidget(body,1);
+    workspace=new QWidget;
+    body->addWidget(workspace);
+    auto stack=column(workspace);
+    split=new QSplitter(Qt::Vertical);split->setHandleWidth(5);split->setChildrenCollapsible(false);
+    stack->addWidget(split,1);
+    arrange=new Arrangement(*this);arrange->setObjectName("arrangement");arrange->setMinimumHeight(155);
+    arrange->setAccessibleName("Arrangement: select a clip, double-click for piano roll");
+    split->addWidget(arrange);
+    rollBox=new QWidget;auto bottom=column(rollBox);buildTools(bottom);
+    roll=new Roll(*this);roll->setObjectName("roll");roll->setMinimumHeight(240);
+    roll->setAccessibleName("Piano roll");roll->setMouseTracking(true);
+    bottom->addWidget(roll,1);
+    split->addWidget(rollBox);
+    split->setSizes({226,620});
+    lanes=new Lanes(*this);lanes->setObjectName("automation");lanes->setAccessibleName("Automation clips");
+    stack->addWidget(lanes,1);
+    mixer=new Mixer(*this);mixer->setObjectName("mixer");
+    stack->addWidget(mixer,1);
+    status=label(top,"",dim,11);
+    status->setFixedHeight(21);status->setIndent(11);
+    status->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
+    status->setStyleSheet("background:#191c20");
+    connect(&pulse,&QTimer::timeout,this,[this]{sound.collect();refresh();});
+    pulse.start(33);
+    load(demo());
+    changeView(View::Arrange);
+}
+void Window::buildMenus() {
+    menus=new QMenuBar;menus->setNativeMenuBar(false);
+    transport->addWidget(menus);menus->setSizePolicy(QSizePolicy::Maximum,QSizePolicy::Preferred);
+    fileMenu=menus->addMenu("&File");
+    fileMenu->addAction("&New project",QKeySequence::New,this,[this]{if(discard())load(Song{});});
+    fileMenu->addAction("&Open…",QKeySequence::Open,this,[this]{openFile();});
+    fileMenu->addAction("Open demo",this,[this]{if(discard())load(demo());});
+    fileMenu->addSeparator();
+    fileMenu->addAction("&Save",QKeySequence::Save,this,[this]{save();});
+    fileMenu->addAction("Save &as…",QKeySequence::SaveAs,this,[this]{save(true);});
+    fileMenu->addSeparator();
+    fileMenu->addAction("&Export WAV…",QKeySequence("Ctrl+Shift+R"),this,[this]{exportFile();});
+    fileMenu->addSeparator();
+    fileMenu->addAction("Quit",QKeySequence("Ctrl+Q"),this,[this]{close();});
+    editMenu=menus->addMenu("&Edit");
+    undoAction=editMenu->addAction("&Undo",QKeySequence::Undo,this,[this]{undo();});
+    redoAction=editMenu->addAction("&Redo",this,[this]{undo(true);});
+    redoAction->setShortcuts({QKeySequence("Ctrl+Y"),QKeySequence("Ctrl+Shift+Z")});
+    editMenu->addSeparator();
+    editMenu->addAction("Duplicate clip into other slot",QKeySequence("Ctrl+D"),this,[this]{duplicate();});
+    editMenu->addAction("Delete selected note",QKeySequence::Delete,this,[this]{
+        if(roll->isVisible())roll->removeSelected();
+    });
+    viewMenu=menus->addMenu("&View");
+    QString names[]={"Arrangement","Piano roll","Automation","Mixer"};
+    for(int i=0;i<4;i++)viewMenu->addAction(names[i],QKeySequence(Qt::Key_F6+i),this,[this,i]{
+        changeView(mode==View(i)?View::Arrange:View(i));
+    });
+    projectMenu=menus->addMenu("&Project");
+    projectMenu->addAction("Tempo automation…",this,[this]{automation(Tempo);});
+    projectMenu->addAction("Gain automation…",this,[this]{automation({Param::Gain,track+1});});
+    projectMenu->addAction("Mute automation…",this,[this]{automation({Param::Mute,track+1});});
+    for(auto key:{Qt::Key_Space,Qt::Key_Home,Qt::Key_Escape}){
+        auto s=new QShortcut(QKeySequence(key),this);
+        connect(s,&QShortcut::activated,this,[this,key]{
+            if(key==Qt::Key_Escape)changeView(View::Arrange);
+            if(key==Qt::Key_Home)seek(0);
+            if(key==Qt::Key_Space)togglePlay();
+        });
+    }
+}
+void Window::buildTransport(QBoxLayout* box){
+    transport=row(bar(box,50),5);
+    buildMenus();
+    gap(transport,6);
+    undoButton=button(transport,G::Undo,"Undo\tCtrl+Z",[this]{undo();},31);
+    redoButton=button(transport,G::Redo,"Redo\tCtrl+Y",[this]{undo(true);},31);
+    gap(transport);
+    auto home=button(transport,G::Home,"Go to start\tHome",[this]{seek(0);},39,true);
+    auto halt=button(transport,G::Stop,"Stop and return to start",[this]{stop();},39,true);
+    play=button(transport,G::Play,"Play / pause\tSpace",[this]{togglePlay();},42,true);
+    play->setCheckable(true);play->setObjectName("play");
+    loop=button(transport,G::Loop,"Loop song",[this]{sound.loop(loop->isChecked());},39,true);
+    loop->setCheckable(true);loop->setChecked(true);halt->setObjectName("stop");home->setObjectName("start");
+    transport->addSpacing(12);
+    auto display=new QWidget;display->setObjectName("timeDisplay");
+    display->setStyleSheet("#timeDisplay{background:#191c20; border-radius:4px; border:1px solid #111419;}");
+    display->setFixedHeight(34);auto d=row(display,0,12);d->addSpacing(0);
+    time=label(d,"00.00.00",ink,17,true,true);time->setMinimumWidth(90);
+    elapsed=label(d,"00:00.000",dim,13,false,true);elapsed->setMinimumWidth(72);
+    d->addSpacing(0);transport->addWidget(display);
+    transport->addSpacing(10);
+    tempo=new QSpinBox;tempo->setRange(60,200);tempo->setSuffix(" BPM");
+    tempo->setFont(type(13,true,true));tempo->setFixedWidth(100);
+    tempo->setAccessibleName("Tempo");tempo->setToolTip("Song tempo • Right-click for automation");
+    tempo->setKeyboardTracking(false);tempo->setObjectName("tempo");
+    transport->addWidget(tempo);
+    connect(tempo,&QSpinBox::valueChanged,this,[this](int value){
+        if(!song.find(Tempo))edit([&]{song.bpm=value;});
+    });
+    automationMenu(tempo,Tempo);
+    transport->addStretch(1);
+    gap(transport,6);
+    const G icons[]={G::Arrange,G::Piano,G::Automation,G::Mixer};
+    for(int i=0;i<4;i++){
+        auto a=viewMenu->actions().at(i);
+        auto b=button(transport,icons[i],a->text()+"\t"+a->shortcut().toString(),[a]{a->trigger();},39);
+        b->setObjectName("view"+QString::number(i));b->setCheckable(true);
+        views[i]=b;
+    }
+    transport->addStretch(1);
+    peakDisplay=new Peak(*this);peakDisplay->setMinimumWidth(84);peakDisplay->setMaximumWidth(228);
+    peakDisplay->setToolTip("Output peak • last audio block group");transport->addWidget(peakDisplay,2);
+}
+void Window::buildTools(QBoxLayout* box){
+    tools=row(bar(box,42),4);tools->addSpacing(5);
+    clips=new QComboBox;clips->setAccessibleName("Edit clip");clips->setObjectName("clips");
+    for(int t=0;t<3;++t)for(int s=0;s<2;++s)clips->addItem(clipName(t,s));
+    clips->setFixedWidth(113);tools->addWidget(clips);
+    connect(clips,&QComboBox::activated,this,[this](int i){select(i/2,i%2);});
+    gap(tools);
+    copy=button(tools,G::Copy,"Duplicate clip\tCtrl+D",[this]{duplicate();});
+    gap(tools);
+    pencil=button(tools,G::Draw,"Draw notes",[this]{roll->erase=false;sync();});
+    rubber=button(tools,G::Erase,"Erase notes",[this]{roll->erase=true;sync();});
+    pencil->setCheckable(true);rubber->setCheckable(true);
+    gap(tools);
+    auto snap=new QComboBox;snap->setAccessibleName("Snap interval");
+    snap->setToolTip("Snap new notes to grid");snap->addItems({"1/16","1/8","1/4","1/2"});
+    tools->addWidget(snap);
+    connect(snap,&QComboBox::activated,this,[this](int i){roll->step=1<<i;roll->update();});
+    ghost=button(tools,G::Ghost,"Ghost notes from other tracks",[this]{roll->ghost=ghost->isChecked();roll->update();});
+    ghost->setCheckable(true);ghost->setChecked(true);
+    tools->addStretch(1);values=label(tools,"",dim,12,false,true);
+    values->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+    tools->setStretch(tools->indexOf(values),4);values->setAlignment(Qt::AlignRight|Qt::AlignVCenter);
+    gap(tools);
+    expand=button(tools,G::Maximize,"Expand / collapse piano roll\tF7",[this]{
+        changeView(mode==View::Piano?View::Arrange:View::Piano);
+    });
+    expand->setObjectName("expand");
+}
+void Window::resizeEvent(QResizeEvent*) {
+    compact=width()<1090;
+    elapsed->setVisible(!compact);
+    peakDisplay->setVisible(!compact);
+    undoButton->setVisible(width()>=960);
+    redoButton->setVisible(width()>=960);
+}
+void Window::changeView(View v) {
+    mode=v;
+    split->setVisible(v==View::Arrange||v==View::Piano);
+    arrange->setVisible(v==View::Arrange);
+    lanes->setVisible(v==View::Automation);
+    mixer->setVisible(v==View::Mixer);
+    for(int i=0;i<4;i++)views[i]->setChecked(v==View(i));
+    expand->symbol=v==View::Piano?G::Collapse:G::Maximize;expand->update();
+    const QString hints[]={
+        "Double-click clip    Expand piano roll        •        Right-click note    Erase        •        Drag ruler    Seek",
+        "F7    Split view        •        Scroll    Change octave        •        Del    Delete note",
+        "Click + to create an automation clip        •        Double-click a clip to edit points",
+        "Right-click gain or mute for automation        •        F9    Return to arrangement"
+    };
+    status->setText(hints[int(v)]);sync();setFocus();
+}
+void Window::select(int t,int s) {
+    track=t;slot=s;roll->selected=-1;sync();
+}
+void Window::stop(){sound.stop();level=0;refresh();}
+void Window::togglePlay() {
+    if(sound.playing())sound.pause();
+    else {
+        if(tick()>=SongTicks)seek(0);
+        if(!sound.start())status->setText("No compatible 48 kHz stereo output. Editing and offline export are available.");
+    }
+    refresh();
+}
+void Window::preview(int pitch,int velocity) {
+    if(!sound.audition(track,pitch,velocity))
+        status->setText("No compatible 48 kHz stereo output for preview.");
+}
+void Window::refresh() {
+    int t=tick(),ms=sound.position()/48;
+    auto z=[](int n,int size=2){return QString::number(n).rightJustified(size,'0');};
+    time->setText(z(t/(4*PPQ)+1)+"."+z((t/PPQ)%4+1)+"."+z(t%PPQ/Step+1));
+    elapsed->setText(z(ms/60000)+":"+z(ms/1000%60)+"."+z(ms%1000,3));
+    play->symbol=sound.playing()?G::Pause:G::Play;
+    play->setChecked(sound.playing());
+    if(auto a=song.find(Tempo)){
+        QSignalBlocker b(tempo);
+        tempo->setValue(int(std::lround(a->at(t))));
+    }
+    const auto old=level;
+    level=std::max(sound.getPeak(),int(level*.9));
+    if(old!=level)peakDisplay->update();
+    if(arrange->isVisible())arrange->update();
+    if(roll->isVisible())roll->update();
+    if(lanes->isVisible())lanes->update();
+    if(mixer->isVisible())mixer->sync();
+}
+void Window::sync(){
+    setWindowTitle((file.isEmpty()?QString("Untitled"):QFileInfo(file).fileName())+
+                   (saved==song?"":" *")+"  ·  Ayaori");
+    undoAction->setEnabled(history.canUndo());undoButton->setEnabled(history.canUndo());
+    redoAction->setEnabled(history.canRedo());redoButton->setEnabled(history.canRedo());
+    QSignalBlocker b(tempo);
+    tempo->setReadOnly(song.find(Tempo)!=nullptr);
+    tempo->setValue(song.value(Tempo,tick()));
+    tempo->setStyleSheet(song.find(Tempo)?"color:#ffb85a":"");
+    clips->setCurrentIndex(track*2+slot);
+    pencil->setChecked(!roll->erase);rubber->setChecked(roll->erase);
+    copy->setToolTip("Replace "+clipName(track,1-slot)+" with a copy of "+clipName(track,slot)+" (Ctrl+D)");
+    auto& notes=clip().notes;
+    auto it=std::find_if(notes.begin(),notes.end(),[this](auto n){return n.id==roll->selected;});
+    if(it==notes.end())roll->selected=-1;
+    values->setText((it!=notes.end()?noteName(it->pitch)+"    ":QString())+
+        QString("Length  %1/16     Velocity  %2").arg(it!=notes.end()?it->length/Step:roll->length).arg(it!=notes.end()?it->velocity:roll->velocity));
+    refresh();
+}
+void Window::publish(bool keepTime){
+    int t=keepTime?tick():0;
+    auto plan=compile(song);
+    clock=plan.clock;
+    sound.publish(std::move(plan));
+    if(!keepTime || sound.position()!=clock.frame(t))sound.seek(clock.frame(t));
+    sync();
+}
+bool Window::commit(const Song& before) {
+    bool changed=before!=song;
+    if(!history.commit(before)){
+        if(changed)status->setText("Edit cancelled: clip or polyphony limit reached.");
+        sync();return false;
+    }
+    publish();return true;
+}
+void Window::edit(const std::function<void()>& operation){
+    Song before=song;operation();commit(before);
+}
+void Window::undo(bool redo){
+    if(redo?history.redo():history.undo())publish();
+}
+void Window::duplicate(){
+    if(!clip().notes.empty()||!song.tracks[track].clips[1-slot].notes.empty()){
+        edit([this]{song.duplicate(track,slot);});
+        select(track,1-slot);
+    }
+}
+void Window::mute(int t) {
+    Target target{Param::Mute,t+1};
+    if(song.find(target)){automation(target);return;}
+    edit([&]{auto& m=song.tracks[t].mute;m=!m;});
+}
+void Window::error(const QString& s){
+    status->setText(s);
+    if(!testing)QMessageBox::warning(this,"Project",s);
+}
+bool Window::save(bool choose) {
+    QString out=file;
+    if(choose||out.isEmpty()){
+        out=QFileDialog::getSaveFileName(this,"Save project",file,"Ayaori projects (*.ayaori)");
+        if(out.isEmpty())return false;
+        if(!out.endsWith(".ayaori",Qt::CaseInsensitive))out+=".ayaori";
+    }
+    return saveAs(out);
+}
+bool Window::saveAs(const QString& path) {
+    try{saveSong(song,pathOf(path));}
+    catch(const std::exception& e){error(QString::fromUtf8(e.what()));return false;}
+    file=path;saved=song;sync();status->setText("Saved "+file);return true;
+}
+bool Window::discard(){
+    if(saved==song || testing)return true;
+    auto result=QMessageBox::question(this,"Unsaved project","Save changes before continuing?",
+                    QMessageBox::Save|QMessageBox::Discard|QMessageBox::Cancel);
+    return result==QMessageBox::Discard || (result==QMessageBox::Save && save());
+}
+void Window::load(Song content,QString path){
+    sound.stop();history=History{};saved=song=std::move(content);file=path;
+    roll->selected=-1;track=2;slot=0;publish(false);
+}
+void Window::openFile(QString path){
+    if(path.isEmpty())path=QFileDialog::getOpenFileName(this,"Open project",file,"Ayaori projects (*.ayaori)");
+    if(path.isEmpty()||!discard())return;
+    try{load(readSong(pathOf(path)),path);changeView(View::Arrange);}
+    catch(const std::exception& e){error(QString::fromUtf8(e.what()));}
+}
+void Window::closeEvent(QCloseEvent* e){if(discard())e->accept();else e->ignore();}
+void Window::exportFile(){
+    QString name=QFileDialog::getSaveFileName(this,"Export WAV",{},"WAVE audio (*.wav)");
+    if(name.isEmpty())return;
+    if(!name.endsWith(".wav",Qt::CaseInsensitive))name+=".wav";
+    try{writeWav(compile(song),pathOf(name));status->setText("Exported "+name);}
+    catch(const std::exception& e){error(QString::fromUtf8(e.what()));}
+}
+}

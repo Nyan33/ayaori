@@ -1,0 +1,11 @@
+find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Multimedia)
+add_executable(AyaoriStudio WIN32
+    main.cpp window.cpp controls.cpp arrangement.cpp roll.cpp lanes.cpp mixer.cpp sound.cpp smoke.cpp)
+target_include_directories(AyaoriStudio PRIVATE ..)
+target_link_libraries(AyaoriStudio PRIVATE ayaori_core Qt6::Widgets Qt6::Multimedia)
+target_compile_definitions(AyaoriStudio PRIVATE NOMINMAX)
+if(MSVC)
+    target_compile_options(AyaoriStudio PRIVATE /utf-8 /permissive-)
+endif()
+add_test(NAME desktop_workflow COMMAND AyaoriStudio --smoke "${CMAKE_CURRENT_BINARY_DIR}/proof")
+set_tests_properties(desktop_workflow PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)

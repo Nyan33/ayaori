@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "sound.hpp"
+#include <QMediaDevices>
+#include <QAudioDevice>
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+namespace ui {
+using namespace ayaori;
+Sound::Sound(bool test):testing(test){open(QIODevice::ReadOnly|QIODevice::Unbuffered);}
+Sound::~Sound(){if(sink)sink->stop();sink.reset();close();}
+bool Sound::openOutput(){
+    if(testing)return true;
+    if(sink && sink->state()!=QAudio::StoppedState)return true;
+    if(sink){sink->stop();sink.reset();}
+    auto device=QMediaDevices::defaultAudioOutput();
+    if(device.isNull())return false;
+    QAudioFormat f;
+    f.setSampleRate(Rate);f.setChannelCount(2);f.setSampleFormat(QAudioFormat::Int16);
+    if(!device.isFormatSupported(f))f.setSampleFormat(QAudioFormat::Float);
+    if(!device.isFormatSupported(f))return false;
+    floating=f.sampleFormat()==QAudioFormat::Float;
+    sink=std::make_unique<QAudioSink>(device,f);
+    sink->setBufferSize(f.bytesForFrames(1024));
+    sink->start(this);
+    if(sink->state()==QAudio::StoppedState){sink.reset();return false;}
+    return true;
+}
+bool Sound::start(){if(!openOutput())return false;running.store(true);return true;}
+bool Sound::audition(int track,int pitch,int velocity){
+    if(!openOutput())return false;
+    note.store((track<<16)|(pitch<<8)|velocity);return true;
+}
+void Sound::pull(float* out,int frames) noexcept {
+    const auto* plan=plans.acquire();
+    int pos=seekTo.exchange(-1);
+    if(pos<0) pos=cursor.load();
+    if(plan && running.load()){
+        bool looping=repeat.load();
+        render(*plan,pos,frames,out,looping);
+        pos+=frames;
+        if(pos>=plan->frames){
+            if(looping)pos%=plan->frames;
+            else{pos=plan->frames;running.store(false);}
+        }
+    } else std::fill_n(out,2*frames,0.f);
+    cursor.store(pos);
+    if(auto cmd=note.exchange(-1);cmd!=-1){voice=cmd;age=0;}
+    if(voice>=0){
+        ayaori::audition(voice>>16,(voice>>8)&255,voice&255,age,frames,out);
+        if((age+=frames)>=Rate/5)voice=-1;
+    }
+    float top=0.f;
+    for(int i=0;i<frames*2;++i)top=std::max(top,std::abs(out[i]));
+    int value=int(std::min(top,2.f)*10000);
+    if(value>peak.load())peak.store(value);
+}
+qint64 Sound::readData(char* bytes,qint64 count) {
+    constexpr int block=512;
+    float stereo[block*2];
+    int16_t pcm[block*2];
+    int width=floating ? 8 : 4;
+    qint64 written=0;
+    while(count>=width){
+        int n=int(std::min<qint64>(count/width,block));
+        pull(stereo,n);
+        if(floating)std::memcpy(bytes,stereo,n*width);
+        else{
+            for(int i=0;i<n*2;++i)pcm[i]=quantize(stereo[i]);
+            std::memcpy(bytes,pcm,n*width);
+        }
+        written+=n*width;bytes+=n*width;count-=n*width;
+    }
+    return written;
+}
+}

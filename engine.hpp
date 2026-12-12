@@ -41,6 +41,8 @@ Song demo();
 struct History {
     Song song;
     bool commit(const Song& before);
+    bool canUndo() const{return !past.empty();}
+    bool canRedo() const{return !future.empty();}
     bool undo();
     bool redo();
 private:
