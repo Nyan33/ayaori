@@ -75,6 +75,21 @@ def verify(editor, launch):
             "android_device_type": int(stop[3]), "pcm_sha256": stop[4]}
 
 
+def verify_contact(editor,launch):
+    def frame(side):
+        return one(launch,rf"AyaoriProof: FRAME_{side} x=(\d+) y=(\d+)$")
+    before,after=frame("BEFORE"),frame("AFTER")
+    touch=one(launch,r"AyaoriProof: TAP_CONTACT screenX=(\d+) screenY=(\d+) x=(\d+) y=(\d+)$")
+    sent=one(launch,r"AyaoriProof: TAP_SENT x=(\d+) y=(\d+)$")
+    target=one(editor,r"^EDITOR_READY .* desktopX=(\d+) desktopY=(\d+) ")
+    require(before.start()<touch.start()<after.start() and touch.start()<sent.start()
+            and before.groups()==after.groups()==touch.groups()[:2]
+            and sent.groups()==touch.groups()[2:]
+            and all(abs(int(sent[i])-int(target[i]))<=1 for i in [1,2]),
+            "input did not land on the displayed control")
+    return dict(android_tap=list(map(int,before.groups())),x11_tap=list(map(int,sent.groups())))
+
+
 def verify_recall(editor,launch,profile_text,report):
     profile="DEXED_LIVE" if "mono_id" in report else "SYNTH_LIVE"
     require(profile_text.strip()==profile,"profile mismatch")
@@ -113,6 +128,7 @@ def main():
         launch=read(folder,"launch.log")
         editor=read(folder,"editor.log")
         require(gates["fresh_state"],"missing fresh instance state proof")
+        report.update(verify_contact(editor,launch))
         report.update(verify_recall(editor,launch,read(folder,"profile.txt"),report))
     elif args.monitor:
         raise ValueError("device verdict requires signed profile and fresh state")

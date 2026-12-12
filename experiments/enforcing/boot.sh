@@ -89,7 +89,10 @@ cleanup() {
     audio_cleanup
 }
 trap cleanup EXIT
+# The job reserves 75 minutes for boot, install and replay. Stop early
+# enough to collect diagnostics and close the VM even on a stalled boot.
 for n in $(seq 1 270); do
+    (( SECONDS < 1500 )) || { echo "Android boot budget exhausted"; exit 1; }
     kill -0 "$pid" || exit 1
     # The emulator launcher can outlive a failed QEMU child.
     if grep -Eq '^qemu-system-aarch64(-headless)?: .*(requires KVM|failed to initialize|invalid accelerator|unable to find CPU|[Uu]nsupported machine type|Property .* not found)|^FATAL[[:space:]]+\||Kernel panic - not syncing' emulator.log; then
@@ -110,13 +113,20 @@ done
 test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
 test "$(adb shell getprop ro.product.cpu.abi | tr -d '\r')" = arm64-v8a
 test "$(adb shell getenforce | tr -d '\r')" = Enforcing
+echo "Android boot completed at VM $SECONDS s" | tee -a evidence/readiness.log
+bounded_replay() {
+    local remaining=$((4200-SECONDS))
+    if (( remaining <= 0 )); then echo 'VM replay budget exhausted'; return 1; fi
+    echo "Replay budget $remaining s" | tee -a evidence/readiness.log
+    timeout -k 15 "$remaining" bash experiments/enforcing/replay.sh
+}
 if [[ ${GUI_ONLY:-false} == true ]]; then
-    bash experiments/enforcing/replay.sh
+    bounded_replay
     exit 0
 fi
 audio_begin
 replay_status=0
-bash experiments/enforcing/replay.sh || replay_status=$?
+bounded_replay || replay_status=$?
 monitor_status=0
 audio_end || monitor_status=$?
 echo "stream status=$replay_status, output monitor status=$monitor_status"

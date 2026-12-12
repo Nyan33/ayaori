@@ -38,6 +38,24 @@ final class XwdTest {
             int x=screen==Xwd.SYNTH?36:286,y=screen==Xwd.SYNTH?355:551;
             for(int[] size:new int[][]{{480,800},{800,480},{1080,2214},{1920,1080}}) {
                 Xwd.Viewport viewport=screen.new Viewport(size[0],size[1]);
+                Xwd.Contact touch=screen.new Contact();
+                int sx=viewport.viewX(x),sy=viewport.viewY(y),w=size[0],h=size[1];
+                require(touch.release(1,sx,sy,w,h)==null);
+                require(!touch.begin(1,viewport.left-.1f,sy,w,h,8));
+                require(touch.begin(1,sx,sy,w,h,8));
+                require(touch.move(1,sx+3,sy+4,w,h));
+                int[] point=touch.release(1,sx,sy,w,h);
+                require(point!=null && Math.abs(point[0]-x)<=1 && Math.abs(point[1]-y)<=1);
+                require(touch.release(1,sx,sy,w,h)==null);
+                for(int reason=0;reason<5;reason++) {
+                    require(touch.begin(2,sx,sy,w,h,8));
+                    if(reason==0) touch.cancel();
+                    if(reason==1) require(!touch.move(3,sx,sy,w,h));
+                    if(reason==2) require(!touch.move(2,sx,sy,h,w));
+                    if(reason==3) require(!touch.move(2,sx+12,sy,w,h));
+                    if(reason==4) require(!touch.move(2,sx,Float.NaN,w,h));
+                    require(touch.release(2,sx,sy,w,h)==null);
+                }
                 require(Math.abs(viewport.desktopX(viewport.viewX(x))-x)<=1);
                 require(Math.abs(viewport.desktopY(viewport.viewY(y))-y)<=1);
                 require(viewport.desktopX(viewport.left-.1f)<0);

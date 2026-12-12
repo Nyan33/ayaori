@@ -53,6 +53,20 @@ The app shows unpacking and startup status until an actual X11 frame is
 available. Build a fresh app for a different test, and start with empty
 app data every time. The combined APK is not a distributable product.
 
+A boot property can survive an Android framework restart. Before the
+large transfer the replay waits for the current system_server to report
+user 0 in RUNNING_UNLOCKED and list packages consistently for at least
+45 seconds. It checks again after transfer. A lost installation response
+is retried at most once and only after confirming absence and service
+failure. The 25-minute boot and 70-minute overall VM budgets are upper
+bounds under TCG, not measurements on a phone. No service is disabled.
+
+The one-click lab checks a complete contact, including the original
+pointer, unchanged viewport and movement within Android touch slop.
+A pinch, drag, relayout or cancellation cannot turn into a trailing tap.
+The integrated test cross-checks the screen coordinate, the contact,
+the X11 click and the plug-in control position.
+
 ## Interpreting a failed GUI run
 
 Run python3 experiments/live/gui_status.py path/to/unpacked/live-evidence

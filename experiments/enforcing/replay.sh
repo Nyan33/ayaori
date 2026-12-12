@@ -13,49 +13,23 @@ capture_system() {
     timeout -k 5 45 adb logcat -d -b system -b events -b crash -t 800 \
         > "evidence/system-$1.log" 2>&1 || true
 }
-pm_snapshot() {
-    # Never infer absence from an empty or failed query. Require a live
-    # PackageManager listing the OS itself, with one stable system_server.
-    timeout -k 5 30 adb shell '
-        p=$(pidof system_server) || exit 1
-        [ "$(getprop sys.boot_completed)" = 1 ] || exit 1
-        apps=$(pm list packages --user 0) || exit 1
-        echo "$apps" | grep -Fxq package:android || exit 1
-        [ "$p" = "$(pidof system_server)" ] || exit 1
-        if echo "$apps" | grep -Fxq package:dev.ayaoriqa; then
-            echo "$p installed"
-        else
-            echo "$p absent"
-        fi
-    ' | tr -d '\r'
-}
-wait_pm() {
-    local last='' sample='' deadline=$((SECONDS + 240))
-    while (( SECONDS < deadline )); do
-        if sample=$(pm_snapshot) && [[ $sample =~ ^[0-9]+\ (installed|absent)$ ]]; then
-            echo "PackageManager snapshot: $sample" | tee -a evidence/readiness.log
-            if [[ "$sample" = "$last" ]]; then
-                read -r pm_pid pm_state <<< "$sample"
-                return 0
-            fi
-            last=$sample
-        else
-            last=''
-        fi
-        sleep 8
-    done
-    capture_system readiness
-    return 1
-}
+source experiments/enforcing/ready.sh
 check_user
-# Stage once over ADB, separate from the Binder installation request.
-staged=/data/local/tmp/ayaori-proof.apk
-timeout -k 10 600 adb push test.apk "$staged"
+# Let services settle before the large file transfer, not only before
+# the Binder request. A restarted system_server must prove readiness again.
 wait_pm
 test "$pm_state" = absent
+staged=/data/local/tmp/ayaori-proof.apk
+timeout -k 10 300 adb push test.apk "$staged"
+if ! current=$(pm_snapshot) || [[ $current != "$pm_pid absent" ]]; then
+    capture_system preinstall
+    wait_pm
+    test "$pm_state" = absent
+fi
 for attempt in 1 2; do
     check_user
     previous_pid=$pm_pid
+    echo "Install attempt=$attempt pid=$pm_pid at replay $SECONDS s" | tee -a evidence/readiness.log
     log="evidence/install-$attempt.log"
     if timeout -k 10 600 adb shell pm install "$staged" > "$log" 2>&1 &&
         grep -Eq '^Success[[:space:]]*$' "$log"; then
@@ -71,11 +45,12 @@ for attempt in 1 2; do
         break
     fi
     test "$attempt" = 1
-    if [[ $previous_pid = "$pm_pid" ]] && ! grep -Eq "Can't find service: package|DeadObjectException" "$log"; then
+    if [[ $previous_pid = "$pm_pid" ]] && ! grep -Eq "Can't find service: package|DeadObjectException|PackageManagerInternal\.freeStorage" "$log"; then
         exit 1
     fi
-    echo 'Retry once after confirmed service loss and verified package absence.'
+    echo 'Retry once after confirmed service failure, readiness and verified package absence.'
 done
+echo "Package installed at replay $SECONDS s" | tee -a evidence/readiness.log
 check_user
 adb shell dumpsys package dev.ayaoriqa | grep -E 'userId=|targetSdk=|versionCode=' | tee evidence/package.log
 grep -F 'targetSdk=35' evidence/package.log
@@ -99,6 +74,7 @@ trap stop_observer EXIT
 adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER \
     -n dev.ayaoriqa/.Proof | tee evidence/start.log
 grep -F 'Status: ok' evidence/start.log
+echo "Launcher open at replay $SECONDS s" | tee -a evidence/readiness.log
 tapped=0
 captured=0
 progress=0

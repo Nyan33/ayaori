@@ -37,6 +37,47 @@ final class Xwd {
         int viewY(int y) { return Math.min(height-1,Math.round(top+y*scale)); }
     }
 
+    // A single, continuous tap in one viewport. Never turn the end of
+    // a drag, pinch, cancellation or relayout into a new click.
+    final class Contact {
+        private Viewport viewport;
+        private int pointer;
+        private float startX,startY,slopSquared;
+
+        void cancel() { viewport=null; }
+
+        boolean begin(int id,float x,float y,int width,int height,int slop) {
+            cancel();
+            if(width<=0 || height<=0 || id<0 || slop<0) return false;
+            Viewport v=new Viewport(width,height);
+            if(v.desktopX(x)<0 || v.desktopY(y)<0) return false;
+            viewport=v;
+            pointer=id;
+            startX=x;
+            startY=y;
+            slopSquared=(float)slop*slop;
+            return true;
+        }
+
+        boolean move(int id,float x,float y,int width,int height) {
+            if(viewport==null) return false;
+            float dx=x-startX,dy=y-startY;
+            if(id!=pointer || width!=viewport.width || height!=viewport.height ||
+                    !(dx*dx+dy*dy<=slopSquared) || viewport.desktopX(x)<0 || viewport.desktopY(y)<0) {
+                cancel();
+                return false;
+            }
+            return true;
+        }
+
+        int[] release(int id,float x,float y,int width,int height) {
+            if(!move(id,x,y,width,height)) return null;
+            int[] pt={viewport.desktopX(x),viewport.desktopY(y)};
+            cancel();
+            return pt;
+        }
+    }
+
     // XWD file header is big endian; Xvfb's 24-bit TrueColor pixels are
     // stored in 32-bit little-endian words on the ARM64 guest.
     int[] decode(byte[] bytes) throws IOException {

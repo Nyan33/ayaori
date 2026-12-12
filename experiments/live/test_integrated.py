@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Synthetic trace checks only, not a substitute for Android."""
 import unittest
-from check_integrated import verify, verify_recall
+from check_integrated import verify, verify_recall, verify_contact
 
 EDITOR = """EDITOR_READY name=Note Expression Synth width=380
 IAudioProcessor ready, realtime F32 stereo 48000 Hz, 256 frames
@@ -47,6 +47,20 @@ class Traces(unittest.TestCase):
         for old,new in (("gain=3","gain=4"),("peak=25824","peak=32767"),("mono=1","bypass=1")):
             with self.assertRaises(ValueError):
                 verify(editor,launch.replace(old,new))
+
+    def test_rounded_touch_from_same_frame(self):
+        editor="EDITOR_READY name=Dexed desktopX=286 desktopY=551 initial=0\n"
+        launch=("AyaoriProof: FRAME_BEFORE x=134 y=512\n"
+                "AyaoriProof: TAP_CONTACT screenX=134 screenY=512 x=285 y=552\n"
+                "AyaoriProof: TAP_SENT x=285 y=552\n"
+                "AyaoriProof: FRAME_AFTER x=134 y=512\n")
+        self.assertEqual(verify_contact(editor,launch)["x11_tap"],[285,552])
+        for old,new in (("x=285","x=284"),("screenY=512","screenY=513"),
+                        ("TAP_SENT x=285","TAP_SENT x=286"),("AFTER x=134","AFTER x=135")):
+            with self.assertRaises(ValueError):
+                verify_contact(editor,launch.replace(old,new))
+        with self.assertRaises(ValueError):
+            verify_contact(editor,launch+launch.splitlines()[1])
 
     def test_new_instance(self):
         for profile,target,metadata in (("SYNTH_LIVE",5,{}), ("DEXED_LIVE",1823063846,{"mono_id":1823063846})):

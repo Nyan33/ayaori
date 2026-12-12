@@ -16,6 +16,7 @@ jobs:
           persist-credentials: false
       - name: Regression-test Android GUI failure classification
         run: |
+          bash experiments/enforcing/tests/ReadinessTest.sh
           python3 -B experiments/enforcing/test_launch_profile.py
           python3 -B experiments/live/test_chord.py
           python3 -B experiments/live/test_gui_status.py

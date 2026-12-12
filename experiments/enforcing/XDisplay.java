@@ -57,17 +57,32 @@ final class XDisplay {
         message.setPadding(pad,pad,pad,pad);
         root.addView(message);
         a.setContentView(root);
+        Xwd.Contact contact=surface.new Contact();
+        int slop=android.view.ViewConfiguration.get(a).getScaledTouchSlop();
         view.setOnTouchListener((v,e)->{
-            if (!acceptsTap) return false;
-            if (e.getActionMasked()==MotionEvent.ACTION_UP) {
-                if(v.getWidth()<=0 || v.getHeight()<=0 || e.getPointerCount()!=1) return false;
-                Xwd.Viewport bounds=surface.new Viewport(v.getWidth(),v.getHeight());
-                final int x=bounds.desktopX(e.getX()),y=bounds.desktopY(e.getY());
-                if(x>=0 && x<W && y>=0 && y<H) {
-                    acceptsTap=false;
-                    new Thread(()->click(x,y)).start();
-                }
+            int action=e.getActionMasked();
+            if(!acceptsTap || e.getPointerCount()!=1 || action==MotionEvent.ACTION_CANCEL ||
+               action==MotionEvent.ACTION_POINTER_DOWN || action==MotionEvent.ACTION_POINTER_UP) {
+                contact.cancel();
+                return false;
             }
+            int id=e.getPointerId(0),width=v.getWidth(),height=v.getHeight();
+            if(action==MotionEvent.ACTION_DOWN)
+                return contact.begin(id,e.getX(),e.getY(),width,height,slop);
+            if(action!=MotionEvent.ACTION_MOVE && action!=MotionEvent.ACTION_UP) {
+                contact.cancel();
+                return false;
+            }
+            for(int i=0;i<e.getHistorySize();i++)
+                if(!contact.move(id,e.getHistoricalX(i),e.getHistoricalY(i),width,height)) return false;
+            if(action==MotionEvent.ACTION_MOVE)
+                return contact.move(id,e.getX(),e.getY(),width,height);
+            final int[] point=contact.release(id,e.getX(),e.getY(),width,height);
+            if(point==null) return false;
+            acceptsTap=false;
+            Log.i(TAG,"TAP_CONTACT screenX="+Math.round(e.getRawX())+" screenY="+Math.round(e.getRawY())+
+                    " x="+point[0]+" y="+point[1]);
+            new Thread(()->click(point[0],point[1]),"Ayaori-touch").start();
             return true;
         });
     }
