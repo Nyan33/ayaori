@@ -7,6 +7,7 @@ import android.system.Os;
 import android.util.Log;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
 import java.util.concurrent.TimeUnit;
 import java.util.zip.*;
 
@@ -24,6 +25,12 @@ public final class Proof extends Activity implements Runnable {
                 " UID="+uid+" PID="+Process.myPid()+" output="+out);
             check(uid>=10000 && uid<20000 && out!=null && root.mkdirs(),"clean app UID required");
             byte[] buf=new byte[65536];
+            HashSet<String> guestModes=new HashSet<>();
+            try(BufferedReader list=new BufferedReader(new InputStreamReader(
+                    getAssets().open("guest-modes.txt"),StandardCharsets.UTF_8))) {
+                String line;
+                while((line=list.readLine())!=null) guestModes.add(line);
+            }
             try(ZipInputStream zip=new ZipInputStream(new BufferedInputStream(getAssets().open("payload.zip")))) {
                 ZipEntry entry;
                 while((entry=zip.getNextEntry())!=null) {
@@ -31,12 +38,19 @@ public final class Proof extends Activity implements Runnable {
                     check(!name.startsWith("/") && !name.contains("../"),"bad payload path");
                     File file=new File(root,name);
                     file.getParentFile().mkdirs();
+                    boolean wineInput=guestModes.remove(name);
                     try(OutputStream target=new FileOutputStream(file)) {
+                        if(wineInput) Os.chmod(file.getPath(),0400);
                         int n;
                         while((n=zip.read(buf))!=-1) target.write(buf,0,n);
                     }
+                    // Restore only the original guest S_IXUSR flag checked by
+                    // Box64's FileExist(). These read-only x86-64 inputs are
+                    // never commands to Android. Native code stays in the APK.
+                    if(wineInput) Os.chmod(file.getPath(),0500);
                 }
             }
+            check(guestModes.isEmpty(),"missing guest input");
             File libs=new File(getApplicationInfo().nativeLibraryDir);
             File box=new File(libs,"libayaoribox.so");
             check(box.canExecute() && !box.canWrite(),"expected package-manager native executable");
