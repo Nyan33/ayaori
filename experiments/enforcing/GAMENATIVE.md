@@ -40,3 +40,8 @@ the header, size and peak and reports each full-file SHA-256 via logcat.
 The runner compares these to the pinned Windows reference files and checks
 the three sets of plug-in traces. No WAV is pulled from the emulator. No
 reference WAV or expected output digest is included in the test APK.
+
+Only the fixed test's compact diagnostic trace is relayed via logcat in
+numbered chunks. Both the trace file and WAVs stay in app-private storage,
+so a missing external storage mount cannot prevent the app from starting.
+Missing, reordered or truncated chunks fail verification.

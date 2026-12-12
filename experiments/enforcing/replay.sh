@@ -83,12 +83,25 @@ for _ in $(seq 1 660); do
     if grep -Eq 'AyaoriProof: TEST_(OK|FAILED)|AndroidRuntime: Process: dev\.ayaoriqa,' evidence/launch.log; then break; fi
     sleep 3
 done
-cat evidence/launch.log
+grep -v 'AyaoriProof: TRACE ' evidence/launch.log || true
 adb logcat -d | grep -E 'avc:.*(ayaori|box64|wine)|Fatal signal.*(box64|wine)' | tail -40 > evidence/denials.log || true
 cat evidence/denials.log
 check_user
-dest=/sdcard/Android/data/dev.ayaoriqa/files
-adb pull "$dest/app.log" evidence/app.log
+python3 - <<'PY'
+from pathlib import Path
+import base64, re
+log=Path('evidence/launch.log').read_text(errors='replace')
+chunks=re.findall(r'AyaoriProof: TRACE (\d+)/(\d+) (\S+)',log)
+data=bytearray()
+total=int(chunks[0][1]) if chunks else 0
+for offset,size,encoded in chunks:
+    if int(offset)!=len(data) or int(size)!=total:
+        raise ValueError('out-of-order or missing app trace')
+    data.extend(base64.b64decode(encoded,validate=True))
+if not total or len(data)!=total:
+    raise ValueError('incomplete app trace')
+Path('evidence/app.log').write_bytes(data)
+PY
 tail -45 evidence/app.log
 grep -F TEST_OK evidence/launch.log
 test "$(grep -c '^box PID=' evidence/app.log)" -ge 3

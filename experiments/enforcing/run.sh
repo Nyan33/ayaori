@@ -2,9 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Runs under the installed APK UID. No root, chroot or capability grants.
 set -eu
-out=$1
-uid=$2
-box=$4
+uid=$1
+box=$3
 who() {
     echo "$1 PID=$2"
     grep -E '^(Uid|CapEff):' "/proc/$2/status"
@@ -12,7 +11,7 @@ who() {
     grep -Eq "^Uid:[[:space:]]+$uid[[:space:]]+$uid[[:space:]]+$uid[[:space:]]+$uid$" "/proc/$2/status" || exit 1
     grep -Eq '^CapEff:[[:space:]]+0+$' "/proc/$2/status"
 }
-who app "$3"
+who app "$2"
 who launcher "$$"
 echo "install path=$box"
 ls -lZ "$box"

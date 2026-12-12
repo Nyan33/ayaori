@@ -5,6 +5,7 @@ import android.os.Bundle;
 import android.os.Process;
 import android.system.Os;
 import android.util.Log;
+import android.util.Base64;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -62,14 +63,25 @@ public final class Proof extends Activity implements Runnable {
         for(byte b:hash) hex.append(Integer.toHexString((b&255)|256).substring(1));
         return "WAV "+file.getName()+" frames=168000 peak="+peak+" sha256="+hex;
     }
+    // External storage may not have mounted yet. Stream only the fixed
+    // test's diagnostics, not the WAVs. Stay below logcat's line length,
+    // preserving CRLF and non-text bytes from the Windows console.
+    private static void trace(File log) throws Exception {
+        check(log.length()>0 && log.length()<=262144,"unexpected trace size");
+        byte[] raw=Files.readAllBytes(log.toPath());
+        for(int i=0;i<raw.length;i+=2048) {
+            int n=Math.min(2048,raw.length-i);
+            Log.i(TAG,"TRACE "+i+"/"+raw.length+" "+Base64.encodeToString(raw,i,n,Base64.NO_WRAP));
+        }
+    }
     public void run() {
         try {
             int uid=Process.myUid();
             File root=new File(getFilesDir(),"rootfs");
-            File out=getExternalFilesDir(null);
             Log.i(TAG,"package="+getPackageName()+" target="+getApplicationInfo().targetSdkVersion+
-                " UID="+uid+" PID="+Process.myPid()+" output="+out);
-            check(uid>=10000 && uid<20000 && out!=null && root.mkdirs(),"clean app UID required");
+                " UID="+uid+" PID="+Process.myPid());
+            check(uid>=10000 && uid<20000,"ordinary app UID required");
+            check(root.mkdirs(),"clean private root required");
             byte[] buf=new byte[65536];
             HashSet<String> guestModes=new HashSet<>();
             try(BufferedReader list=new BufferedReader(new InputStreamReader(
@@ -120,7 +132,7 @@ public final class Proof extends Activity implements Runnable {
             }
             populate(root,"x86_64-windows","system32");
             populate(root,"i386-windows","syswow64");
-            File log=new File(out,"app.log");
+            File log=new File(getFilesDir(),"app.log");
             // The test harness itself comes from the signed APK, not a writable script.
             ByteArrayOutputStream cmd=new ByteArrayOutputStream();
             try(InputStream in=getAssets().open("command.txt")) {
@@ -128,13 +140,14 @@ public final class Proof extends Activity implements Runnable {
                 while((n=in.read(buf))!=-1) cmd.write(buf,0,n);
             }
             ProcessBuilder pb=new ProcessBuilder("/system/bin/sh","-c",
-                new String(cmd.toByteArray(),StandardCharsets.UTF_8),"proof",out.getPath(),
+                new String(cmd.toByteArray(),StandardCharsets.UTF_8),"proof",
                 Integer.toString(uid),Integer.toString(Process.myPid()),box.getPath());
             pb.directory(root).redirectErrorStream(true).redirectOutput(log);
             java.lang.Process child=pb.start();
             if(!child.waitFor(1500,TimeUnit.SECONDS)) {
                 child.destroyForcibly();throw new IOException("timeout");
             }
+            trace(log);
             check(child.exitValue()==0,"test exit "+child.exitValue());
             for(String pass:new String[]{"replay","silent","repeat"}) {
                 String result=inspect(new File(root,"work/"+pass+".wav"),pass.equals("silent"));
