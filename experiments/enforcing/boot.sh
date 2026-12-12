@@ -45,11 +45,9 @@ emulator -version
 emulator -list-avds
 sysctl kern.hv_support || true
 accel=off
-if emulator -accel-check > evidence/accel.log 2>&1 && tr '\n' ' ' < evidence/accel.log | grep -Eq 'accel:[[:space:]]*0([[:space:]]|$)'; then
-    accel=auto
-else
-    export ANDROID_I_WANT_MY_TCG=yes
-fi
+# Hosted Apple silicon has no nested HVF, even if the host probe reports 0.
+emulator -accel-check > evidence/accel.log 2>&1 || true
+export ANDROID_I_WANT_MY_TCG=yes
 cat evidence/accel.log
 echo "acceleration=$accel"
 adb start-server
