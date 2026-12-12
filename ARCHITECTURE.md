@@ -74,3 +74,13 @@ A double-click on a clip dispatches the same transactional editor for all
 targets. On a future Android front end double-tap dispatches that action
 after ruling out multi-touch navigation; long press replaces right-click.
 No mobile UI is implemented here. F7 and F9 are desktop layout switches.
+
+## Optional native SDK
+
+[ABI 2](native/sdk/CONTRACT.md) has a distinct C entry and stereo input for
+effects; the first-party ABI 1 host stays separate. Static metadata enumeration
+does not load code. Only an explicit local selection plus an independent build
+pin reaches the in-process reference host. Settings stay small and portable;
+large banks live in the project's content-addressed media store and are bound
+before activation. The example is an offline host, not an isolated production
+plugin process. No change to .ayaori song schemas or the core build is implied.

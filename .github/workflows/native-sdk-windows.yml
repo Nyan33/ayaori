@@ -1,0 +1,60 @@
+name: Native SDK Windows
+on:
+  push:
+    branches: ['feature/plugin-sdk']
+permissions:
+  contents: read
+
+jobs:
+  native:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Compile the kit, host, tests and modules with MSVC x64
+        shell: pwsh
+        run: |
+          cmake -S native/sdk -B build-sdk -A x64
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build-sdk --config Release --parallel 3
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Run ABI, loading, audio, state, project bank and CLI tests
+        shell: pwsh
+        run: |
+          ctest --test-dir build-sdk -C Release -V --output-on-failure --no-tests=error
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Rebuild outside the workspace and run the installed host
+        shell: pwsh
+        run: |
+          $prefix = Join-Path $env:RUNNER_TEMP 'Ayaori kit'
+          $external = Join-Path $env:RUNNER_TEMP 'SDK external'
+          cmake --install build-sdk --config Release --prefix "$prefix"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake -S "$prefix/share/AyaoriSDK/examples" -B "$external" -A x64 "-DCMAKE_PREFIX_PATH=$prefix"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build "$external" --config Release --parallel 2
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $tool = Join-Path $prefix 'bin/ayplug.exe'
+          $folder = (Resolve-Path "$external/Release").Path
+          $s = Join-Path $folder 'Reed.ayplug'
+          $f = Join-Path $folder 'Trim.ayplug'
+          $ps = (Get-Content -Raw "$s.sha256").Trim()
+          $pf = (Get-Content -Raw "$f.sha256").Trim()
+          & $tool list "$folder"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $tool probe "$s" $ps
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $tool probe "$f" $pf
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $tool render "$s" $ps "$f" $pf take.wav --set source 1002 0.9 --set insert 3002 0.6 --save sound.aypair
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $tool render "$s" $ps "$f" $pf repeat.wav --load sound.aypair
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ((Get-Item take.wav).Length -ne 816044) { throw 'Incorrect WAV length' }
+          if ((Get-FileHash take.wav).Hash -ne (Get-FileHash repeat.wav).Hash) { throw 'Recall mismatch' }
+          Get-FileHash take.wav

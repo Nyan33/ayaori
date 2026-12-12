@@ -1,5 +1,8 @@
 # Ayaori native instruments · experiment 0.1
 
+For new third-party instrument and effect development, see the [ABI 2 SDK](sdk/README.md).
+This document describes the separate ABI 1 chip host and its editor.
+
 Open the real **Nessie** and **Ginny** native modules, play a channel, edit
 its cartridge and render a cue. No Wine, VST host, ROM, firmware, network
 access or audio device is required for an offline render. This optional

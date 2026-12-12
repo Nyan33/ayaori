@@ -37,3 +37,10 @@ All milestones are open. Checked items below refer to the headless prototype onl
 5. **Expand only after evidence:** repeat with Surge XT, then consider a user-supplied licensed Serum installation. Do not redistribute plug-in binaries. Report compatibility per build and device, never for the whole format.
 
 If the bridge is not reliable, keep it out of the default app. Evaluate Linux CLAP and Android AAP independently. VST2 is outside the initial scope.
+
+## Native SDK experiment (separate from the workstation)
+
+- [x] Compile an independent C instrument and C++ stereo effect against the installed [kit](native/sdk/README.md).
+- [x] Linux offline: metadata-only inventory, pin-checked load, MIDI/automation, state recall across fresh processes and immutable project bank tests.
+- [ ] Integrate with a production graph and isolate non-first-party code before considering general plug-in loading.
+- [ ] Demonstrate on-device use with a shipping Android app and an actual audio route.

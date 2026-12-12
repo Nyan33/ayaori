@@ -1,5 +1,9 @@
 # Ayaori · Windows prototype
 
+**Building an AyPlug?** See the [native SDK quick start](native/sdk/README.md).
+Run `cmake -P native/sdk/verify.cmake` from a clean checkout to build a C synth and a
+C++ insert, then compare the WAV before and after restoring the preset pair.
+
 An eight-bar piano roll with a three-track arrangement and a device-independent C++20 renderer. Open the portable build by extracting the whole folder, then launching **Ayaori.exe**. No plug-ins or downloads are required. The initial song, *Night shuttle*, uses synthesized drums, bass and glass keys.
 
 ## Play a first idea

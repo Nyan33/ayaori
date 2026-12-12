@@ -8,7 +8,7 @@
 #include <vector>
 
 namespace ay {
-// FIPS 180-4, sections 4–6. Only for bounded, off-thread package checks.
+// FIPS 180-4, sections 4–6. Only for off-thread media and package checks.
 inline std::string digest(std::span<const uint8_t> bytes) {
     constexpr uint32_t k[64] = {
         0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
@@ -21,16 +21,21 @@ inline std::string digest(std::span<const uint8_t> bytes) {
         0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2};
     std::array<uint32_t,8> state{0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,
                                   0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19};
-    std::vector<uint8_t> data(bytes.begin(),bytes.end());
-    data.push_back(128);
-    while (data.size()%64!=56) data.push_back(0);
-    uint64_t bits=static_cast<uint64_t>(bytes.size())*8;
-    for (int i=7;i>=0;--i) data.push_back(uint8_t(bits>>(8*i)));
+    // Process the input in place. Only the last one or two padded blocks are
+    // copied; a 384 MiB media bank must not need a second 384 MiB allocation.
+    const size_t full=bytes.size()/64,tail=bytes.size()%64;
+    std::array<uint8_t,128> padding{};
+    for(size_t i=0;i<tail;++i)padding[i]=bytes[full*64+i];
+    padding[tail]=128;
+    const auto bits=static_cast<uint64_t>(bytes.size())*8;
+    const size_t extra=tail<56?1:2;
+    for(unsigned i=0;i<8;i++)padding[64*extra-1-i]=uint8_t(bits>>(8*i));
     using std::rotr;
-    for (size_t block=0;block<data.size();block+=64) {
+    for(size_t block=0;block<full+extra;++block) {
+        const auto* data=block<full?bytes.data()+block*64:padding.data()+(block-full)*64;
         uint32_t w[64]{};
         for (int i=0;i<64;i++) {
-            if (i<16) for(int j=0;j<4;j++) w[i]=(w[i]<<8)|data[block+4*i+j];
+            if (i<16) for(int j=0;j<4;j++) w[i]=(w[i]<<8)|data[4*i+j];
             else {
                 const auto x=w[i-15], y=w[i-2];
                 w[i]=w[i-16]+w[i-7]+(rotr(x,7)^rotr(x,18)^(x>>3))

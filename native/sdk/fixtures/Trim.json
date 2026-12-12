@@ -1,0 +1,1 @@
+{"format":"ayplug","abi":2,"id":"org.ayaori.trim","name":"Trim","vendor":"Ayaori","version":"1.0.0","role":"effect","target":"linux-x86_64","module":"Trim.so","sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","inputs":2,"outputs":2,"midi":false}
