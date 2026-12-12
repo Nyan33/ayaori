@@ -76,3 +76,4 @@ done
 test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
 test "$(adb shell getprop ro.product.cpu.abi | tr -d '\r')" = arm64-v8a
 test "$(adb shell getenforce | tr -d '\r')" = Enforcing
+bash experiments/enforcing/replay.sh
