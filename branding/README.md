@@ -1,25 +1,30 @@
-# Loom
+# Pickup
 
-Two independent rounded ribbons pass above and below each other to form
-the initial of Ayaori (綾織り, twill). The graphite backplate has a level
-top edge and a single downward point. No wordmark is placed on the desk.
+The straight-on mark is a miniature turntable in a graphite case with a
+brushed arm and an amber cue switch. Its shape is repeated at the spindle.
+The broad edge is horizontal; the rounded point faces down. No wordmark is
+placed in the workspace.
 
-Original Blender geometry, procedural lighting, and rendered textures:
-GPL-3.0-only, as for the project. Nothing to download or link into Blender.
+All geometry, procedural materials, lighting and renders are original
+(GPL-3.0-only). No external texture or plug-in is required.
 
 ```sh
-blender -b -t 4 -P branding/make_mark.py -- /tmp/ayaori-brand
+blender --factory-startup -b -t 6 --python-exit-code 1 -P branding/make_mark.py -- /tmp/ayaori-brand
 bash branding/pack.sh /tmp/ayaori-brand
 ```
 
-Blender 4.3 / Cycles CPU. The first command saves an editable scene,
-the angled studio view and a 1024 px orthographic, transparent PNG.
-For a quick layout render only, add `proof` at the end of the command.
-The second command uses ImageMagick 7 to create the checked-in Windows
-multi-frame ICO and desktop PNGs, as well as a size proof next to the
-render. Sizes from 16 through 32 px have a slightly thicker warm rim to
-separate the icon from dark taskbars. Desktop builds use the baked files,
-so neither Blender nor ImageMagick is required to build the application.
+The first command (Blender 4.3 / Cycles CPU) saves an editable scene and a
+hero render plus transparent orthographic masters for the packer. Append
+`proof` for a lower-resolution layout check only. The second command
+(ImageMagick 7) updates the four baked resources and creates a size proof
+beside the render. The application build needs neither tool.
+
+* `B-Front.png` (768 px) supplies 40, 48, 64, 128 and 256 px.
+* `B32-Front.png` and `B16-Front.png` (256 px each) are optical variants,
+  not reductions of the hero shot. The former supplies 20, 24 and 32 px.
+  The latter thickens the edge and drops the small switch for 16 px.
+* The Windows resource embeds all nine frames. The studio also embeds the
+  16, 32 and 256 px PNGs directly as Qt resources on all desktop platforms.
 
 ## Bridge
 

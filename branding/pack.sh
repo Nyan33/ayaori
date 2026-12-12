@@ -4,19 +4,21 @@
 set -eu
 dest="${1:?Supply the Blender output folder}"
 here=$(cd "$(dirname "$0")" && pwd)
-source_png="$dest/Ayaori-Mark.png"
-test "$(magick identify -format '%wx%h' "$source_png")" = 1024x1024
+# Small masters adjust the geometry, not just the downsampling filter.
+test "$(magick identify -format '%wx%h' "$dest/B-Front.png")" = 768x768
+for s in 16 32; do
+    test "$(magick identify -format '%wx%h' "$dest/B$s-Front.png")" = 256x256
+done
 for size in 16 20 24 32 40 48 64 128 256; do
-    if (( size <= 32 )); then amount=1.1; else amount=.42; fi
+    case "$size" in
+        16) source_png="$dest/B16-Front.png" ;;
+        20|24|32) source_png="$dest/B32-Front.png" ;;
+        *) source_png="$dest/B-Front.png" ;;
+    esac
+    # Discard 1–2/255 Lanczos halos in empty corners without hardening the edge.
     magick "$source_png" -filter Lanczos -resize "${size}x$size" \
-      -channel RGB -unsharp "0x0.72+$amount+0.02" +channel -strip "PNG32:$dest/icon-$size.png"
-    # Keep a visible graphite lozenge on dark taskbars at tiny sizes.
-    if (( size <= 32 )); then
-        icon="$dest/icon-$size.png"
-        magick "$icon" -channel RGB -fill '#96795d' -colorize 100 +channel \
-            -channel A -morphology Dilate Diamond:1 -evaluate Multiply 0.78 +channel \
-            "$icon" -compose Over -composite -strip "PNG32:$icon"
-    fi
+      -channel RGB -unsharp 0x0.72+0.65+0.01 +channel \
+      -channel A -fx 'a<0.008?0:(a>0.992?1:a)' +channel -strip "PNG32:$dest/icon-$size.png"
 done
 cp "$dest/icon-256.png" "$here/ayaori.png"
 cp "$dest/icon-16.png" "$here/ayaori-16.png"
