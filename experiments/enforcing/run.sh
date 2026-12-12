@@ -26,12 +26,14 @@ w='Z:\work'
 render() {
     extra=''
     if [ "$pass" = silent ]; then extra=--silent; fi
+    # Installed APK paths include '='. Give toybox a literal command first
+    # so it cannot consume a randomized native path as another NAME=VALUE.
     /system/bin/toybox env -i HOME="$r/home/xuser" USER=xuser TMPDIR="$r/tmp" \
         PATH="$r/opt/wine/bin:$r/usr/local/bin:$r/usr/bin:/system/bin" \
         LD_LIBRARY_PATH="$r/usr/lib" BOX64_LD_LIBRARY_PATH="$r/usr/lib/x86_64-linux-gnu" \
         BOX64_LOG=1 BOX64_DYNAREC=1 WINEPREFIX="$r/home/xuser/prefix" WINEARCH=win64 \
         WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree,mshtml=' WINEDEBUG=fixme-all \
-        "$box" "$r/opt/wine/bin/wine" "$w\\host.exe" \
+        /system/bin/sh -c 'exec "$@"' launch "$box" "$r/opt/wine/bin/wine" "$w\\host.exe" \
         "$w\\note-expression-synth.vst3" "$w\\notes.csv" "$w\\$pass.wav" $extra &
     pid=$!
     sleep 0.04
