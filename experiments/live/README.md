@@ -16,7 +16,7 @@ checks apply only to the baseline branch.
   screen pixels, clicks Bypass Note Expression with SendInput and checks
   both VST3 callbacks and the changed checkbox pixels. The separate stream
   worker control is paced, but has **no Windows device**.
-* Android 13 ARM64 target 35 uses the same stream.exe, Wine and Box64,
+* Android 13 or 14 ARM64 target 35 uses the same stream.exe, Wine and Box64,
   with no extra permissions. On demand, new note events control VST3
   kRealtime processing in 256-frame blocks. Each host pull returns just
   4096 stereo PCM16 frames over a pipe. The APK sends C4, release, G4,
@@ -379,6 +379,9 @@ Android phone. With a fresh signed profile per run:
 ```sh
 set -euo pipefail
 export RUNNER_TEMP="$(mktemp -d)"
+# The [stock 34] comparison uses API 34 r04 / 3 vCPUs / 3072 MiB.
+# Omit STOCK_API for the original API 33 r02 / 2 vCPUs / 2048 MiB.
+export STOCK_API=34
 export DEXED=true DEXED_WINDOW=true INTEGRATED=true GUI_ONLY=false RECOVERY=false
 source experiments/x11/arm-tools.sh
 AYAORI_X11_STAGE="$PWD/stage" AYAORI_VULKAN=0 bash experiments/x11/build-native.sh

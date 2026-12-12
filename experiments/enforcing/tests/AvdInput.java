@@ -21,7 +21,8 @@ import javax.imageio.ImageIO;
 public final class AvdInput {
     private static final String SERIAL="emulator-5576";
     private static final Pattern WINDOW=Pattern.compile("mCurrentFocus=Window\\{[a-f0-9]+ u0 (.+)\\}");
-    private static final String ANR="Application Not Responding: com.android.systemui";
+    private static final Pattern START=Pattern.compile("(?m)(?:^|\\s)am_proc_start\\s*:");
+    private static final Pattern ANR=Pattern.compile("(?m)(?:^|\\s)(?:am_anr\\s*:|ActivityManager\\s*:\\s*ANR in )");
 
     interface Device {
         String focus() throws Exception;
@@ -51,34 +52,27 @@ public final class AvdInput {
                 "0beb0adc242653ec697c6006305eca92687d68f9e2447826c51d1d3b89f15671");
     }
 
-    static void drive(Device device,Path evidence,boolean before,int x,int y) throws Exception {
+    static void healthy(Path evidence,long observer) throws IOException {
+        String log=Files.readString(evidence.resolve("anr.log"));
+        require(ProcessHandle.of(observer).map(ProcessHandle::isAlive).orElse(false)
+                && START.matcher(log).find(),"no active Android event observer");
+        require(!ANR.matcher(log).find(),"ANR since boot: refusing all input");
+    }
+
+    static void drive(Device device,Path evidence,long observer,boolean before,int x,int y) throws Exception {
         require(x>=15 && y>=15 && x<465 && y<785,"invalid control");
-        String focus=device.focus();
-        if(ANR.equals(title(focus))) {
-            // The previous run's control coordinate fell *inside Wait*.
-            // Retain the obstruction separately. Never attest it as a
-            // plug-in frame. No Close app, Back, settings or service changes.
-            byte[] blocked=device.screenshot();
-            BufferedImage obstacle=ImageIO.read(new ByteArrayInputStream(blocked));
-            Path record=evidence.resolve(before?"blocked-before.png":"blocked-after.png");
-            require(!Files.exists(record),"repeated obstruction");
-            Files.write(record,blocked);
-            require(before && systemDialog(obstacle),"unexpected or repeated ANR");
-            require(focus.equals(device.focus()),"dialog changed before Wait");
-            System.out.println("AVD_SYSTEM_UI_WAIT once x=208 y=493");
-            device.tap(208,493); // visibly inside Wait, away from the editor target
-            String dialog=focus;
-            for(int check=0; check<4 && focus.equals(dialog); check++) {
-                Thread.sleep(1500);
-                focus=device.focus();
-            }
-        }
-        require(title(focus).matches("dev\\.ayaoriqa/(?:dev\\.ayaoriqa)?\\.Proof"),
-                "editor is not the focused AVD window");
         String phase=before?"before":"after";
         Path path=evidence.resolve("vst3-android-"+phase+".png");
-        require(!Files.exists(path),"duplicate frame");
+        Path pending=evidence.resolve("blocked-"+phase+".png");
+        require(!Files.exists(path) && !Files.exists(pending),"duplicate capture");
+        healthy(evidence,observer);
+        String focus=device.focus();
+        require(title(focus).matches("dev\\.ayaoriqa/(?:dev\\.ayaoriqa)?\\.Proof"),
+                "editor is not the focused AVD window");
+        // Preserve the actual compositor output even if an overlay appears
+        // during screencap. Only promote a verified frame to a proof file.
         byte[] frame=device.screenshot();
+        Files.write(pending,frame);
         BufferedImage image=ImageIO.read(new ByteArrayInputStream(frame));
         require(image!=null && image.getWidth()==480 && image.getHeight()==800,
                 "unexpected AVD viewport");
@@ -87,9 +81,11 @@ public final class AvdInput {
         for(int j=y-15;j<=y+15;j++) for(int i=x-15;i<=x+15;i++) colors.add(image.getRGB(i,j));
         require(colors.size()>=4,"flat control");
         require(focus.equals(device.focus()),"foreground window changed during capture");
-        Files.write(path,frame);
+        healthy(evidence,observer);
+        Files.move(pending,path);
         System.out.println("AVD_VISIBLE "+phase+" x="+x+" y="+y+" colors="+colors.size());
         if(before) {
+            healthy(evidence,observer);
             device.tap(x,y);
             System.out.println("AVD_INPUT_SENT x="+x+" y="+y);
         }
@@ -137,7 +133,8 @@ public final class AvdInput {
         int x=Integer.parseInt(m.group(1)),y=Integer.parseInt(m.group(2));
         require(!m.find(),"ambiguous control");
         Path output=Files.createTempFile("ayaori-avd-",".tmp");
-        try { drive(new Emulator(output),evidence,before,x,y); }
+        long observer=Long.parseLong(System.getenv("AVD_LOG_PID"));
+        try { drive(new Emulator(output),evidence,observer,before,x,y); }
         finally { Files.deleteIfExists(output); }
     }
 }

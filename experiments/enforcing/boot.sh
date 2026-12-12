@@ -7,7 +7,13 @@ test "$(uname -m)" = aarch64
 export ANDROID_HOME="$RUNNER_TEMP/ayaori-sdk" ANDROID_AVD_HOME="$RUNNER_TEMP/ayaori-avds"
 export ANDROID_SDK_ROOT="$ANDROID_HOME" ANDROID_EMULATOR_HOME="$RUNNER_TEMP/ayaori-emu"
 export ANDROID_SERIAL=emulator-5576 QT_QPA_PLATFORM=offscreen
-img=system-images/android-33/default
+api=${STOCK_API:-33}
+case "$api" in
+    33) image=arm64-v8a-33_r02.zip; hash=69883e92b77f8705af135ee86e1d87589f8f113e; cores=2; ram=2048;;
+    34) image=arm64-v8a-34_r04.zip; hash=d9f2011131919abe952814e041f16f317242c3fa; cores=3; ram=3072;;
+    *) echo "Unsupported AOSP image"; exit 1;;
+esac
+img=system-images/android-$api/default
 avd="$ANDROID_AVD_HOME/Proof.avd"
 mkdir -p "$avd" "$ANDROID_EMULATOR_HOME" "$ANDROID_HOME/$img"
 get() {
@@ -29,16 +35,17 @@ sudo apt-get install -y --no-install-recommends adb libpcre2-16-0 libpulse0 libn
 mkdir -p "$ANDROID_HOME/platform-tools" "$ANDROID_HOME/platforms"
 ln -s "$(command -v adb)" "$ANDROID_HOME/platform-tools/adb"
 # No repository or Actions credentials are supplied to the emulator process.
-get sys-img/android/arm64-v8a-33_r02.zip 69883e92b77f8705af135ee86e1d87589f8f113e "$ANDROID_HOME/$img"
+get "sys-img/android/$image" "$hash" "$ANDROID_HOME/$img"
+echo "AVD image=$image sha1=$hash cores=$cores ram=$ram" | tee evidence/readiness.log
 export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
 echo "path=$avd" > "$ANDROID_AVD_HOME/Proof.ini"
-echo "target=android-33" >> "$ANDROID_AVD_HOME/Proof.ini"
+echo "target=android-$api" >> "$ANDROID_AVD_HOME/Proof.ini"
 cat > "$avd/config.ini" <<INI
 AvdId=Proof
 abi.type=arm64-v8a
 hw.cpu.arch=arm64
-hw.cpu.ncore=2
-hw.ramSize=2048
+hw.cpu.ncore=$cores
+hw.ramSize=$ram
 hw.lcd.width=480
 hw.lcd.height=800
 hw.lcd.density=240
@@ -51,7 +58,7 @@ disk.dataPartition.size=3G
 image.sysdir.1=$ANDROID_HOME/$img/arm64-v8a/
 tag.id=default
 tag.display=Default
-target=android-33
+target=android-$api
 INI
 emulator -version
 emulator -list-avds
@@ -81,7 +88,27 @@ adb start-server
 emulator -avd Proof -port 5576 -accel "$accel" -no-window -no-snapshot \
     "${audio_args[@]}" -no-boot-anim -no-metrics -gpu swiftshader_indirect -show-kernel "${extra[@]}" > emulator.log 2>&1 &
 pid=$!
+source experiments/enforcing/ready.sh
+start_watch
 cleanup() {
+    local result=$?
+    if (( result != 0 )) && timeout 4 adb get-state 2>/dev/null | grep -Fxq device; then
+        # The guest stays untouched. ADB shell may be denied access to
+        # individual diagnostics; preserve these errors instead of escalating.
+        timeout -k 3 15 adb shell '
+            date; uptime; cat /proc/loadavg /proc/meminfo
+            cat /proc/pressure/cpu /proc/pressure/memory /proc/pressure/io
+            dumpsys window displays | grep "mCurrentFocus="
+        ' > evidence/blocked-resources.log 2>&1 || true
+        for what in lastanr lastanr-traces; do
+            timeout -k 3 25 adb shell dumpsys activity "$what" \
+                > "evidence/blocked-$what.log" 2>&1 || true
+        done
+        timeout -k 3 25 adb logcat -d -b system -b events -b crash -t 800 \
+            > evidence/blocked-system.log 2>&1 || true
+    fi
+    kill "$AVD_LOG_PID" 2>/dev/null || true
+    wait "$AVD_LOG_PID" 2>/dev/null || true
     cp emulator.log evidence/boot.log
     grep -Ei 'GICv3: CPU|Linux version|^qemu-system-|Kernel panic|^FATAL' emulator.log | tail -15 || true
     tail -18 emulator.log
@@ -94,6 +121,13 @@ trap cleanup EXIT
 for n in $(seq 1 270); do
     (( SECONDS < 1500 )) || { echo "Android boot budget exhausted"; exit 1; }
     kill -0 "$pid" || exit 1
+    if anr_seen; then echo 'ANR during boot: stop before input'; exit 1; fi
+    if ! kill -0 "$AVD_LOG_PID" 2>/dev/null; then
+        # adbd can connect before logd exists. Never restart a stream
+        # after seeing its first event: gaps would invalidate this run.
+        if observer_ready; then echo 'Lost boot event stream'; exit 1; fi
+        start_watch
+    fi
     # The emulator launcher can outlive a failed QEMU child.
     if grep -Eq '^qemu-system-aarch64(-headless)?: .*(requires KVM|failed to initialize|invalid accelerator|unable to find CPU|[Uu]nsupported machine type|Property .* not found)|^FATAL[[:space:]]+\||Kernel panic - not syncing' emulator.log; then
         echo 'Emulator initialization failed; see boot.log'
@@ -106,6 +140,7 @@ done
 {
     adb shell id
     adb shell getprop ro.build.fingerprint
+    adb shell 'echo sdk=$(getprop ro.build.version.sdk); echo cpu_online=$(cat /sys/devices/system/cpu/online); grep "^MemTotal:" /proc/meminfo'
     adb shell getprop ro.product.cpu.abi
     adb shell getprop sys.boot_completed
     adb shell getenforce
@@ -113,6 +148,9 @@ done
 test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
 test "$(adb shell getprop ro.product.cpu.abi | tr -d '\r')" = arm64-v8a
 test "$(adb shell getenforce | tr -d '\r')" = Enforcing
+grep -Fx "sdk=$api" evidence/device.log
+grep -Fx "cpu_online=0-$((cores-1))" evidence/device.log
+healthy
 echo "Android boot completed at VM $SECONDS s" | tee -a evidence/readiness.log
 bounded_replay() {
     local remaining=$((4200-SECONDS))
@@ -122,6 +160,7 @@ bounded_replay() {
 }
 if [[ ${GUI_ONLY:-false} == true ]]; then
     bounded_replay
+    healthy
     exit 0
 fi
 audio_begin
@@ -132,6 +171,7 @@ audio_end || monitor_status=$?
 echo "stream status=$replay_status, output monitor status=$monitor_status"
 test "$replay_status" = 0
 test "$monitor_status" = 0
+healthy
 if [[ ${INTEGRATED:-false} == true ]]; then
     python3 -B experiments/live/check_integrated.py evidence --monitor
 elif [[ ${DEXED:-false} == true ]]; then

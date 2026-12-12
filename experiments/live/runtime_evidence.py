@@ -13,7 +13,7 @@ from pathlib import Path
 import re
 
 from dexed import MODULE, MODULE_HASH
-from gui_status import read
+from gui_status import read, UID_LINE
 
 
 def require(ok, message):
@@ -60,7 +60,7 @@ def audit(folder, graphical, *, recovery=False, launcher=False):
     one(device,r"^uid=2000\(shell\) ")
     one(device,r"^arm64-v8a$")
     one(device,r"^Enforcing$")
-    uid=one(package,r"^\s*userId=(1\d{4})\s*$")[1]
+    uid=one(package,UID_LINE)[1]
     one(package,r"\btargetSdk=35\b")
     origin=one(launch,rf"^.*?\s(\d+)\s+\d+\s+I\s+AyaoriProof: package=dev\.ayaoriqa target=35 UID={uid} PID=(\d+)$")
     require(origin[1]==origin[2], "app PID mismatch")

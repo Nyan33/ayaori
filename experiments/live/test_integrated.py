@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Synthetic trace checks only, not a substitute for Android."""
 import unittest
-from check_integrated import verify, verify_recall, verify_recall_audio, verify_contact, verify_monitor
+from check_integrated import verify, verify_recall, verify_recall_audio, verify_contact, verify_monitor, verify_avd
 
 EDITOR = """EDITOR_READY name=Note Expression Synth width=380
 IAudioProcessor ready, realtime F32 stereo 48000 Hz, 256 frames
@@ -28,6 +28,19 @@ AyaoriProof: TRACK_END played=1343488 underruns=2 route=2 sha256=""" + "b"*64 + 
 
 
 class Traces(unittest.TestCase):
+    def test_stock_input(self):
+        events="I am_proc_start: [0,456,10126,dev.ayaoriqa]\n"
+        ready="HOME_READY preinstall stable=103s\nHOME_READY prelaunch stable=42s\n"
+        inputs=("AVD_VISIBLE before x=134 y=493 colors=19\nAVD_INPUT_SENT x=134 y=493\n"
+                "AVD_VISIBLE after x=134 y=493 colors=21\n")
+        verify_avd(events,ready,inputs,[134,493])
+        for a,b,c in (("",ready,inputs),(events+"I am_anr  : [0,456,com.android.phone]",ready,inputs),
+                      (events,ready.replace("103s","15s"),inputs),(events,ready,inputs.replace("134","135")),
+                      (events,ready,inputs+"AVD_SYSTEM_UI_WAIT once x=208 y=493\n"),
+                      (events,ready,inputs+"AVD_INPUT_SENT x=134 y=493\n")):
+            with self.assertRaises(ValueError):
+                verify_avd(a,b,c,[134,493])
+
     def test_valid(self):
         self.assertEqual(verify(EDITOR,LAUNCH)["second_note_batch"], 308)
 

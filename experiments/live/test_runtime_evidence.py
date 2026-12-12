@@ -57,6 +57,15 @@ class Evidence(unittest.TestCase):
         with self.assertRaises(ValueError):
             audit(self.d,True,launcher=True)
 
+    def test_android14_package_dump(self):
+        package="    appId=10126\n    versionCode=0 minSdk=26 targetSdk=35\n"
+        self.write("package.log",package)
+        self.assertEqual(audit(self.d,True,launcher=True)["processes"]["editor"]["box"],991)
+        for bad in (package.replace("10126","10127"),package+"userId=10126\n",package+"appId=10127\n"):
+            self.write("package.log",bad)
+            with self.assertRaises(ValueError):
+                audit(self.d,True,launcher=True)
+
     def test_wrong_inputs(self):
         for old,new in ((b"Gid:\t10126",b"Gid:\t10127"),(b"CapEff:\t0000",b"CapEff:\t0001"),
                         (b"desktop PID=990",b"desktop PID=988"),(b"a"*64,b"d"*64),

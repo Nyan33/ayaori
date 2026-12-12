@@ -19,9 +19,15 @@ public final class AvdInputTest {
         final ArrayDeque<String> windows=new ArrayDeque<>();
         final ArrayDeque<byte[]> frames=new ArrayDeque<>();
         final List<String> taps=new ArrayList<>();
+        Path events;
+        String initial="12-12 22:09:21.459 581 614 I am_proc_start: [0,3158,1001,com.android.phone]\n";
+        String duringCapture="";
         Mock(String... focus) { windows.addAll(Arrays.asList(focus)); }
         public String focus() { return windows.remove(); }
-        public byte[] screenshot() { return frames.remove(); }
+        public byte[] screenshot() throws Exception {
+            Files.writeString(events,initial+duringCapture);
+            return frames.remove();
+        }
         public void tap(int x,int y) { taps.add(x+","+y); }
     }
 
@@ -29,7 +35,9 @@ public final class AvdInputTest {
         Path dir=Files.createTempDirectory("ayaori-tap-");
         try {
             try {
-                AvdInput.drive(device,dir,before,134,493);
+                device.events=dir.resolve("anr.log");
+                Files.writeString(device.events,device.initial);
+                AvdInput.drive(device,dir,ProcessHandle.current().pid(),before,134,493);
                 if(!pass) throw new AssertionError("accepted unexpected foreground");
             } catch(IllegalStateException bad) {
                 if(pass) throw bad;
@@ -63,6 +71,19 @@ public final class AvdInputTest {
         Mock lost=new Mock(APP,ANR);
         lost.frames.add(frame);
         run(lost,true,false);
+        for(String event:new String[]{"12-12 22:09:16.008 581 3150 E ActivityManager: ANR in com.android.phone\n",
+                "12-12 22:09:16.008 581 3150 I am_anr  : [0,123,com.android.systemui,0,timeout]\n"}) {
+            Mock dirty=new Mock(APP,APP);
+            dirty.initial+=event;
+            run(dirty,true,false);
+            Mock changed=new Mock(APP,APP);
+            changed.duringCapture=event;
+            changed.frames.add(frame);
+            run(changed,true,false);
+        }
+        Mock empty=new Mock(APP);
+        empty.initial="--------- beginning of events\n";
+        run(empty,true,false);
         Mock flat=new Mock(APP);
         flat.frames.add(blank);
         run(flat,true,false);
@@ -74,20 +95,16 @@ public final class AvdInputTest {
         run(different,true,false);
         if(args.length==1) {
             byte[] real=Files.readAllBytes(Path.of(args[0]));
-            Mock recover=new Mock(ANR,ANR,APP,APP);
-            recover.frames.add(real);
-            recover.frames.add(frame);
-            run(recover,true,true,"208,493","134,493");
-            Mock repeated=new Mock(ANR,ANR,ANR.replace("aabb","ff44"));
-            repeated.frames.add(real);
-            run(repeated,true,false,"208,493");
+            Mock blocked=new Mock(ANR,APP,APP);
+            blocked.frames.add(real);
+            run(blocked,true,false);
             Mock covered=new Mock(APP);
             covered.frames.add(real);
             run(covered,true,false);
             Mock blockedAfter=new Mock(ANR);
             blockedAfter.frames.add(real);
             run(blockedAfter,false,false);
-            System.out.println("AVD_ARCHIVED_OBSTRUCTION_OK exact System UI dialog, one Wait maximum");
+            System.out.println("AVD_ARCHIVED_OBSTRUCTION_OK no system dialog interaction");
         }
         System.out.println("AVD_INPUT_GUARD_OK foreground, single tap, overlay rejection");
     }

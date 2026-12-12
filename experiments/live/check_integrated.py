@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import re
 
-from gui_status import read, stages
+from gui_status import read, stages, ANR_LINE
 from measure import CHANNELS, MIN_QUIET, MIN_TONE_WINDOWS, RATE, WINDOW
 from runtime_evidence import audit, one, require
 
@@ -147,6 +147,22 @@ def verify_monitor(compositor, monitor, report):
             "note_windows":[n["recognized_windows"] for n in notes]}
 
 
+def verify_avd(events, readiness, inputs, point):
+    require(re.search(r"(?:^|\s)am_proc_start\s*:", events) and not re.search(ANR_LINE, events, re.M),
+            "missing boot events or Android ANR")
+    require("AVD_HEALTH_BLOCKED" not in readiness and "AVD_INPUT_BLOCKED" not in inputs,
+            "AVD observer blocked")
+    for phase, minimum in (("preinstall",90),("prelaunch",30)):
+        stable = re.findall(rf"^HOME_READY {phase} stable=(\d+)s$",readiness,re.M)
+        require(stable and min(map(int,stable))>=minimum, "missing stable Home "+phase)
+    tap = one(inputs,r"^AVD_INPUT_SENT x=(\d+) y=(\d+)$")
+    before = one(inputs,r"^AVD_VISIBLE before x=(\d+) y=(\d+) colors=\d+$")
+    after = one(inputs,r"^AVD_VISIBLE after x=(\d+) y=(\d+) colors=\d+$")
+    require(before.start()<tap.start()<after.start() and before.groups()==tap.groups()==after.groups()
+            and list(map(int,tap.groups()))==point and "AVD_SYSTEM_UI_WAIT" not in inputs,
+            "unexpected compositor routing")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
@@ -173,6 +189,8 @@ def main():
     elif args.monitor:
         raise ValueError("device verdict requires signed profile and fresh state")
     if args.monitor:
+        verify_avd(read(folder,"anr.log"),read(folder,"readiness.log"),read(folder,"input.log"),
+                   report["android_tap"])
         monitor = json.loads(read(folder,"android-audio.json"))
         report["runtime"]=audit(folder,True,launcher=True)
         report.update(verify_monitor(read(folder,"compositor.log"),monitor,report))

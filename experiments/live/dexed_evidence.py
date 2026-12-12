@@ -7,7 +7,7 @@ import re
 
 from runtime_evidence import audit, one, require
 from dexed import IDENTITY, MODULE, MODULE_HASH
-from gui_status import read
+from gui_status import read, UID_LINE
 
 
 def verify(folder, recovery=False):
@@ -15,7 +15,7 @@ def verify(folder, recovery=False):
     device = read(folder, "device.log").splitlines()
     package = read(folder, "package.log")
     require("arm64-v8a" in device and "Enforcing" in device, "expected enforcing ARM64")
-    uid = one(package, r"^\s*userId=(1\d{4})\s*$")[1]
+    uid = one(package, UID_LINE)[1]
     require("targetSdk=35" in package, "unexpected target SDK")
     hashes = read(folder, "workers.sha256").splitlines()
     require(len(hashes)==2 and re.fullmatch(r"[a-f0-9]{64}  stream\.exe", hashes[0]) and

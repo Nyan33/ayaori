@@ -38,6 +38,16 @@ class Stages(unittest.TestCase):
         self.base = self.base.replace("10199", "10126").replace("00000000", "00000001", 1)
         self.assertEqual(self.stage(self.frame), "app-or-incomplete-trace")
 
+    def test_anr_before_or_during_launch(self):
+        (self.d/"package.log").write_text(" appId=10126\ntargetSdk=35\n")
+        self.assertEqual(self.stage(self.frame),"android-input")
+        for record in ("I am_anr  : [0,581,com.android.phone]", "E ActivityManager: ANR in dev.ayaoriqa"):
+            (self.d/"anr.log").write_text(record+"\n")
+            self.assertEqual(self.stage(self.frame),"android-anr")
+            self.assertFalse(stages(self.d)["gates"]["clean_exit"])
+            (self.d/"package.log").unlink(missing_ok=True)
+            self.assertEqual(stages(self.d)["first_unconfirmed"],"android-anr")
+
     def test_framework_blocker_precedes_wine(self):
         (self.d/"start.log").write_text("Error\n")
         self.assertEqual(stages(self.d)["first_unconfirmed"],"android-launch")

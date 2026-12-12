@@ -64,12 +64,21 @@ X11 display. AudioTrack moved and nine windows of the initial C4 + G4
 chord reached QEMU. **No edit was confirmed**: Android's own System UI
 ANR dialog obscured the control at (134, 493). This was a failed run.
 
-The host-only driver now checks foreground identity before and after each
-screen capture and keeps the original PNGs. Only on the disposable AVD,
-if the exact same System UI ANR and window ID are confirmed, it can choose
-the standard Wait action once. A changed dialog, repeat obstruction, lost
-focus or unacknowledged input stops the test. This is not an Android app
-permission or a requirement for using the plug-in on a phone.
+[A guarded retry](https://github.com/Nyan33/ayaori/actions/runs/49029959441)
+selected the standard Wait action once on that exact Android 13 System UI
+dialog. Focus returned briefly and was lost during screencap. The driver
+stopped without sending an editor tap. The last event buffer also contained
+an earlier com.android.phone ANR. Neither trial proves an Android edit.
+
+The host-only driver now **never interacts with system dialogs**. It watches
+untouched `events` and `system` buffers from boot, requires a stable resolved
+Home window before transfer and launch, and checks the same foreground
+Proof window on either side of screencap. An ANR in any process, loss of
+the observer, unexpected focus or unacknowledged input blocks the test.
+Failed captures remain diagnostics, never the official before/after pair.
+The optional `[stock 34]` trial uses the Google AOSP 14 ARM64 default r04
+image, three vCPUs and 3072 MiB. This is a different virtual test setup,
+not an app change, a performance claim or an Android 14 pass.
 
 The integrated lane requires a real compositor capture, a touch that lands
 on that same visible control, VST3 callbacks, a matching repaint, a moving

@@ -296,6 +296,7 @@ jobs:
     needs: [build, workers]
     runs-on: ubuntu-24.04-arm
     env:
+      STOCK_API: ${{ contains(github.event.head_commit.message, '[stock 34]') && '34' || '33' }}
       DEXED: ${{ contains(github.event.head_commit.message, '[android dexed]') }}
       DEXED_WINDOW: ${{ contains(github.event.head_commit.message, '[dexed window]') }}
       RECOVERY: ${{ contains(github.event.head_commit.message, '[android recovery]') }}

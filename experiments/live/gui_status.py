@@ -19,15 +19,23 @@ def has(log, pattern):
     return re.search(pattern, log, re.M) is not None
 
 
+# Android 14 renamed the package dump field from userId to appId.
+# The probe runs only on user 0 and still compares all four live UIDs.
+UID_LINE = r"^[ \t]*(?:appId|userId)=(1\d{4})[ \t]*$"
+ANR_LINE = r"(?:^|\s)(?:am_anr\s*:|ActivityManager\s*:\s*ANR in )"
+
+
 def stages(folder):
     editor = read(folder, "editor.log")
-    blocked = has(read(folder, "input.log"), r"^AVD_INPUT_BLOCKED ")
+    anr = has(read(folder, "anr.log"), ANR_LINE)
+    blocked = anr or has(read(folder, "input.log"), r"^AVD_INPUT_BLOCKED ")
     if blocked and not editor:
         editor = read(folder, "preview.log")
     launch = read(folder, "launch.log")
     device = read(folder, "device.log")
     package = read(folder, "package.log")
-    uid = re.search(r"\buserId=(1\d{4})\b", package)
+    matches = list(re.finditer(UID_LINE, package, re.M))
+    uid = matches[0] if len(matches) == 1 else None
     sandbox = bool(uid and has(device, r"^Enforcing$") and has(device, r"^arm64-v8a$") and
                    has(editor, r"^SELinux context: u:r:untrusted_app:") and
                    has(package, r"\btargetSdk=35\b"))
@@ -87,7 +95,9 @@ def stages(folder):
                  surface_after=after_surface, reopened=reopen, fresh_state=recall, clean_exit=exited)
     # Do not invent a root cause from a log line. The first missing stage
     # and direct error messages are independent signals.
-    if not package and (read(folder,"install-1.log") or read(folder,"install-2.log")):
+    if anr:
+        failure = "android-anr"
+    elif not package and (read(folder,"install-1.log") or read(folder,"install-2.log")):
         failure = "android-package-install"
     elif not package and read(folder,"readiness.log"):
         failure = "android-readiness"

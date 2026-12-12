@@ -20,6 +20,7 @@ input_blocked() {
     capture_system input
 }
 avd_frame() {
+    if ! healthy; then input_blocked health; return 1; fi
     if ! java -Djava.awt.headless=true -cp "$RUNNER_TEMP/capture-test" dev.ayaoriqa.AvdInput evidence "$1" \
         2>&1 | tee -a evidence/input.log; then
         input_blocked "$1"
@@ -31,15 +32,18 @@ check_user
 # the Binder request. A restarted system_server must prove readiness again.
 wait_pm
 test "$pm_state" = absent
+wait_home preinstall 90
 staged=/data/local/tmp/ayaori-proof.apk
 timeout -k 10 300 adb push test.apk "$staged"
 if ! current=$(pm_snapshot) || [[ $current != "$pm_pid absent" ]]; then
     capture_system preinstall
     wait_pm
     test "$pm_state" = absent
+    wait_home preinstall 90
 fi
 for attempt in 1 2; do
     check_user
+    healthy
     previous_pid=$pm_pid
     echo "Install attempt=$attempt pid=$pm_pid at replay $SECONDS s" | tee -a evidence/readiness.log
     log="evidence/install-$attempt.log"
@@ -60,11 +64,13 @@ for attempt in 1 2; do
     if [[ $previous_pid = "$pm_pid" ]] && ! grep -Eq "Can't find service: package|DeadObjectException|PackageManagerInternal\.freeStorage" "$log"; then
         exit 1
     fi
+    wait_home preinstall 90
     echo 'Retry once after confirmed service failure, readiness and verified package absence.'
 done
 echo "Package installed at replay $SECONDS s" | tee -a evidence/readiness.log
 check_user
-adb shell dumpsys package dev.ayaoriqa | grep -E 'userId=|targetSdk=|versionCode=' | tee evidence/package.log
+wait_home prelaunch 30
+adb shell dumpsys package dev.ayaoriqa | grep -E 'appId=|userId=|targetSdk=|versionCode=' | tee evidence/package.log
 grep -F 'targetSdk=35' evidence/package.log
 # Subscribe before launch. Re-reading only the current logcat ring loses
 # early worker reports on long TCG runs. The observer never clears logs or
@@ -83,6 +89,7 @@ stop_observer() {
 trap stop_observer EXIT
 # Same explicit MAIN/LAUNCHER target as tapping its icon. Never inject
 # the fixture, a file name, or a CLI mode through the exported Activity.
+healthy
 adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER \
     -n dev.ayaoriqa/.Proof | tee evidence/start.log
 grep -F 'Status: ok' evidence/start.log
@@ -93,6 +100,7 @@ progress=0
 for _ in $(seq 1 1050); do
     kill -0 "$observer" 2>/dev/null || { echo "lost activity log stream"; exit 1; }
     snapshot
+    if ! healthy; then input_blocked health; break; fi
     current=$(grep -cF 'AyaoriProof: EDITOR_PROGRESS ' evidence/launch.log || true)
     if (( current > progress )); then
         grep -F 'AyaoriProof: EDITOR_PROGRESS ' evidence/launch.log | tail -n "+$((progress+1))"
@@ -145,6 +153,7 @@ PY
 if [[ -f evidence/editor.log ]]; then tail -35 evidence/editor.log; fi
 grep -F "AyaoriProof: LAUNCH_PROFILE $expected" evidence/launch.log
 if [[ -f evidence/input.log ]] && grep -Fq AVD_INPUT_BLOCKED evidence/input.log; then exit 1; fi
+healthy
 grep -F TEST_OK evidence/launch.log
 if [[ ${INTEGRATED:-false} == true ]]; then
     python3 -B experiments/live/check_integrated.py evidence
