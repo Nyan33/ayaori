@@ -8,6 +8,6 @@ Read [Architecture](ARCHITECTURE.md) for boundaries and [Roadmap](ROADMAP.md) fo
 - No allocation, destruction of owned resources, locks, waits, I/O, logging or UI calls in the audio callback. Preallocate, bound the work and define overflow behavior. Reclaim retired state off the audio thread.
 - Treat a drag as one undoable edit. Preserve the last good save. Pair schema changes with a migration test and a previous-version fixture.
 - For timing changes, test different block sizes and boundary events. For UI changes, show desktop and touch layouts. Report exactly what ran, including device, audio route and buffer for latency claims. Mark untested platforms explicitly.
-- Keep experiments optional. Do not commit credentials, commercial plug-ins, vendor installers or unlicensed assets. Record source and license for dependencies and artwork. Do not select a project license on the owner's behalf.
+- Keep experiments optional. Do not commit credentials, commercial plug-ins, vendor installers or unlicensed assets. Record source and license for dependencies and artwork. Ayaori is GPL-3.0-only; see [LICENSE](LICENSE). Do not change the license on the owner's behalf.
 
 Keep changes scoped. Update the design when a boundary changes and the roadmap when a check actually passes.

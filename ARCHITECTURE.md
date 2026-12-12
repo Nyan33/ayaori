@@ -20,7 +20,7 @@ Use a matte graphite grid, clear bar lines and amber focus. Reserve physical dep
 | Platform adapters | CMake targets for miniaudio on Linux/Windows and Oboe on Android. Negotiate the actual stream format and handle interruptions outside the callback. |
 | Workers | Compile playback snapshots, load assets, write projects and run offline exports. Optional plug-in hosts live in separate processes. |
 
-CMake is the proposed build system. A Rust implementation of an isolated component remains an option if a measured benefit justifies the extra toolchain and ABI. Review Qt module selection, linkage and distribution terms before shipping. The project license is undecided.
+CMake is the proposed build system. A Rust implementation of an isolated component remains an option if a measured benefit justifies the extra toolchain and ABI. Review Qt module selection, linkage and distribution terms before shipping. Ayaori is licensed under the GNU General Public License, version 3 only (GPL-3.0-only); see [LICENSE](LICENSE). Third-party dependencies and assets retain their own licenses.
 
 ## Portable document
 
