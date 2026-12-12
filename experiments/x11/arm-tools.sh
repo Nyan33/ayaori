@@ -54,7 +54,7 @@ fi
 case "\${0##*/}" in
   aarch64-linux-android26-clang) target=aarch64-linux-android26 ;;
   x86_64-linux-android26-clang) target=x86_64-linux-android26 ;;
-  llvm-ar|llvm-ranlib|llvm-strip) exec '$llvm'/\${0##*/} "\$@" ;;
+  llvm-ar|llvm-ranlib|llvm-strip|ld.lld) exec '$llvm'/\${0##*/} "\$@" ;;
   *) exit 2 ;;
 esac
 # Ubuntu clang defaults to libgcc; Android r27c ships compiler-rt and libunwind.
@@ -62,7 +62,7 @@ exec '$llvm/clang' --rtlib=compiler-rt --unwindlib=libunwind --target="\$target"
    -resource-dir='$prebuilt/lib/clang/18' -L"$prebuilt/lib/clang/18/lib/linux/\${target%%-*}" --ld-path='$llvm/ld.lld' "\$@"
 EOF
     chmod 0755 "$prebuilt/bin/native-llvm-dispatch"
-    for cmd in aarch64-linux-android26-clang x86_64-linux-android26-clang llvm-ar llvm-ranlib llvm-strip; do
+    for cmd in aarch64-linux-android26-clang x86_64-linux-android26-clang llvm-ar llvm-ranlib llvm-strip ld.lld; do
         ln -sfn native-llvm-dispatch "$prebuilt/bin/$cmd"
     done
     printf '%s\n' 'int main(void) { return 0; }' > "$cache/toolchain-probe.c"
@@ -92,5 +92,9 @@ if [ "$ayaori_tools_status" -ne 0 ]; then
 fi
 NDK="$(cat "$AYAORI_ARM_TOOLS_DIR/NDK.path")"
 export NDK
+# libtool separately inspects LD, not clang's --ld-path. The runner's
+# native GNU ld does not target x86-64 on ARM64. Use lld for both ABIs.
+export LD="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/ld.lld"
+"$LD" -m elf_x86_64 --help | grep ': supported targets:.* elf'
 unset -f ayaori_prepare_arm_tools
 unset ayaori_tools_status
