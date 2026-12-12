@@ -66,6 +66,8 @@ Plan compile(const Song&, int rate = Rate);
 // Independent absolute-position rendering; no residual voices after seek/stop.
 // The caller supplies 2 * frames interleaved floats, and owns the immutable plan.
 void render(const Plan&, int position, int frames, float* stereo, bool loop = false) noexcept;
+// Render a single dry stereo bus. Out-of-range positions and tracks are silent.
+void renderTrack(const Plan&, int track, int position, int frames, float* stereo) noexcept;
 void audition(int track, int pitch, int velocity, int age, int frames, float* stereo) noexcept;
 int16_t quantize(float sample) noexcept;
 }

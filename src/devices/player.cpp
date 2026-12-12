@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "player.hpp"
+#include <algorithm>
+#include <cmath>
+
+namespace ayaori::devices {
+
+static void measure(Meters::Bus& bus, const float* audio, int frames) noexcept {
+    for (int i = 0; i < frames * 2; i += 2) {
+        bus.left = std::max(bus.left, std::abs(audio[i]));
+        bus.right = std::max(bus.right, std::abs(audio[i + 1]));
+    }
+}
+
+Player::Player(const Plan&) {}
+
+void Player::reset() noexcept {
+    next = -1;
+    levels = {};
+}
+
+void Player::process(const Plan& plan, int position, int frames, float* out) noexcept {
+    for (int t = 0; t < Master; ++t) {
+        renderTrack(plan, t, position, frames, scratch.data());
+        measure(levels.bus[t], scratch.data(), frames);
+
+    }
+    ayaori::render(plan, position, frames, out);
+    measure(levels.bus[Master], out, frames);
+}
+
+void Player::render(const Plan& plan, int position, int frames, float* stereo, bool loop) noexcept {
+    levels = {};
+    if (frames <= 0) return;
+    std::fill_n(stereo, size_t(frames) * 2, 0.f);
+    if (position < 0 || plan.frames <= 0) { reset(); return; }
+    if (loop) position %= plan.frames;
+    if (position != next) reset();
+    while (frames > 0 && position < plan.frames) {
+        const int n = std::min({frames, plan.frames - position, Block});
+        process(plan, position, n, stereo);
+        stereo += 2 * n;
+        frames -= n;
+        position += n;
+        if (position == plan.frames && loop) position = 0;
+    }
+    next = position;
+}
+
+} // namespace ayaori::devices

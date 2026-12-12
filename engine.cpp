@@ -170,6 +170,15 @@ void render(const Plan& p, int pos, int frames, float* out, bool loop) noexcept 
         pos = 0; out += count * 2; frames -= count;
     }
 }
+void renderTrack(const Plan& p, int track, int pos, int frames, float* stereo) noexcept {
+    if (frames <= 0) return;
+    std::fill_n(stereo, size_t(frames) * 2, 0.f);
+    if (pos < 0 || pos >= p.frames || track < 0 || track >= int(p.gains.size())) return;
+    const int count = std::min(frames, p.frames - pos);
+    for (const auto& n : p.tones)
+        if (n.track == track && n.first < pos + count && n.end > pos)
+            mix(n, pos, count, stereo, p.rate, &p.gains[track]);
+}
 void audition(int track, int pitch, int vel, int age, int count, float* stereo) noexcept {
     mix(tone(0, Rate/5, track, pitch, vel/160.0), age, count, stereo, Rate);
 }
