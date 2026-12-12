@@ -1,0 +1,36 @@
+#!/system/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# Runs under the installed APK UID. No root, chroot or capability grants.
+set -eu
+out=$1
+uid=$2
+who() {
+    echo "$1 PID=$2"
+    grep -E '^(Uid|CapEff):' "/proc/$2/status"
+    tr '\000' ' ' < "/proc/$2/cmdline"; echo
+    grep -Eq "^Uid:[[:space:]]+$uid[[:space:]]+$uid[[:space:]]+$uid[[:space:]]+$uid$" "/proc/$2/status"
+    grep -Eq '^CapEff:[[:space:]]+0+$' "/proc/$2/status"
+}
+who app "$3"
+who launcher "$$"
+r=/data/data/dev.ayaoriqa/files/rootfs
+mkdir -p tmp home/xuser
+cd work
+sha256sum host.exe notes.csv note-expression-synth.vst3/Contents/x86_64-win/note-expression-synth.vst3
+for pass in replay silent repeat; do
+    extra=''
+    if [ "$pass" = silent ]; then extra=--silent; fi
+    w='Z:\data\data\dev.ayaoriqa\files\rootfs\work'
+    /system/bin/toybox env -i HOME="$r/home/xuser" USER=xuser TMPDIR="$r/tmp" \
+        PATH="$r/opt/wine/bin:$r/usr/local/bin:$r/usr/bin:/system/bin" \
+        LD_LIBRARY_PATH="$r/usr/lib" BOX64_LD_LIBRARY_PATH="$r/usr/lib/x86_64-linux-gnu" \
+        BOX64_LOG=1 BOX64_DYNAREC=1 WINEPREFIX="$r/home/xuser/prefix" WINEARCH=win64 \
+        WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree,mshtml=' WINEDEBUG=fixme-all \
+        "$r/usr/local/bin/box64" "$r/opt/wine/bin/wine" "$w\\host.exe" \
+        "$w\\note-expression-synth.vst3" "$w\\notes.csv" "$w\\$pass.wav" $extra &
+    pid=$!
+    sleep 0.02
+    who box "$pid"
+    wait "$pid"
+    cp "$pass.wav" "$out/"
+done

@@ -1,0 +1,70 @@
+name: VST3 replay from an Android app UID
+on:
+  push:
+    branches: ['experiment/vst3-android-app']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Compile a no-permission test activity
+        working-directory: experiments/android-app
+        run: |
+          t="$ANDROID_HOME/build-tools/35.0.0"
+          jar="$ANDROID_HOME/platforms/android-35/android.jar"
+          javac -source 8 -target 8 -bootclasspath "$jar" -d . Proof.java
+          java -cp "$t/lib/d8.jar" com.android.tools.r8.D8 --min-api 26 --lib "$jar" --output . dev/ayaoriqa/Proof.class
+          "$t/aapt" package -f -M AndroidManifest.xml -I "$jar" -F unsigned.apk
+          zip -q unsigned.apk classes.dex
+          "$t/aapt" dump badging unsigned.apk
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: empty-test-shell
+          path: experiments/android-app/unsigned.apk
+          retention-days: 1
+  replay:
+    needs: build
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 18
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: empty-test-shell
+      - name: Fetch the exact Windows artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" \
+            https://api.github.com/repos/Nyan33/ayaori/actions/artifacts/16595062771/zip -o windows.zip
+      - name: Stage and sign privately on this ephemeral runner
+        run: |
+          curl -fsSL --retry 3 https://github.com/brunodev85/winlator/releases/download/v11.3.0/Winlator_11.3.apk -o winlator.apk
+          bash experiments/vst3-arm64/stage.sh
+          curl -fsSL --retry 3 https://dl.google.com/android/repository/build-tools_r35_linux.zip -o tools.zip
+          echo 'bd3a4966912eb8b30ed0d00b0cda6b6543b949d5ffe00bea54c04c81e1561d88  tools.zip' | sha256sum -c
+          unzip -p tools.zip android-15/lib/apksigner.jar > signer.jar
+          python3 experiments/android-app/pack.py
+          keytool -genkeypair -keystore test.p12 -alias lab -keyalg RSA -keysize 2048 -validity 2 -dname CN=Lab -storepass disposable
+          java -jar signer.jar sign --ks test.p12 --ks-pass pass:disposable --out test.apk unsigned.apk
+          java -jar signer.jar verify test.apk
+      - name: Install and launch from Android, verify replay
+        run: timeout -k 15 780 bash experiments/android-app/test.sh 2>&1 | tee evidence/device.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: android-app-evidence
+          path: evidence/
+          retention-days: 7
+          if-no-files-found: warn
