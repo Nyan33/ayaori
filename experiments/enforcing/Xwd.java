@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package dev.ayaoriqa;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.IntBuffer;
+
+// Kept Android-independent for byte-order and capture regression tests.
+final class Xwd {
+    static final int W=640,H=480;
+
+    // XWD file header is big endian; Xvfb's 24-bit TrueColor pixels are
+    // stored in 32-bit little-endian words on the ARM64 guest.
+    static int[] decode(byte[] bytes) throws IOException {
+        ByteBuffer data=ByteBuffer.wrap(bytes);
+        if(data.remaining()<100 || data.getInt(4)!=7 || data.getInt(8)!=2 ||
+           data.getInt(12)!=24 || data.getInt(16)!=W || data.getInt(20)!=H ||
+           data.getInt(28)!=0 || data.getInt(44)!=32 || data.getInt(48)!=W*4)
+            throw new IOException("unsupported XWD header");
+        int header=data.getInt(0), colors=data.getInt(76);
+        if (header<100 || header>4096 || colors<0 || colors>65536)
+            throw new IOException("XWD offsets");
+        int offset=header+12*colors;
+        if(offset<100 || offset>bytes.length-W*H*4)
+            throw new IOException("XWD length");
+        int r=data.getInt(56), g=data.getInt(60), b=data.getInt(64);
+        if(g!=0xff00 || !((r==0xff0000 && b==255)||(b==0xff0000 && r==255)))
+            throw new IOException("XWD masks");
+        data.position(offset);
+        int[] pixels=new int[W*H];
+        data.order(ByteOrder.LITTLE_ENDIAN).asIntBuffer().get(pixels);
+        for(int i=0;i<pixels.length;i++) {
+            int v=pixels[i];
+            if (r==255) v=(v&255)<<16 | (v&0xff00) | ((v>>16)&255);
+            pixels[i]=v|0xff000000;
+        }
+        return pixels;
+    }
+
+    // Compare the visible client against a top-down 32-bit Win32 BitBlt
+    // of the same view. Small differences such as cursor pixels or a
+    // blinking activity LED are acceptable. A decorated desktop isn't.
+    static int compare(int[] rgb,byte[] bmp,int x,int y) throws IOException {
+        if(rgb.length!=W*H || bmp.length<54) throw new IOException("incomplete frame");
+        ByteBuffer data=ByteBuffer.wrap(bmp).order(ByteOrder.LITTLE_ENDIAN);
+        int width=data.getInt(18),height=-data.getInt(22);
+        if(data.getShort(0)!=0x4d42 || data.getInt(2)!=bmp.length || data.getInt(10)!=54 ||
+           data.getInt(14)!=40 || data.getShort(26)!=1 || data.getShort(28)!=32 ||
+           data.getInt(30)!=0 || width<100 || height<100 || width>W || height>H ||
+           bmp.length!=54+4*width*height || x<0 || y<0 || x>W-width || y>H-height)
+            throw new IOException("unsupported or clipped Win32 client");
+        data.position(54);
+        IntBuffer expected=data.asIntBuffer();
+        int matched=0;
+        for(int row=0;row<height;row++) {
+            int offset=(y+row)*W+x;
+            for(int col=0;col<width;col++)
+                if(((rgb[offset+col]^expected.get())&0xffffff)==0) matched++;
+        }
+        if(matched*100<98*width*height)
+            throw new IOException("Win32 and X11 differ: "+matched+"/"+(width*height));
+        return matched;
+    }
+    static int delta(int[] a,int[] b,int x,int y) throws IOException {
+        if(a.length!=W*H || b.length!=W*H || x<11 || y<9 || x>W-9 || y>H-10)
+            throw new IOException("checkbox bounds");
+        int changes=0;
+        for(int j=y-9;j<y+10;j++) for(int i=x-11;i<x+9;i++)
+            if(a[j*W+i]!=b[j*W+i]) changes++;
+        return changes;
+    }
+}

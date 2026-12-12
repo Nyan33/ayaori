@@ -145,5 +145,9 @@ grep -F 'TAP_SENT x=' evidence/launch.log
 grep -F 'EDITOR_EXIT=0' evidence/launch.log
 grep -F 'X11_OK uid=' evidence/editor.log
 grep -F 'EDITOR_OK parameter=' evidence/editor.log
+grep -F 'SURFACE_OK side=before' evidence/launch.log
+grep -F 'SURFACE_OK side=after' evidence/launch.log
+grep -F 'REOPEN_OK normalized=1' evidence/editor.log
+grep -F 'VST_VIEW_REMOVED cycle=2' evidence/editor.log
 test -s evidence/vst3-android-before.png && test -s evidence/vst3-android-after.png
 echo ANDROID_WINDOW_OK

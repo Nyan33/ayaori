@@ -54,7 +54,14 @@ fails before the app starts.
 
 For an optional rendering control use both commit tags [editor only]
 and [wine check]. The same Windows executable and VST3 are run on a
-Linux x86_64 host under distribution Wine, once with software OpenGL
-and once without GLX. Each pass has a private prefix and temporary X
+Linux x86_64 host under distribution Wine, with software OpenGL, without GLX, and
+without GLX using WineD3D over Mesa lavapipe Vulkan. Each pass has a private prefix and temporary X
 display. This isolates an OpenGL dependency on that Wine build; it
 does not prove an Android diagnosis, input path or working phone.
+
+The Android Activity additionally compares at least 98% of the pixels of
+the **entire** Win32 client against its own independent X11 read, and counts
+changed X11 pixels in the checkbox. Only X11 supplies pixels to Android.
+The same controller survives release of the first view and parent HWND.
+A fresh IPlugView and HWND must show the changed checkbox; both views must
+detach before the worker exits. This tests view lifetime, not app restart.

@@ -99,11 +99,18 @@ struct Session {
     IPtr<Frame> frame = owned(new Frame);
     IPtr<IPlugView> view;
     bool ci = false, ei = false, attached = false;
-    ~Session() {
-        if (attached) view->removed();
+    bool detach() {
+        bool ok = !attached || view->removed()==kResultOk;
+        attached = false;
         if (view) view->setFrame(nullptr);
         view = nullptr;
-        if (frame->window && IsWindow(frame->window)) DestroyWindow(frame->window);
+        if (frame->window && IsWindow(frame->window))
+            ok = DestroyWindow(frame->window) && !IsWindow(frame->window) && ok;
+        frame->window = nullptr;
+        return ok;
+    }
+    ~Session() {
+        detach();
         if (ei) {
             controller->setComponentHandler(nullptr);
             controller->terminate();
@@ -112,7 +119,7 @@ struct Session {
     }
 };
 static LRESULT CALLBACK wndproc(HWND window, UINT msg, WPARAM w, LPARAM l) {
-    if (msg == WM_CLOSE || msg == WM_DESTROY) {
+    if (msg == WM_CLOSE) {
         PostQuitMessage(0);
         return 0;
     }
@@ -135,7 +142,7 @@ struct Image {
     std::vector<uint32_t> pixels;
     uint32_t color(int x, int y) const { return pixels.at(y*w+x) & 0xFFFFFFu; }
 };
-static Image screenshot(HWND window, const char* path) {
+static Image desktopPixels(HWND window) {
     POINT start{};
     RECT rect{};
     check(ClientToScreen(window,&start) && GetClientRect(window,&rect),"client bounds");
@@ -169,6 +176,17 @@ static Image screenshot(HWND window, const char* path) {
     DeleteDC(copy);
     ReleaseDC(nullptr,screen);
     check(copied,"desktop BitBlt");
+    return image;
+}
+static Image screenshot(HWND window, const char* path) {
+    auto image = desktopPixels(window);
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(info.bmiHeader);
+    info.bmiHeader.biWidth = image.w;
+    info.bmiHeader.biHeight = -image.h;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
     std::set<uint32_t> colors;
     for (auto v : image.pixels) {
         colors.insert(v & 0xFFFFFFu);
@@ -200,44 +218,103 @@ static void click(HWND window, POINT at) {
 }
 // Distinguish translator/desktop failures from VST failures. This small
 // probe is destroyed before LoadLibraryW. It is not a plug-in screenshot.
+static LRESULT CALLBACK probeProc(HWND h,UINT message,WPARAM wp,LPARAM lp) {
+    if (message != WM_PAINT) return DefWindowProcW(h,message,wp,lp);
+    PAINTSTRUCT paint{};
+    HDC dc=BeginPaint(h,&paint);
+    RECT a{0,0,48,100}, b{48,0,100,100};
+    HBRUSH left=CreateSolidBrush(RGB(0x15,0x82,0x49));
+    HBRUSH right=CreateSolidBrush(RGB(0xa6,0x31,0xc3));
+    if(dc && left && right) {
+        FillRect(dc,&a,left);
+        FillRect(dc,&b,right);
+    }
+    if(left) DeleteObject(left);
+    if(right) DeleteObject(right);
+    EndPaint(h,&paint);
+    return 0;
+}
 static void probeDesktop(bool manual) {
-    HWND h = CreateWindowExW(WS_EX_TOPMOST|WS_EX_TOOLWINDOW,L"STATIC",
-        L"Ayaori GDI probe",WS_POPUP|SS_BLACKRECT,12,12,96,56,nullptr,
-        nullptr,GetModuleHandleW(nullptr),nullptr);
+    WNDCLASSW cls{};
+    cls.hInstance=GetModuleHandleW(nullptr);
+    cls.lpfnWndProc=probeProc;
+    cls.lpszClassName=L"AyaoriDesktopProbe";
+    if(!RegisterClassW(&cls)) {
+        std::cerr << "WIN32_FAILED RegisterClass error=" << GetLastError() << '\n';
+        return;
+    }
+    HWND h = CreateWindowExW(WS_EX_TOPMOST|WS_EX_TOOLWINDOW,cls.lpszClassName,
+        L"Ayaori GDI probe",WS_POPUP,12,12,100,100,nullptr,nullptr,cls.hInstance,nullptr);
     if (!h) {
         std::cerr << "WIN32_FAILED CreateWindow error=" << GetLastError() << '\n';
         return;
     }
     ShowWindow(h,SW_SHOW);
     UpdateWindow(h);
-    pump(150);
-    HDC dc = GetDC(h);
-    RECT client{};
     POINT xy{0,0};
-    const auto left = RGB(0x15,0x82,0x49);
-    const auto right = RGB(0xa6,0x31,0xc3);
-    bool drew = dc && GetClientRect(h,&client) && ClientToScreen(h,&xy);
-    if (drew) {
-        RECT a{0,0,48,56}, b{48,0,96,56};
-        HBRUSH la=CreateSolidBrush(left), rb=CreateSolidBrush(right);
-        drew = la && rb && FillRect(dc,&a,la) && FillRect(dc,&b,rb);
-        if(la) DeleteObject(la);
-        if(rb) DeleteObject(rb);
-        GdiFlush();
+    bool painted=false;
+    uint32_t left=0,right=0;
+    for(int attempt=0;attempt<15 && !painted;++attempt) {
+        // Wine may still be presenting an earlier X11 frame. Use a
+        // normal WM_PAINT and the same desktop BitBlt as the real editor.
+        pump(100);
+        try {
+            auto image=desktopPixels(h);
+            left=image.color(24,24);
+            right=image.color(72,24);
+            xy={0,0};
+            painted=left==0x158249 && right==0xa631c3 && ClientToScreen(h,&xy);
+        } catch(const std::exception& error) {
+            std::cerr << "WIN32_READBACK " << error.what() << '\n';
+            break;
+        }
     }
-    if (dc) ReleaseDC(h,dc);
-    HDC desk = GetDC(nullptr);
-    bool painted = drew && desk && GetPixel(desk,xy.x+24,xy.y+24)==left &&
-        GetPixel(desk,xy.x+72,xy.y+24)==right;
-    if(desk) ReleaseDC(nullptr,desk);
     if (painted) {
         std::cout << "WIN32_WINDOW_OK x=" << xy.x << " y=" << xy.y
                   << " left=158249 right=a631c3" << '\n';
         // Let the Android Activity independently see these two desktop
         // samples via the private X server, not from a Windows BMP file.
         if (manual) pump(7000);
-    } else std::cerr << "WIN32_FAILED desktop readback" << '\n';
+    } else std::cerr << "WIN32_FAILED desktop readback left=" << std::hex << left
+                     << " right=" << right << std::dec << '\n';
     DestroyWindow(h);
+    UnregisterClassW(cls.lpszClassName,cls.hInstance);
+}
+
+static HWND attach(Session& s,const WNDCLASSW& cls) {
+    std::cout << "VST_STAGE createView" << '\n';
+    s.view = owned(s.controller->createView(ViewType::kEditor));
+    check(s.view != nullptr,"IEditController::createView returned null");
+    check(s.view->isPlatformTypeSupported(kPlatformTypeHWND) == kResultTrue,
+          "no VST3 HWND editor");
+    ViewRect size{};
+    check(s.view->getSize(&size) == kResultOk && size.getWidth() > 0 && size.getHeight() > 0,
+          "initial editor size");
+    s.frame->window = CreateWindowExW(WS_EX_TOPMOST,cls.lpszClassName,
+        L"Ayaori test | Note Expression Synth",style,8,8,410,460,nullptr,nullptr,cls.hInstance,nullptr);
+    HWND window = s.frame->window;
+    check(window != nullptr,"CreateWindow");
+    check(s.view->setFrame(s.frame.get()) == kResultOk,"setFrame");
+    RECT rect{0,0,size.getWidth(),size.getHeight()};
+    AdjustWindowRect(&rect,style,FALSE);
+    check(SetWindowPos(window,nullptr,0,0,rect.right-rect.left,rect.bottom-rect.top,
+          SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) != FALSE,"initial editor bounds");
+    ShowWindow(window,SW_SHOW);
+    SetForegroundWindow(window);
+    std::cout << "VST_STAGE attach" << '\n';
+    check(s.view->attached(window,kPlatformTypeHWND) == kResultOk,"IPlugView::attached");
+    s.attached = true;
+    std::cout << "VST_VIEW_ATTACHED width=" << size.getWidth() << " height=" << size.getHeight() << '\n';
+    pump(850);
+    return window;
+}
+static int checkboxDelta(const Image& a,const Image& b) {
+    check(a.w == b.w && a.h == b.h,"editor size changed");
+    int changed = 0;
+    for (int y = MulDiv(309,a.h,referenceH); y < MulDiv(328,a.h,referenceH); ++y)
+        for (int x = MulDiv(14,a.w,referenceW); x < MulDiv(34,a.w,referenceW); ++x)
+            changed += a.color(x,y) != b.color(x,y);
+    return changed;
 }
 
 int main(int argc, char** argv) try {
@@ -245,6 +322,10 @@ int main(int argc, char** argv) try {
     check(argc == 2 || (argc == 3 && std::string(argv[2]) == "--manual"),
           "usage: editor note-expression-synth.vst3 [--manual]");
     const bool manual = argc == 3;
+    // Windows CI captures into its requested working directory. The Android
+    // Activity verifies the private worker's screen readback on its work drive.
+    const auto pluginPath = fs::absolute(argv[1]);
+    if (manual) fs::current_path(pluginPath.parent_path());
     SetProcessDPIAware();
     struct Apartment {
         HRESULT setup = CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
@@ -255,7 +336,7 @@ int main(int argc, char** argv) try {
     std::cout << "VST_STAGE load" << '\n';
     auto context = owned(new HostApplication);
     std::string error;
-    auto module = VST3::Hosting::Module::create(fs::absolute(argv[1]).u8string(),error);
+    auto module = VST3::Hosting::Module::create(pluginPath.u8string(),error);
     if (!module) throw std::runtime_error("VST3 module load: " + error);
     const auto& factory = module->getFactory();
     factory.setHostContext(context.get());
@@ -275,36 +356,13 @@ int main(int argc, char** argv) try {
     check(s.controller->initialize(context.get()) == kResultOk,"controller initialize");
     s.ei = true;
     check(s.controller->setComponentHandler(s.handler.get()) == kResultOk,"setComponentHandler");
-    std::cout << "VST_STAGE createView" << '\n';
-    s.view = owned(s.controller->createView(ViewType::kEditor));
-    check(s.view != nullptr,"IEditController::createView returned null");
-    check(s.view->isPlatformTypeSupported(kPlatformTypeHWND) == kResultTrue,
-          "no VST3 HWND editor");
-    ViewRect size{};
-    check(s.view->getSize(&size) == kResultOk && size.getWidth() > 0 && size.getHeight() > 0,
-          "initial editor size");
     WNDCLASSW cls{};
     cls.hInstance = GetModuleHandleW(nullptr);
     cls.lpszClassName = L"AyaoriVst3EditorProof";
     cls.lpfnWndProc = wndproc;
     cls.hCursor = LoadCursorW(nullptr,IDC_ARROW);
     check(RegisterClassW(&cls) != 0,"RegisterClass");
-    s.frame->window = CreateWindowExW(WS_EX_TOPMOST,cls.lpszClassName,
-        L"Ayaori test | Note Expression Synth",style,20,20,410,460,nullptr,nullptr,cls.hInstance,nullptr);
-    HWND window = s.frame->window;
-    check(window != nullptr,"CreateWindow");
-    check(s.view->setFrame(s.frame.get()) == kResultOk,"setFrame");
-    RECT rect{0,0,size.getWidth(),size.getHeight()};
-    AdjustWindowRect(&rect,style,FALSE);
-    check(SetWindowPos(window,nullptr,0,0,rect.right-rect.left,rect.bottom-rect.top,
-          SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) != FALSE,"initial editor bounds");
-    ShowWindow(window,SW_SHOW);
-    SetForegroundWindow(window);
-    std::cout << "VST_STAGE attach" << '\n';
-    check(s.view->attached(window,kPlatformTypeHWND) == kResultOk,"IPlugView::attached");
-    s.attached = true;
-    std::cout << "VST_VIEW_ATTACHED width=" << size.getWidth() << " height=" << size.getHeight() << '\n';
-    pump(850);
+    HWND window = attach(s,cls);
     const double before = s.controller->getParamNormalized(bypass);
     check(before == 0. || before == 1.,"checkbox initial value");
     auto image = screenshot(window,"editor-before.bmp");
@@ -321,18 +379,27 @@ int main(int argc, char** argv) try {
     check(s.handler->ended && s.handler->last == after && after == 1. - before,
           "click did not complete the VST3 checkbox parameter gesture");
     POINT clear{MulDiv(185,image.w,referenceW),MulDiv(34,image.h,referenceH)};
-    if (!manual && ClientToScreen(window,&clear)) SetCursorPos(clear.x,clear.y);
+    if (ClientToScreen(window,&clear)) SetCursorPos(clear.x,clear.y);
     pump(350);
     const auto changed = screenshot(window,"editor-after.bmp");
-    check(changed.w == image.w && changed.h == image.h,"editor size changed on click");
-    int changedPixels = 0;
-    for (int y = MulDiv(309,image.h,referenceH); y < MulDiv(328,image.h,referenceH); ++y)
-        for (int x = MulDiv(14,image.w,referenceW); x < MulDiv(34,image.w,referenceW); ++x)
-            changedPixels += image.color(x,y) != changed.color(x,y);
+    const int changedPixels = checkboxDelta(image,changed);
     check(changedPixels >= 6,"checkbox pixels did not change");
     std::cout << "EDITOR_OK parameter=Bypass_Note_Expression id=" << bypass << " before=" << before
               << " after=" << after << " changedCheckboxPixels=" << changedPixels << '\n';
     if (manual) pump(60000); // Hold the real window for the second Android capture.
+    check(s.detach(),"first editor did not detach");
+    std::cout << "VST_VIEW_REMOVED cycle=1" << '\n';
+    pump(150);
+    HWND replacement=attach(s,cls);
+    check(s.controller->getParamNormalized(bypass)==after,"lost parameter when reopening");
+    const auto reopened=screenshot(replacement,"editor-reopened.bmp");
+    const int stillChanged=checkboxDelta(image,reopened);
+    const int drift=checkboxDelta(changed,reopened);
+    check(stillChanged>=6 && drift<stillChanged,"checkbox did not persist across reopen");
+    std::cout << "REOPEN_OK normalized=" << after << " changed=" << stillChanged
+              << " drift=" << drift << '\n';
+    check(s.detach(),"second editor did not detach");
+    std::cout << "VST_VIEW_REMOVED cycle=2" << '\n';
     return 0;
 } catch (const std::exception& e) {
     std::cerr << "EDITOR_FAILED: " << e.what() << '\n';

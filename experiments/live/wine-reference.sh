@@ -14,6 +14,12 @@ mkdir -p wine-evidence
 probe() (
     local tag=$1 option=$2
     export WINEPREFIX="$RUNNER_TEMP/ayaori-wine-$tag"
+    if [[ $tag == vulkan ]]; then
+        local drivers=(/usr/share/vulkan/icd.d/lvp_icd*.json)
+        [[ -s ${drivers[0]} ]] || return 2
+        export VK_DRIVER_FILES="${drivers[0]}" VK_ICD_FILENAMES="${drivers[0]}"
+        export WINE_D3D_CONFIG=renderer=vulkan
+    fi
     mkdir -m 700 "$WINEPREFIX"
     mkdir "wine-evidence/$tag"
     cd "wine-evidence/$tag"
@@ -33,11 +39,11 @@ probe() (
             "$WINELOADER" "$2" "$3" > editor.log 2>&1
         ' _ "$tag" "$host" "$plugin"
 )
-# Collect both results even if one of the Win32 calls fails. Do not mask
+# Collect all results even if one of the Win32 calls fails. Do not mask
 # infrastructure failure or a missing log as evidence of any graphics issue.
-for tag in with-glx without-glx; do
+for tag in with-glx without-glx vulkan; do
     option=+extension
-    if [[ $tag == without-glx ]]; then option=-extension; fi
+    if [[ $tag != with-glx ]]; then option=-extension; fi
     result=0
     probe "$tag" "$option" || result=$?
     log="wine-evidence/$tag/editor.log"
@@ -52,4 +58,7 @@ done
 grep -Fxq 'with-glx exit=0' wine-evidence/probes.log
 grep -Fq 'WIN32_WINDOW_OK ' wine-evidence/with-glx/editor.log
 grep -Fq 'EDITOR_OK parameter=' wine-evidence/with-glx/editor.log
+grep -Fq 'REOPEN_OK normalized=1' wine-evidence/with-glx/editor.log
+grep -Fq 'VST_VIEW_REMOVED cycle=2' wine-evidence/with-glx/editor.log
 test -s wine-evidence/without-glx/editor.log
+grep -Fq 'Using the Vulkan renderer.' wine-evidence/vulkan/editor.log

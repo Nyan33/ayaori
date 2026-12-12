@@ -8,7 +8,6 @@ import android.view.MotionEvent;
 import android.view.WindowManager;
 import android.widget.ImageView;
 import java.io.*;
-import java.nio.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.security.SecureRandom;
@@ -18,7 +17,7 @@ import java.util.regex.*;
 // A diagnostic Xvfb viewport, only for this process's authenticated X server.
 // Reads pixels from the live display, not the plug-in's screenshot BMPs.
 final class XDisplay {
-    static final int W=640,H=480;
+    static final int W=Xwd.W,H=Xwd.H;
     static final String TAG="AyaoriProof";
     final Activity owner;
     final File usr;
@@ -26,6 +25,7 @@ final class XDisplay {
     final String lib;
     volatile boolean acceptsTap;
     boolean shown,updated,desktopSeen;
+    int[] initial;
     XDisplay(Activity a) {
         owner=a;
         lib=a.getApplicationInfo().nativeLibraryDir;
@@ -71,33 +71,6 @@ final class XDisplay {
             Log.i(TAG,"TAP_SENT x="+x+" y="+y);
         } catch(Exception e) { Log.e(TAG,"TAP_FAILED",e); }
     }
-    // XWD file header is big endian; Xvfb's 24-bit TrueColor pixels are
-    // stored in 32-bit little-endian words on the ARM64 guest.
-    static int[] decode(byte[] bytes) throws IOException {
-        ByteBuffer data=ByteBuffer.wrap(bytes);
-        if(data.remaining()<100 || data.getInt(4)!=7 || data.getInt(8)!=2 ||
-           data.getInt(12)!=24 || data.getInt(16)!=W || data.getInt(20)!=H ||
-           data.getInt(28)!=0 || data.getInt(44)!=32 || data.getInt(48)!=W*4)
-            throw new IOException("unsupported XWD header");
-        int header=data.getInt(0), colors=data.getInt(76);
-        if (header<100 || header>4096 || colors<0 || colors>65536)
-            throw new IOException("XWD offsets");
-        int offset=header+12*colors;
-        if(offset<100 || offset>bytes.length-W*H*4)
-            throw new IOException("XWD length");
-        int r=data.getInt(56), g=data.getInt(60), b=data.getInt(64);
-        if(g!=0xff00 || !((r==0xff0000 && b==255)||(b==0xff0000 && r==255)))
-            throw new IOException("XWD masks");
-        data.position(offset);
-        int[] pixels=new int[W*H];
-        data.order(ByteOrder.LITTLE_ENDIAN).asIntBuffer().get(pixels);
-        for(int i=0;i<pixels.length;i++) {
-            int v=pixels[i];
-            if (r==255) v=(v&255)<<16 | (v&0xff00) | ((v>>16)&255);
-            pixels[i]=v|0xff000000;
-        }
-        return pixels;
-    }
     void update(File log) throws Exception {
         if(updated || !log.exists() || log.length()>262144) return;
         String s=new String(Files.readAllBytes(log.toPath()),StandardCharsets.UTF_8);
@@ -105,7 +78,7 @@ final class XDisplay {
             Matcher probe=Pattern.compile("WIN32_WINDOW_OK x=(\\d+) y=(\\d+) left=158249 right=a631c3").matcher(s);
             if(probe.find()) {
                 int px=Integer.parseInt(probe.group(1)),py=Integer.parseInt(probe.group(2));
-                int[] rgb=decode(Files.readAllBytes(new File(usr,"tmp/Xvfb_screen0").toPath()));
+                int[] rgb=Xwd.decode(Files.readAllBytes(new File(usr,"tmp/Xvfb_screen0").toPath()));
                 if(px>=0 && px<W-72 && py>=0 && py<H-24 &&
                    rgb[(py+24)*W+px+24]==0xff158249 && rgb[(py+24)*W+px+72]==0xffa631c3) {
                     desktopSeen=true;
@@ -113,13 +86,26 @@ final class XDisplay {
                 }
             }
         }
-        Matcher m=Pattern.compile("EDITOR_READY [^\\n]+desktopX=(\\d+) desktopY=(\\d+)").matcher(s);
+        Matcher m=Pattern.compile("EDITOR_READY [^\\n]+clientX=(\\d+) clientY=(\\d+) desktopX=(\\d+) desktopY=(\\d+)").matcher(s);
         if(!m.find()) return;
         final boolean after=s.contains("EDITOR_OK parameter=");
         if(shown && !after) return;
-        final int x=Integer.parseInt(m.group(1)),y=Integer.parseInt(m.group(2));
-        final Bitmap frame=Bitmap.createBitmap(decode(Files.readAllBytes(
-            new File(usr,"tmp/Xvfb_screen0").toPath())),W,H,Bitmap.Config.ARGB_8888);
+        final int x=Integer.parseInt(m.group(3)),y=Integer.parseInt(m.group(4));
+        int left=x-Integer.parseInt(m.group(1)),top=y-Integer.parseInt(m.group(2));
+        int[] rgb=Xwd.decode(Files.readAllBytes(new File(usr,"tmp/Xvfb_screen0").toPath()));
+        // The BMP is read for verification only. Display always uses the
+        // live framebuffer, never this host snapshot or a CI screenshot.
+        String side=after?"after":"before";
+        File bmp=new File(owner.getFilesDir(),"rootfs/work/editor-"+side+".bmp");
+        if(bmp.length()<54 || bmp.length()>54+W*H*4)
+            throw new IOException("invalid window capture size "+bmp.length());
+        int matched=Xwd.compare(rgb,Files.readAllBytes(bmp.toPath()),left,top);
+        if(!after) initial=rgb;
+        if(after && initial==null) throw new IOException("missing first paint");
+        int repaint=after?Xwd.delta(initial,rgb,x,y):0;
+        if(after && repaint<6) throw new IOException("no X11 checkbox repaint");
+        Log.i(TAG,"SURFACE_OK side="+side+" matched="+matched+" changed="+repaint);
+        final Bitmap frame=Bitmap.createBitmap(rgb,W,H,Bitmap.Config.ARGB_8888);
         shown=true;
         updated=after;
         owner.runOnUiThread(()->{

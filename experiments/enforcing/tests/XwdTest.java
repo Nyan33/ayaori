@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package dev.ayaoriqa;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.file.Files;
+import java.nio.file.Paths;
+
+final class XwdTest {
+    interface Checked { void run() throws IOException; }
+    static void reject(Checked r) throws Exception {
+        try { r.run(); } catch(IOException expected) { return; }
+        throw new AssertionError("invalid test input accepted");
+    }
+    static void require(boolean ok) {
+        if(!ok) throw new AssertionError();
+    }
+    static final int w=Xwd.W,h=Xwd.H;
+    static byte[] surface(byte[] client,int x,int y,boolean reversed) {
+        int offset=112+256*12;
+        ByteBuffer image=ByteBuffer.allocate(offset+w*h*4);
+        image.putInt(0,112).putInt(4,7).putInt(8,2).putInt(12,24).putInt(16,w).putInt(20,h)
+            .putInt(44,32).putInt(48,w*4).putInt(56,reversed?255:0xff0000).putInt(60,0xff00)
+            .putInt(64,reversed?0xff0000:255).putInt(76,256);
+        ByteBuffer bmp=ByteBuffer.wrap(client).order(ByteOrder.LITTLE_ENDIAN);
+        image.order(ByteOrder.LITTLE_ENDIAN);
+        int width=bmp.getInt(18),height=-bmp.getInt(22);
+        for(int j=0;j<height;j++) for(int i=0;i<width;i++) {
+            int v=bmp.getInt(54+4*(width*j+i));
+            if(reversed) v=(v&255)<<16 | (v&0xff00) | ((v>>16)&255);
+            image.putInt(offset+4*((y+j)*w+x+i),v);
+        }
+        return image.array();
+    }
+    public static void main(String[] args) throws Exception {
+        ByteBuffer fixture=ByteBuffer.allocate(54+4*150*240).order(ByteOrder.LITTLE_ENDIAN);
+        fixture.putShort(0,(short)0x4d42).putInt(2,fixture.capacity()).putInt(10,54).putInt(14,40)
+            .putInt(18,150).putInt(22,-240).putShort(26,(short)1).putShort(28,(short)32);
+        for(int n=0;n<150*240;n++) fixture.putInt(54+n*4,n*250375);
+        byte[] bmp=fixture.array();
+        for(boolean reverse:new boolean[]{false,true}) {
+            byte[] raw=surface(bmp,35,34,reverse);
+            int[] got=Xwd.decode(raw);
+            require(Xwd.compare(got,bmp,35,34)==150*240);
+            reject(()->Xwd.compare(got,bmp,36,34));
+            reject(()->Xwd.compare(got,bmp,Integer.MAX_VALUE,34));
+            reject(()->Xwd.compare(got,new byte[53],0,0));
+            reject(()->Xwd.delta(got,got,0,0));
+            require(Xwd.delta(got,got,70,80)==0);
+            ByteBuffer.wrap(raw).putInt(76,Integer.MAX_VALUE);
+            reject(()->Xwd.decode(raw));
+        }
+        reject(()->Xwd.decode(new byte[8]));
+        if(args.length==2) {
+            byte[] a=Files.readAllBytes(Paths.get(args[0])),b=Files.readAllBytes(Paths.get(args[1]));
+            int[] aa=Xwd.decode(surface(a,28,51,false)),bb=Xwd.decode(surface(b,28,51,true));
+            require(Xwd.compare(aa,a,28,51)==380*420 && Xwd.compare(bb,b,28,51)==380*420);
+            int changed=Xwd.delta(aa,bb,53,369);
+            require(changed>=6);
+            System.out.println("Windows capture roundtrip OK, changed checkbox pixels="+changed);
+        }
+        System.out.println("XWD positive and invalid-frame checks passed");
+    }
+}
