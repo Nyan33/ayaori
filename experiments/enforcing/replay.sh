@@ -14,6 +14,18 @@ capture_system() {
         > "evidence/system-$1.log" 2>&1 || true
 }
 source experiments/enforcing/ready.sh
+javac -d "$RUNNER_TEMP/capture-test" experiments/enforcing/tests/{AvdInput,CaptureProof}.java
+input_blocked() {
+    echo "AVD_INPUT_BLOCKED $1" | tee -a evidence/input.log
+    capture_system input
+}
+avd_frame() {
+    if ! java -Djava.awt.headless=true -cp "$RUNNER_TEMP/capture-test" dev.ayaoriqa.AvdInput evidence "$1" \
+        2>&1 | tee -a evidence/input.log; then
+        input_blocked "$1"
+        return 1
+    fi
+}
 check_user
 # Let services settle before the large file transfer, not only before
 # the Binder request. A restarted system_server must prove readiness again.
@@ -87,15 +99,20 @@ for _ in $(seq 1 1050); do
         progress=$current
     fi
     if [[ $tapped = 0 ]] && grep -q 'AyaoriProof: FRAME_BEFORE' evidence/launch.log; then
-        target=$(sed -nE 's/^.*AyaoriProof: FRAME_BEFORE x=([0-9]+) y=([0-9]+).*$/\1 \2/p' evidence/launch.log | tail -1)
-        read -r sx sy <<< "$target"
-        test "$sx" -gt 0; test "$sy" -gt 0
-        adb exec-out screencap -p > evidence/vst3-android-before.png
-        adb shell input tap "$sx" "$sy"
+        if ! avd_frame before; then break; fi
         tapped=1
+        # A tap swallowed by another window must not be sent again.
+        for _ in {1..15}; do
+            if grep -Fq 'AyaoriProof: TAP_CONTACT ' "$device_log"; then break; fi
+            sleep 2
+        done
+        if ! grep -Fq 'AyaoriProof: TAP_CONTACT ' "$device_log"; then
+            input_blocked no-contact
+            break
+        fi
     fi
     if [[ $captured = 0 ]] && grep -q 'AyaoriProof: FRAME_AFTER' evidence/launch.log; then
-        adb exec-out screencap -p > evidence/vst3-android-after.png
+        if ! avd_frame after; then break; fi
         captured=1
     fi
     if grep -Eq 'AyaoriProof: TEST_(OK|FAILED)|AndroidRuntime: Process: dev\.ayaoriqa,' evidence/launch.log; then break; fi
@@ -103,7 +120,7 @@ for _ in $(seq 1 1050); do
 done
 stop_observer
 trap - EXIT
-grep -Ev 'AyaoriProof: (TRACE|GUI|MISSING|IDLE) ' evidence/launch.log || true
+grep -Ev 'AyaoriProof: (TRACE|GUI|PREVIEW|MISSING|IDLE) ' evidence/launch.log || true
 adb logcat -d | grep -E 'avc:.*(ayaori|box64|wine)|Fatal signal.*(box64|wine)' | tail -40 > evidence/denials.log || true
 cat evidence/denials.log
 check_user
@@ -111,7 +128,7 @@ python3 - <<'PY'
 from pathlib import Path
 import base64, re
 log=Path('evidence/launch.log').read_text(errors='replace')
-for label,name in [('GUI','editor'),('TRACE','app'),('MISSING','missing'),('IDLE','idle')]:
+for label,name in [('GUI','editor'),('PREVIEW','preview'),('TRACE','app'),('MISSING','missing'),('IDLE','idle')]:
     if 'AyaoriProof: '+label+' ' not in log: continue
     chunks=re.findall(r'AyaoriProof: '+label+r' (\d+)/(\d+) (\S+)',log)
     data=bytearray()
@@ -127,6 +144,7 @@ for label,name in [('GUI','editor'),('TRACE','app'),('MISSING','missing'),('IDLE
 PY
 if [[ -f evidence/editor.log ]]; then tail -35 evidence/editor.log; fi
 grep -F "AyaoriProof: LAUNCH_PROFILE $expected" evidence/launch.log
+if [[ -f evidence/input.log ]] && grep -Fq AVD_INPUT_BLOCKED evidence/input.log; then exit 1; fi
 grep -F TEST_OK evidence/launch.log
 if [[ ${INTEGRATED:-false} == true ]]; then
     python3 -B experiments/live/check_integrated.py evidence
@@ -186,7 +204,6 @@ grep -F 'SURFACE_OK side=after' evidence/launch.log
 grep -F 'REOPEN_OK normalized=1' evidence/editor.log
 grep -F 'VST_VIEW_REMOVED cycle=2' evidence/editor.log
 test -s evidence/vst3-android-before.png && test -s evidence/vst3-android-after.png
-javac -d "$RUNNER_TEMP/capture-test" experiments/enforcing/tests/CaptureProof.java
 java -Djava.awt.headless=true -cp "$RUNNER_TEMP/capture-test" dev.ayaoriqa.CaptureProof evidence \
     | tee evidence/compositor.log
 echo ANDROID_WINDOW_OK

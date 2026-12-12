@@ -21,6 +21,9 @@ def has(log, pattern):
 
 def stages(folder):
     editor = read(folder, "editor.log")
+    blocked = has(read(folder, "input.log"), r"^AVD_INPUT_BLOCKED ")
+    if blocked and not editor:
+        editor = read(folder, "preview.log")
     launch = read(folder, "launch.log")
     device = read(folder, "device.log")
     package = read(folder, "package.log")
@@ -69,7 +72,7 @@ def stages(folder):
     tap = frame and has(launch, r"AyaoriProof: TAP_SENT x=\d+ y=\d+$")
     screenshots = all((folder / f"vst3-android-{s}.png").is_file() and
                       (folder / f"vst3-android-{s}.png").stat().st_size > 32 for s in ("before", "after"))
-    exited = has(launch, r"AyaoriProof: EDITOR_EXIT=0$") and has(launch, r"AyaoriProof: TEST_OK$")
+    exited = not blocked and has(launch, r"AyaoriProof: EDITOR_EXIT=0$") and has(launch, r"AyaoriProof: TEST_OK$")
     before_surface = frame and has(launch, r"AyaoriProof: SURFACE_OK side=before matched=\d+ changed=0$")
     after_surface = param and has(launch, r"AyaoriProof: SURFACE_OK side=after matched=\d+ changed=[1-9]\d*$")
     reopen = (param and has(editor, "^VST_VIEW_REMOVED cycle=1$") and
@@ -90,6 +93,8 @@ def stages(folder):
         failure = "android-readiness"
     elif not launch and read(folder,"start.log"):
         failure = "android-launch"
+    elif blocked:
+        failure = "android-foreground-or-touch"
     elif not sandbox:
         failure = "app-or-incomplete-trace"
     elif not x11:

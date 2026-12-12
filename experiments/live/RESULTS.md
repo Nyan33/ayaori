@@ -57,6 +57,20 @@ runner now rejects that trace before letting the client proceed.
 lost Android's system server before the app started. That is not evidence
 of a plug-in crash.
 
+[The next signed APK](https://github.com/Nyan33/ayaori/actions/runs/49024386986)
+installed on the first attempt. On Android the real Dexed IPlugView
+attached at 866 × 674 and 583,590 Win32 client pixels matched the private
+X11 display. AudioTrack moved and nine windows of the initial C4 + G4
+chord reached QEMU. **No edit was confirmed**: Android's own System UI
+ANR dialog obscured the control at (134, 493). This was a failed run.
+
+The host-only driver now checks foreground identity before and after each
+screen capture and keeps the original PNGs. Only on the disposable AVD,
+if the exact same System UI ANR and window ID are confirmed, it can choose
+the standard Wait action once. A changed dialog, repeat obstruction, lost
+focus or unacknowledged input stops the test. This is not an Android app
+permission or a requirement for using the plug-in on a phone.
+
 The integrated lane requires a real compositor capture, a touch that lands
 on that same visible control, VST3 callbacks, a matching repaint, a moving
 AudioTrack, a second audible attack with **unchanged** input notes,

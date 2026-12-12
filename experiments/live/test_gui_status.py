@@ -47,6 +47,14 @@ class Stages(unittest.TestCase):
         (self.d/"install-1.log").write_text("Failure calling service package: Broken pipe\n")
         self.assertEqual(stages(self.d)["first_unconfirmed"],"android-package-install")
 
+    def test_avd_obstruction_retains_a_diagnostic_not_a_pass(self):
+        (self.d/"input.log").write_text("AVD_INPUT_BLOCKED before\n")
+        (self.d/"preview.log").write_text(self.base+self.frame)
+        report=stages(self.d)
+        self.assertEqual(report["first_unconfirmed"],"android-foreground-or-touch")
+        self.assertTrue(report["gates"]["editor_ready"])
+        self.assertFalse(report["gates"]["clean_exit"])
+
     def test_explorer_loop_without_desktop(self):
         for hwnd in ("00000000C0000005","0xc0000005","0000000000000000"):
             log = self.x+"WINE_DESKTOP_READY\ndesktop message loop starting on hwnd "+hwnd+"\n"

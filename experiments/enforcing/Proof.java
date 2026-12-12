@@ -142,7 +142,10 @@ public final class Proof extends Activity implements Runnable {
         if(integrated) {
             // No device replay here. Probe a new component, not a held
             // note or cached PCM, while the independent UI check finishes.
-            guard.arm("post-restore PCM",300000);
+            // The TCG guest took 156 s to attach its first Dexed view.
+            // Two more real attachments and the 60 s capture hold still
+            // share the fixed outer VM deadline.
+            guard.arm("post-restore PCM",600000);
             Log.i(TAG,RecallProbe.run(in,commands,dexed));
             guard.arm("post-restore shutdown",90000);
         }
@@ -302,7 +305,14 @@ public final class Proof extends Activity implements Runnable {
                     while(android.os.SystemClock.elapsedRealtime()<deadline) {
                         if(editor.waitFor(2,TimeUnit.SECONDS)) { exited=true;break; }
                         if(integrated && player.isDone()) player.get();
-                        try { display.update(editorLog,integrated,audioMoving); }
+                        try {
+                            boolean first=!display.shown;
+                            display.update(editorLog,integrated,audioMoving);
+                            // Preserve the actual first paint even if the host
+                            // aborts early due to an obstructed AVD. This is
+                            // never a substitute for the complete GUI trace.
+                            if(first && display.shown) trace(editorLog,"PREVIEW");
+                        }
                         catch(Exception e) { Log.e(TAG,"XWD error",e); break; }
                     }
                     if(integrated && exited) player.get(45,TimeUnit.SECONDS);

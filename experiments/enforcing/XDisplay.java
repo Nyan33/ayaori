@@ -127,7 +127,8 @@ final class XDisplay {
         "VST_STAGE attach", "VST_VIEW_ATTACHED", "EDITOR_READY name=",
         "DUPLEX_ARMED", "beginEdit id=", "endEdit id=", "EDITOR_OK parameter=",
         "VST_VIEW_REMOVED cycle=1", "REOPEN_OK normalized=", "VST_VIEW_REMOVED cycle=2",
-        "STATE_CAPTURED processor_bytes=", "STATE_RECALLED id=", "EDITOR_FAILED:"
+        "STATE_CAPTURED processor_bytes=", "STATE_RECALLED id=", "RECALL_CONFIGURED ",
+        "RECALL_END batches=", "VST_MODULE_RELEASED", "VST_HOST_CLOSED", "EDITOR_FAILED:"
     };
     private final boolean[] reported=new boolean[STAGES.length];
     private long observedLength;
