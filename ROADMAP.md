@@ -1,11 +1,11 @@
 # Ayaori · Roadmap
 
-All milestones are open. The native workstation and the optional Windows plug-in experiment can progress independently. Each milestone ends with a reproducible demonstration, not a feature count.
+All milestones are open. Checked items below refer to the headless prototype only. The native workstation and the optional Windows plug-in experiment can progress independently. Each milestone ends with a reproducible demonstration, not a feature count.
 
 ## M0 · Hear the same bar everywhere
 
-- [ ] Build a headless C++20 engine and a simple built-in instrument. Schedule a bar with a retrigger, a rest and a note crossing a block boundary.
-- [ ] Render at 44.1 and 48 kHz with 64, 128, 256 and irregular block sizes. Compare event sample positions and output length across partitions at each rate. Check for finite, non-silent audio and no stuck voices after stop or seek.
+- [x] Build a headless C++20 engine and a simple built-in instrument. Schedule a bar with a retrigger, a rest and a note crossing a block boundary.
+- [x] Render at 44.1 and 48 kHz with 64, 128, 256 and irregular block sizes. Compare event sample positions and output length across partitions at each rate. Check for finite, non-silent audio and no stuck voices after stop or seek.
 - [ ] Smoke-test Windows first, then Linux and a physical Android device. Record the negotiated format and route. On Android, interrupt playback and reconnect headphones without crashing or leaving a sustained note.
 
 **Pass:** the same session plays on all three platforms and renders offline with no device, UI or external instrument.

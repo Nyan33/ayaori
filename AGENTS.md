@@ -1,6 +1,6 @@
 # Working on Ayaori
 
-Read [Architecture](ARCHITECTURE.md) for boundaries and [Roadmap](ROADMAP.md) for acceptance tests. This is a design baseline. There is no build or test command yet. Document the first reproducible commands when the targets exist.
+Read [Architecture](ARCHITECTURE.md) for boundaries and [Roadmap](ROADMAP.md) for acceptance tests. See [README](README.md) for the prototype build and test commands.
 
 - Keep Linux and Android first-class. Windows is supported and useful for early smoke tests. An Android build must work without Wine, third-party plug-ins or a network connection.
 - Implement a musical interaction end to end. A note you draw must play, undo, survive reopening and appear in the export. Do not ship dummy controls to imply progress.

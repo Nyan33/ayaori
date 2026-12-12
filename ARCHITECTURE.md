@@ -48,3 +48,7 @@ First prove a small Windows x64 VST3 host outside the app. A Linux-native test u
 Prove offline audio and state recall before attempting live IPC. For live use, exchange timestamped events and preallocated audio blocks with sequence numbers. Account for the extra buffering in latency reports. On a missed deadline, silence only that instrument, discard stale replies and count misses. A crashed worker must not block editing or saving. Keep editor-window integration separate from audio processing.
 
 See [Roadmap](ROADMAP.md) for checks and stop conditions.
+
+## Windows proof-of-concept boundary
+
+The prototype in [README](README.md) uses Win32/GDI+ and a polling waveOut adapter for initial Windows tests, not as the planned cross-platform UI. A bounded song compiles on the UI thread; atomic single-slot publication and retirement transfer immutable plans. Each tone has a fixed half-open interval and a waveform determined by absolute sample age, so seek and loop do not retain hidden voice state. The headless core and project codec have no GUI or device dependency. Export uses a separate snapshot and worker. The v1 manifest fixes track instruments and placement lengths and omits assets, pan and plug-ins; a future extension requires migration.

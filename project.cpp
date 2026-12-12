@@ -1,0 +1,142 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "project.hpp"
+#include <charconv>
+#include <fstream>
+#include <sstream>
+#include <stdexcept>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
+namespace ayaori {
+namespace fs = std::filesystem;
+static void check(bool ok) {
+    if (!ok) throw std::runtime_error("Invalid or unsupported Ayaori project");
+}
+// A deliberately narrow JSON profile: canonical key order; arrays of integers.
+// v1 has no strings supplied by the user, opaque data, or asset references.
+std::string encode(const Song& s) {
+    check(s.valid());
+    std::ostringstream o;
+    o.imbue(std::locale::classic());
+    o << "{\"schema\":1,\"ppq\":960,\"meter\":[4,4],\"bpm\":" << s.bpm
+      << ",\"nextId\":" << s.nextId << ",\"tracks\":[";
+    int id = 0;
+    for (auto& t : s.tracks) {
+        if (id) o << ',';
+        o << "\n{\"id\":" << ++id << ",\"gain\":" << t.gain << ",\"mute\":" << int(t.mute)
+          << ",\"clips\":[";
+        int start = 0;
+        for (auto& c : t.clips) {
+            if (start) o << ',';
+            o << "{\"id\":" << c.id << ",\"start\":" << start << ",\"notes\":[";
+            bool comma = false;
+            for (auto& n : c.notes) {
+                if (comma) o << ',';
+                o << '[' << n.id << ',' << n.tick << ',' << n.length << ',' << n.pitch << ',' << n.velocity << ']';
+                comma = true;
+            }
+            o << "]}";
+            start += ClipTicks;
+        }
+        o << "]}";
+    }
+    return o.str() + "]}\n";
+}
+Song decode(std::string_view in) {
+    check(in.size() <= 256 * 1024);
+    auto space = [&] { in.remove_prefix(std::min(in.size(), in.find_first_not_of(" \n\t\r"))); };
+    auto token = [&](std::string_view t) {
+        space(); check(in.starts_with(t)); in.remove_prefix(t.size());
+    };
+    auto number = [&] {
+        space();
+        int n = 0;
+        check(!in.empty() && in.front() >= '0' && in.front() <= '9');
+        auto [p, ec] = std::from_chars(in.data(), in.data()+in.size(), n);
+        check(ec == std::errc{} && (in.front() != '0' || p == in.data()+1));
+        in.remove_prefix(p-in.data()); return n;
+    };
+    Song s;
+    token("{\"schema\":1,\"ppq\":960,\"meter\":[4,4],\"bpm\":"); s.bpm = number();
+    token(",\"nextId\":"); s.nextId = number(); token(",\"tracks\":[");
+    int id = 0;
+    for (auto& t : s.tracks) {
+        if (id) token(",");
+        token("{\"id\":"); check(number() == ++id);
+        token(",\"gain\":"); t.gain = number();
+        token(",\"mute\":"); int mute = number(); check(mute < 2); t.mute = mute;
+        token(",\"clips\":[");
+        int start = 0;
+        for (auto& c : t.clips) {
+            if (start) token(",");
+            token("{\"id\":"); c.id = number();
+            token(",\"start\":"); check(number() == start); start += ClipTicks;
+            token(",\"notes\":["); space();
+            while (!in.starts_with("]")) {
+                if (!c.notes.empty()) token(",");
+                check(c.notes.size() < MaxNotes);
+                token("["); int nid = number(); token(","); int tick = number();
+                token(","); int length = number(); token(","); int pitch = number();
+                token(","); int velocity = number(); token("]");
+                c.notes.push_back({nid, tick, length, pitch, velocity}); space();
+            }
+            token("]}");
+        }
+        token("]}");
+    }
+    token("]}"); space(); check(in.empty() && s.valid()); return s;
+}
+Song readSong(const fs::path& path) {
+    std::ifstream f(path, std::ios::binary | std::ios::ate);
+    auto len = f.tellg();
+    check(len >= 0 && len <= 256*1024);
+    std::string in(size_t(len), '\0'); f.seekg(0);
+    check(bool(f.read(in.data(), len))); return decode(in);
+}
+// Stage in an exclusively created sibling directory. Never truncate the target.
+template<class Write> static void replace(const fs::path& path, Write write) {
+    fs::path stage = path; stage += ".saving";
+    if (!fs::create_directory(stage)) throw std::runtime_error("Staging directory exists");
+    fs::path tmp = stage / "part";
+    try {
+        std::ofstream out;
+        out.exceptions(std::ios::badbit | std::ios::failbit);
+        out.open(tmp, std::ios::binary);
+        write(out); out.close();
+#ifdef _WIN32
+        if (!MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+            throw std::runtime_error("Cannot replace the destination");
+#else
+        fs::rename(tmp, path);
+#endif
+    } catch (...) {
+        std::error_code ec;
+        fs::remove(tmp, ec); fs::remove(stage, ec); throw;
+    }
+    std::error_code ec; fs::remove(stage, ec);
+}
+void saveSong(const Song& song, const fs::path& path) {
+    if (fs::exists(path)) (void)readSong(path); // Protect newer/unknown schemas.
+    auto data = encode(song);
+    replace(path, [&](auto& o) { o << data; });
+}
+void writeWav(const Plan& plan, const fs::path& path) {
+    replace(path, [&](auto& o) {
+        auto put = [&](uint32_t x, int n) { while (n--) { o.put(char(x & 255)); x >>= 8; } };
+        o << "RIFF"; put(36 + plan.frames*4,4); o << "WAVEfmt "; put(16,4);
+        put(1,2); put(2,2); put(plan.rate,4); put(plan.rate*4,4); put(4,2); put(16,2);
+        o << "data"; put(plan.frames*4,4);
+        std::array<float, 4096> buf;
+        for (int p = 0; p < plan.frames; p += 2048) {
+            int n = std::min(2048, plan.frames-p);
+            render(plan, p, n, buf.data());
+            for (int i = 0; i < n*2; ++i) put(uint16_t(quantize(buf[i])),2);
+        }
+    });
+}
+}

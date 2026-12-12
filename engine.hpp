@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include <array>
+#include <cstdint>
+#include <vector>
+
+namespace ayaori {
+constexpr int PPQ = 960, Step = PPQ / 4, ClipTicks = 16 * PPQ, SongTicks = 2 * ClipTicks;
+constexpr int Rate = 48000, MaxNotes = 256;
+struct Note {
+    int id, tick, length, pitch, velocity;
+    bool operator==(const Note&) const = default;
+};
+struct Clip {
+    int id = 0;
+    std::vector<Note> notes;
+    bool operator==(const Clip&) const = default;
+};
+struct Track {
+    int gain = 76;
+    bool mute = false;
+    std::array<Clip, 2> clips;
+    bool operator==(const Track&) const = default;
+};
+// The first schema has fixed track IDs, instruments and placements: drums, bass,
+// lead. Each of the two clip slots is an independent four-bar placement.
+struct Song {
+    int bpm = 120, nextId = 1;
+    std::array<Track, 3> tracks;
+    Song();
+    void duplicate(int track, int from);
+    bool valid() const;
+    bool operator==(const Song&) const = default;
+};
+Song demo();
+struct History {
+    Song song;
+    bool commit(const Song& before);
+    bool undo();
+    bool redo();
+private:
+    std::vector<Song> past, future;
+};
+struct Event {
+    int frame, track, pitch, id;
+    bool on;
+};
+struct Tone {
+    int first, end, track, pitch;
+    double level, radians;
+};
+struct Plan {
+    int rate, frames;
+    std::vector<Event> events;
+    std::vector<Tone> tones;
+};
+int frameAt(int tick, int bpm, int rate);
+Plan compile(const Song&, int rate = Rate);
+// Independent absolute-position rendering; no residual voices after seek/stop.
+// The caller supplies 2 * frames interleaved floats, and owns the immutable plan.
+void render(const Plan&, int position, int frames, float* stereo, bool loop = false) noexcept;
+void audition(int track, int pitch, int velocity, int age, int frames, float* stereo) noexcept;
+int16_t quantize(float sample) noexcept;
+}
