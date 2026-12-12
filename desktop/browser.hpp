@@ -22,12 +22,13 @@ struct Browser final : QWidget {
     QLabel* count;
     QWidget *audition,*wave;
     QLabel *sampleName,*info;
-    Button *listen,*autoListen;
+    Button *listen,*autoListen,*assign;
     ayaori::SamplePtr sample;
     unsigned sequence=0;
     QString selection;
     void choose(const QModelIndex& idx);
     void play();
+    void attach(int track);
     void syncPreview();
     void hideEvent(QHideEvent*) override;
     QString current;

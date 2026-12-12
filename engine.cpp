@@ -19,6 +19,7 @@ void Song::duplicate(int track, int from) {
     clips.at(1 - from) = std::move(copy);
 }
 bool Song::valid() const {
+    if (!meter.valid() || master<0 || master>100) return false;
     if (bpm < 60 || bpm > 200 || nextId < 1 || nextId > 1000000000) return false;
     std::set<int> ids;
     auto fresh = [&](int id) { return id > 0 && id < nextId && ids.insert(id).second; };
@@ -27,7 +28,7 @@ bool Song::valid() const {
         if (!fresh(clip.id) || !clip.valid() || find(clip.target) != &clip) return false;
     }
     for (auto& track : tracks) {
-        if (track.gain < 0 || track.gain > 100) return false;
+        if (track.gain < 0 || track.gain > 100 || !track.sample.valid() || track.balance<0 || track.balance>100) return false;
         for (auto& clip : track.clips) {
             if (!fresh(clip.id) || clip.notes.size() > MaxNotes) return false;
             std::array<int, 64> voices{};
@@ -97,10 +98,13 @@ Plan compile(const Song& s, int rate) {
     if (!s.valid() || rate < 8000 || rate > 192000) throw std::invalid_argument("Invalid song or rate");
     Plan plan{};
     plan.rate = rate;
+    plan.master=s.master;
     plan.clock = timeline(s,rate);
     plan.frames = plan.clock.frame(SongTicks);
     for (int t = 0; t < 3; ++t) {
         auto& track = s.tracks[t];
+        plan.samples[t] = track.sample;
+        plan.balance[t] = track.balance;
         if (track.mute && !s.find({Param::Mute,t+1})) continue;
         plan.gains[t] = levels(s,t,plan.clock);
         for (int c = 0; c < 2; ++c) {
@@ -120,9 +124,13 @@ Plan compile(const Song& s, int rate) {
 }
 // Each tone is a closed-form function of its age. Rendering the intersection
 // [first,end) cannot accumulate phase drift, even across arbitrary partitions.
-static void mix(const Tone& n, int pos, int count, float* out, int rate, const GainMap* gain=nullptr) noexcept {
+static void mix(const Tone& n, int pos, int count, float* out, int rate, const GainMap* gain=nullptr,
+                const SampleSlot* instrument=nullptr, int balance=50) noexcept {
+    float left=std::min(1.f,(100-balance)/50.f),right=std::min(1.f,balance/50.f);
     const int first = std::max(pos, n.first), end = std::min(pos + count, n.end);
     const double inv = 1.0 / rate;
+    const Sample* sample=instrument ? instrument->data.get() : nullptr;
+    const double ratio=sample?std::exp2((n.pitch-instrument->rootKey)/12.)*sample->rate/rate:1.;
     const GainTick* segment = nullptr;
     if (gain && !gain->empty()) {
         auto after = std::upper_bound(gain->begin(),gain->end(),first,
@@ -132,8 +140,10 @@ static void mix(const Tone& n, int pos, int count, float* out, int rate, const G
     for (int i = first; i < end; ++i) {
         uint32_t age = uint32_t(i - n.first);
         double t = age * inv, phase = t * n.radians;
-        double x;
-        if (n.track == 0) {
+        double x=0;
+        if(sample) {
+            if(age*ratio>=sample->frames())break;
+        } else if (n.track == 0) {
             uint32_t r = age * 0x9e3779b9u;
             r = (r ^ (r >> 16)) * 0x85ebca6bu;
             double noise = double(r >> 8) / 8388608.0 - 1.0;
@@ -149,13 +159,20 @@ static void mix(const Tone& n, int pos, int count, float* out, int rate, const G
                 * (.24 + .76*std::exp(-6*t));
         }
         double envelope = std::min({1.0, t * (n.track == 0 ? 1500 : 240), (n.end-i)*inv*70});
-        float value = float(x * envelope * n.level);
+        float scale=1.f;
         if (segment) {
             if (i >= segment[1].first) ++segment; // One sentinel at song end.
-            value *= segment->gain + (i-segment->first)*segment->slope;
+            scale = segment->gain + (i-segment->first)*segment->slope;
         }
-        out[2*(i-pos)] += value * (n.track == 2 ? .82f : 1.f);
-        out[2*(i-pos)+1] += value * (n.track == 1 ? .92f : 1.f);
+        if(sample){
+            float value=scale*float(n.level*std::min(1.,(n.end-i)*inv*200));
+            out[2*(i-pos)]+=sample->at(age*ratio,0)*value*left;
+            out[2*(i-pos)+1]+=sample->at(age*ratio,1)*value*right;
+        }else{
+            float value=float(x*envelope*n.level)*scale;
+            out[2*(i-pos)]+=value*(n.track==2?.82f:1.f)*left;
+            out[2*(i-pos)+1]+=value*(n.track==1?.92f:1.f)*right;
+        }
     }
 }
 void render(const Plan& p, int pos, int frames, float* out, bool loop) noexcept {
@@ -165,10 +182,23 @@ void render(const Plan& p, int pos, int frames, float* out, bool loop) noexcept 
     while (frames > 0 && pos < p.frames) {
         int count = std::min(p.frames - pos, frames);
         for (auto& n : p.tones)
-            if (n.first < pos + count && n.end > pos) mix(n, pos, count, out, p.rate,&p.gains[n.track]);
+            if (n.first < pos + count && n.end > pos) mix(n,pos,count,out,p.rate,&p.gains[n.track],&p.samples[n.track],p.balance[n.track]);
+        if(p.master!=100)for(int i=0;i<2*count;++i)out[i]*=p.master*.01f;
         if (!loop) break;
         pos = 0; out += count * 2; frames -= count;
     }
+}
+void renderTrack(const Plan& p,int track,int pos,int frames,float* out) noexcept {
+    if(frames<=0)return;
+    std::fill_n(out,2*frames,0.f);
+    if(track<0 || track>=3 || pos<0 || pos>=p.frames)return;
+    int count=std::min(p.frames-pos,frames);
+    for(const auto& n:p.tones)if(n.track==track && n.first<pos+count && n.end>pos)
+        mix(n,pos,count,out,p.rate,&p.gains[track],&p.samples[track],p.balance[track]);
+}
+void audition(const Plan& p,int track,int pitch,int vel,int age,int count,float* stereo) noexcept {
+    if(track>=0 && track<3)
+        mix(tone(0,p.rate/5,track,pitch,vel/160.),age,count,stereo,p.rate,nullptr,&p.samples[track]);
 }
 void audition(int track, int pitch, int vel, int age, int count, float* stereo) noexcept {
     mix(tone(0, Rate/5, track, pitch, vel/160.0), age, count, stereo, Rate);

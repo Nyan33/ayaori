@@ -65,7 +65,7 @@ void Sound::pull(float* out,int frames) noexcept {
     cursor.store(pos);
     if(auto cmd=note.exchange(-1);cmd!=-1){voice=cmd;age=0;}
     if(voice>=0){
-        ayaori::audition(voice>>16,(voice>>8)&255,voice&255,age,frames,out);
+        if(plan)ayaori::audition(*plan,voice>>16,(voice>>8)&255,voice&255,age,frames,out);
         if((age+=frames)>=Rate/5)voice=-1;
     }
     auto preview=previews.acquire();

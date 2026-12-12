@@ -41,14 +41,15 @@ void Roll::paintEvent(QPaintEvent*){
     }
     p.fillRect(0,0,g.x()-1,g.y(),deck);
     glyph(p,G::Sound,QRectF(12,6,18,18),dim);
-    ruler(p,QRect(g.x(),0,g.width(),g.y()),w.slot*ClipTicks,ClipTicks);
+    ruler(p,QRect(g.x(),0,g.width(),g.y()),w.slot*ClipTicks,ClipTicks,w.song.meter);
     p.fillRect(0,velY,g.x()-1,velHeight,deck);
     p.fillRect(g.x(),velY,g.width(),velHeight,bed);
     text(p,QRect(10,velY+3,g.x()-9,21),g.x()<80?"Vel.":"Velocity",dim,11,true);
     text(p,QRect(10,velY+24,g.x()-9,18),QString::number(velocity),amber,14,true,Qt::AlignLeft|Qt::AlignVCenter,true);
     for(int i=0;i<64;i+=step){
         int x=g.x()+i*g.width()/64;
-        QColor c=i%16==0?QColor("#545963"):i%4==0?grid:QColor("#2b2e34");
+        auto pos=w.song.meter.position(w.slot*ClipTicks+i*Step);
+        QColor c=pos.part?QColor("#2b2e34"):pos.beat==1?QColor("#545963"):grid;
         line(p,x,g.y(),x,g.bottom(),c);line(p,x,velY,x,height(),c);
     }
     p.save();p.setClipRect(g);

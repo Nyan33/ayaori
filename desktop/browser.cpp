@@ -2,6 +2,8 @@
 #include "browser.hpp"
 #include "window.hpp"
 #include <QFileDialog>
+#include <QDrag>
+#include <QMimeData>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QStyledItemDelegate>
@@ -53,6 +55,20 @@ public:
         QString name=source->fileName(index);
         return (name.endsWith(".wav",Qt::CaseInsensitive)||name.endsWith(".ayaori",Qt::CaseInsensitive))
             && QSortFilterProxyModel::filterAcceptsRow(row,parent);
+    }
+};
+class FileView final : public QTreeView {
+    Browser& b;
+public:
+    explicit FileView(Browser& browser):b(browser){
+        setDragEnabled(true);setDragDropMode(DragOnly);
+    }
+    void startDrag(Qt::DropActions) override {
+        if(!b.sample || !currentIndex().isValid() || b.fileAt(currentIndex())!=b.selection)return;
+        QDrag drag(this);
+        auto data=new QMimeData;
+        data->setData("application/x-ayaori-sample",QByteArray::number(b.sequence));
+        drag.setMimeData(data);drag.exec(Qt::CopyAction);
     }
 };
 class FileRow final : public QStyledItemDelegate {
@@ -117,7 +133,7 @@ Browser::Browser(Window& owner,const QString& path):w(owner) {
     fs->sort(0,Qt::AscendingOrder);
     filtered=new FileFilter(this);filtered->setSourceModel(fs);
     filtered->setFilterCaseSensitivity(Qt::CaseInsensitive);filtered->setFilterKeyColumn(0);
-    view=new QTreeView;view->setObjectName("files");view->setAccessibleName("WAV samples and projects");
+    view=new FileView(*this);view->setObjectName("files");view->setAccessibleName("WAV samples and projects");
     view->setModel(filtered);view->setItemDelegate(new FileRow(*this));view->setMouseTracking(true);
     view->setHeaderHidden(true);view->setRootIsDecorated(false);view->setItemsExpandable(false);
     view->setExpandsOnDoubleClick(false);view->setUniformRowHeights(true);
@@ -142,6 +158,8 @@ Browser::Browser(Window& owner,const QString& path):w(owner) {
     listen=button(bottom,G::Play,"Preview / stop",[this]{play();},30);
     listen->setObjectName("preview");
     info=label(bottom,"",dim,11,false,true);info->setWordWrap(true);bottom->addStretch();
+    assign=button(bottom,G::Add,"Load sample into selected track • Double-click WAV",[this]{attach(w.track);},28);
+    assign->setObjectName("assignSample");
     audition->hide();box->addWidget(audition);
     connect(view->selectionModel(),&QItemSelectionModel::currentChanged,this,
             [this](const QModelIndex& idx){choose(idx);});
@@ -234,7 +252,7 @@ void Browser::choose(const QModelIndex& idx){
     if(!path.endsWith(".wav",Qt::CaseInsensitive)||QFileInfo(path).isDir()){
         audition->hide();return;
     }
-    audition->show();listen->setEnabled(false);wave->hide();
+    audition->show();listen->setEnabled(false);assign->setEnabled(false);wave->hide();
     auto name=QFileInfo(path).fileName();
     sampleName->setText(QFontMetrics(sampleName->font()).elidedText(name,Qt::ElideMiddle,width()-56));
     sampleName->setToolTip(name);info->setText("Reading WAV…");
@@ -244,7 +262,7 @@ void Browser::choose(const QModelIndex& idx){
         if(request!=sequence)return;
         auto decoded=result->result();
         if(!decoded.sample){info->setText("Cannot preview");w.status->setText(decoded.error);return;}
-        sample=std::move(decoded.sample);wave->show();listen->setEnabled(true);
+        sample=std::move(decoded.sample);wave->show();listen->setEnabled(true);assign->setEnabled(true);
         info->setText(QString("%1 s   %2 kHz").arg(double(sample->frames())/sample->rate,0,'f',2)
                       .arg(sample->rate/1000.,0,'g',4));
         syncPreview();
@@ -255,11 +273,20 @@ void Browser::choose(const QModelIndex& idx){
         catch(const std::exception& e){return DecodeResult{nullptr,QString::fromUtf8(e.what())};}
     }));
 }
+void Browser::attach(int track){
+    if(!sample || track<0 || track>=3)return;
+    w.sound.stopPreview();
+    constexpr int roots[]={36,41,60};
+    w.edit([&]{w.song.tracks[track].sample={sample,roots[track]};});
+    w.select(track,w.slot);
+    w.status->setText(QFileInfo(selection).fileName()+"  →  "+trackName[track]+
+        "     •     Root "+noteName(roots[track])+"     •     Project menu: change root or restore instrument");
+}
 void Browser::activate(QModelIndex idx){
     if(!idx.isValid())return;
     auto path=fileAt(idx);
     if(fs->isDir(filtered->mapToSource(idx)))browse(path);
     else if(path.endsWith(".ayaori",Qt::CaseInsensitive))w.openFile(path);
-    else if(path==selection && sample)play();
+    else if(path==selection && sample)attach(w.track);
 }
 }

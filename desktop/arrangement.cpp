@@ -1,28 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "window.hpp"
+#include "browser.hpp"
+#include <QDragEnterEvent>
+#include <QMimeData>
 #include <QMouseEvent>
 #include <algorithm>
 #include <cmath>
 
 namespace ui {
 static constexpr int head=32;
-void ruler(QPainter& p,QRect area,int first,int length){
-    p.fillRect(area,bed);
-    double unit=double(area.width())/length;
-    for(int tick=first;tick<first+length;tick+=Step){
-        int x=area.x()+int((tick-first)*unit);
-        bool bar=tick%(4*PPQ)==0,beat=tick%PPQ==0;
-        if(!beat && unit*Step<7)continue;
-        int y=area.y()+(bar?3:beat?area.height()-8:area.height()-4);
-        line(p,x,y,x,area.bottom(),beat?grid:slab);
-        if(bar|| (beat && unit*PPQ>54)){
-            auto s=QString::number(tick/(4*PPQ)+1);
-            if(!bar)s+="."+QString::number((tick/PPQ)%4+1);
-            text(p,QRect(x+6,area.y()+1,55,area.height()-1),s,bar?ink:low,12,bar,
-                 Qt::AlignVCenter|Qt::AlignLeft,true);
-        }
-    }
-}
 void cursorLine(QPainter& p,QRect area,int first,int length,int tick){
     if(tick<first||tick>first+length)return;
     int x=area.x()+int(int64_t(tick-first)*area.width()/length);
@@ -44,7 +30,7 @@ void Arrangement::paintEvent(QPaintEvent*) {
     p.fillRect(0,0,left()-1,head-1,deck);
     glyph(p,G::Arrange,QRectF(12,7,18,18),dim);
     text(p,QRect(36,0,left()-37,head),"Arrangement",ink,12,true);
-    ruler(p,QRect(left(),0,width()-left(),head),0,SongTicks);
+    ruler(p,QRect(left(),0,width()-left(),head),0,SongTicks,w.song.meter);
     if(w.sound.looping())p.fillRect(left(),0,width()-left(),2,amber);
     for(int t=0;t<3;++t){
         auto color=trackColor[t];auto& track=w.song.tracks[t];
@@ -66,8 +52,10 @@ void Arrangement::paintEvent(QPaintEvent*) {
             QColor body=color.darker(345);p.fillRect(clip,body);
             p.fillRect(clip.x(),clip.y(),clip.width(),title,active?color:color.darker(237));
             text(p,QRect(clip.x()+7,clip.y(),clip.width()-8,title),clipName(t,s),active?seam:ink,12,true);
-            for(int i=1;i<4;i++){
-                int x=clip.x()+clip.width()*i/4;
+            for(int tick=Step;tick<ClipTicks;tick+=Step){
+                auto pos=w.song.meter.position(s*ClipTicks+tick);
+                if(pos.beat!=1 || pos.part)continue;
+                int x=clip.x()+clip.width()*tick/ClipTicks;
                 line(p,x,clip.y()+title,x,clip.bottom(),body.darker(137));
             }
             const auto& notes=track.clips[s].notes;
@@ -84,13 +72,29 @@ void Arrangement::paintEvent(QPaintEvent*) {
     }
     cursorLine(p,QRect(left(),0,width()-left(),height()),0,SongTicks,w.tick());
 }
+void Arrangement::dragEnterEvent(QDragEnterEvent* e){
+    if(e->source()==w.browser->view && w.browser->sample &&
+       e->mimeData()->data("application/x-ayaori-sample")==QByteArray::number(w.browser->sequence))
+        e->acceptProposedAction();
+}
+void Arrangement::dropEvent(QDropEvent* e){
+    int y=int(e->position().y());
+    if(e->source()!=w.browser->view || !w.browser->sample || y<head ||
+       e->mimeData()->data("application/x-ayaori-sample")!=QByteArray::number(w.browser->sequence))return;
+    w.browser->attach(std::clamp((y-head)*3/(height()-head),0,2));
+    e->acceptProposedAction();
+}
 void Arrangement::mouseMoveEvent(QMouseEvent* e) {
     if(e->buttons().testFlag(Qt::LeftButton) && e->position().y()<head && e->position().x()>=left())
         w.seek(int((e->position().x()-left())*SongTicks/(width()-left())));
 }
 void Arrangement::mousePressEvent(QMouseEvent* e){
     int x=int(e->position().x()),y=int(e->position().y());
-    if(y<head){mouseMoveEvent(e);return;}
+    if(y<head){
+        if(e->button()==Qt::RightButton&&x>=left())w.signature((x-left())*SongTicks/(width()-left()));
+        else mouseMoveEvent(e);
+        return;
+    }
     int track=std::clamp((y-head)*3/(height()-head),0,2);
     if(x>=left()-46 && x<left()){
         if(e->button()==Qt::RightButton)w.automation({Param::Mute,track+1});

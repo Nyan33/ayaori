@@ -72,9 +72,12 @@ void Window::automation(Target t){
     };
     auto rebuild=[&](int i){
         QSignalBlocker block(list);list->clear();
-        for(auto& k:a.keys)list->addItem(QString("%1:%2:%3      ·      %4      ·      %5")
-            .arg(k.tick/(4*PPQ)+1).arg(k.tick/PPQ%4+1).arg(k.tick%PPQ,3,10,QChar('0'))
+        for(auto& k:a.keys){
+            auto pos=song.meter.position(k.tick);
+            list->addItem(QString("%1:%2:%3      ·      %4      ·      %5")
+            .arg(pos.bar).arg(pos.beat).arg(pos.part,3,10,QChar('0'))
             .arg(valueText(t,k.value)).arg(k.tick==SongTicks?"End":k.hold?"Hold":"Linear"));
+        }
         fill(i);
     };
     auto put=[&](bool insert) {
@@ -110,7 +113,7 @@ void Lanes::paintEvent(QPaintEvent*){
     QPainter p(this);p.fillRect(rect(),seam);
     p.fillRect(0,0,left,head-1,deck);
     glyph(p,G::Automation,QRectF(11,7,18,18),amber);text(p,QRect(36,0,left-40,head),"Automation",ink,12,true);
-    ruler(p,QRect(left,0,width()-left,head),0,SongTicks);
+    ruler(p,QRect(left,0,width()-left,head),0,SongTicks,w.song.meter);
     for(int i=0;i<7;i++){
         int y=head+(height()-head)*i/7;
         int h=head+(height()-head)*(i+1)/7-y-1;
@@ -121,9 +124,10 @@ void Lanes::paintEvent(QPaintEvent*){
         text(p,QRect(14,y+h/2-3,left-56,h/2),valueText(t,w.song.value(t,w.tick())),c,12,false);
         auto a=w.song.find(t);
         glyph(p,a?G::Draw:G::Add,QRectF(left-33,y+h/2-10,20,20),a?c:dim);
-        for(int tick=0;tick<SongTicks;tick+=PPQ){
+        for(int tick=0;tick<SongTicks;tick+=Step){
+            auto pos=w.song.meter.position(tick);if(pos.part)continue;
             int x=left+(width()-left)*tick/SongTicks;
-            line(p,x,y,x,y+h,tick%(4*PPQ)?slab:grid);
+            line(p,x,y,x,y+h,pos.beat==1?grid:slab);
         }
         if(!a)continue;
         auto def=describe(t);

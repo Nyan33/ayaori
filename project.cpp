@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "project.hpp"
+#include "sample_codec.hpp"
 #include <charconv>
 #include <fstream>
 #include <sstream>
@@ -18,12 +19,16 @@ static void check(bool ok) {
     if (!ok) throw std::runtime_error("Invalid or unsupported Ayaori project");
 }
 // A deliberately narrow JSON profile: canonical key order; arrays of integers.
-// The format has no strings supplied by the user, opaque data, or asset references.
+// v3 only embeds validated canonical PCM. A project never authorizes external file reads.
+static constexpr size_t MaxProject = 24 * 1024 * 1024;
 std::string encode(const Song& s) {
     check(s.valid());
     std::ostringstream o;
     o.imbue(std::locale::classic());
-    o << "{\"schema\":2,\"ppq\":960,\"meter\":[4,4],\"bpm\":" << s.bpm
+    bool extended=s.master!=100 || s.meter!=Meter{} || std::any_of(s.tracks.begin(),s.tracks.end(),[](auto& t){return t.balance!=50 || bool(t.sample.data);});
+    auto first=s.meter.points.front();
+    o << "{\"schema\":" << (extended?3:2) << ",\"ppq\":960,\"meter\":[" << first.numerator
+      << ',' << first.denominator << "],\"bpm\":" << s.bpm
       << ",\"nextId\":" << s.nextId << ",\"tracks\":[";
     int id = 0;
     for (auto& t : s.tracks) {
@@ -59,10 +64,32 @@ std::string encode(const Song& s) {
         }
         o << "]]";
     }
+    if(extended){
+        o << "],\"samples\":[";
+        bool comma=false;
+        for(int i=0;i<3;i++){
+            const auto& slot=s.tracks[i].sample;
+            if(!slot.data)continue;
+            if(comma)o << ',';
+            comma=true;
+            o << '[' << i+1 << ',' << slot.rootKey << ',' << slot.data->rate << ',' << slot.data->channels << ",\"";
+            codec::writePcm(o,*slot.data);
+            o << "\"]";
+        }
+        o << "],\"signatures\":[";
+        for(size_t i=1;i<s.meter.points.size();++i){
+            if(i!=1)o << ',';
+            const auto& m=s.meter.points[i];
+            o << '[' << m.tick << ',' << m.numerator << ',' << m.denominator << ']';
+        }
+        o << "],\"balance\":[";
+        for(auto& track:s.tracks)o << track.balance << ',';
+        o << s.master;
+    }
     return o.str() + "]}\n";
 }
 Song decode(std::string_view in,int* schema) {
-    check(in.size() <= 256 * 1024);
+    check(in.size() <= MaxProject);
     auto space = [&] { in.remove_prefix(std::min(in.size(), in.find_first_not_of(" \n\t\r"))); };
     auto token = [&](std::string_view t) {
         space(); check(in.starts_with(t)); in.remove_prefix(t.size());
@@ -76,8 +103,12 @@ Song decode(std::string_view in,int* schema) {
         in.remove_prefix(p-in.data()); return n;
     };
     Song s;
-    token("{\"schema\":"); int version=number(); check(version==1 || version==2);
-    token(",\"ppq\":960,\"meter\":[4,4],\"bpm\":"); s.bpm = number();
+    token("{\"schema\":"); int version=number(); check(version>=1 && version<=3);
+    check(version==3 || in.size()<=256*1024);
+    token(",\"ppq\":960,\"meter\":[");
+    auto& first=s.meter.points.front();first.numerator=number();token(",");first.denominator=number();
+    check(version==3 || first==Signature{});
+    token("],\"bpm\":");s.bpm=number();
     token(",\"nextId\":"); s.nextId = number(); token(",\"tracks\":[");
     int id = 0;
     for (auto& t : s.tracks) {
@@ -104,7 +135,7 @@ Song decode(std::string_view in,int* schema) {
         }
         token("]}");
     }
-    if (version==2) {
+    if (version>=2) {
         token("],\"automation\":["); space();
         while (!in.starts_with("]")) {
             if (!s.automation.empty()) token(",");
@@ -123,6 +154,30 @@ Song decode(std::string_view in,int* schema) {
             s.automation.push_back(std::move(a));
         }
     }
+    if(version>=3){
+        token("],\"samples\":[");space();
+        int previous=0;
+        while(!in.starts_with("]")){
+            if(previous)token(",");
+            token("[");int owner=number();check(owner>previous&&owner<=3);previous=owner;
+            token(",");int root=number();
+            token(",");int rate=number();
+            token(",");int channels=number();
+            token(",\"");auto end=in.find('"');check(end!=std::string_view::npos);
+            s.tracks[owner-1].sample={codec::readPcm(rate,channels,in.substr(0,end)),root};
+            in.remove_prefix(end);token("\"]");space();
+        }
+        token("],\"signatures\":[");space();
+        while(!in.starts_with("]")){
+            if(s.meter.points.size()>1)token(",");
+            check(s.meter.points.size()<SongTicks/Step);
+            token("[");int t=number();token(",");int n=number();token(",");int d=number();token("]");space();
+            s.meter.points.push_back({t,n,d});
+        }
+        token("],\"balance\":[");
+        for(auto& track:s.tracks){track.balance=number();token(",");}
+        s.master=number();
+    }
     token("]}"); space(); check(in.empty() && s.valid());
     if (schema) *schema=version;
     return s;
@@ -130,7 +185,7 @@ Song decode(std::string_view in,int* schema) {
 Song readSong(const fs::path& path,int* schema) {
     std::ifstream f(path, std::ios::binary | std::ios::ate);
     auto len = f.tellg();
-    check(len >= 0 && len <= 256*1024);
+    check(len >= 0 && len <= std::streamoff(MaxProject));
     std::string in(size_t(len), '\0'); f.seekg(0);
     check(bool(f.read(in.data(), len))); return decode(in,schema);
 }

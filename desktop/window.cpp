@@ -5,6 +5,7 @@
 #include <QCloseEvent>
 #include <QFileDialog>
 #include <QKeyEvent>
+#include <QInputDialog>
 #include <QMessageBox>
 #include <QShortcut>
 #include <QSignalBlocker>
@@ -59,6 +60,7 @@ Window::Window(bool test,QString settingsFile,QString folder):testing(test),sett
     split=new QSplitter(Qt::Vertical);split->setHandleWidth(5);split->setChildrenCollapsible(false);
     stack->addWidget(split,1);
     arrange=new Arrangement(*this);arrange->setObjectName("arrangement");arrange->setMinimumHeight(155);
+    arrange->setAcceptDrops(true);
     arrange->setAccessibleName("Arrangement: select a clip, double-click for piano roll");
     split->addWidget(arrange);
     rollBox=new QWidget;auto bottom=column(rollBox);buildTools(bottom);
@@ -118,9 +120,32 @@ void Window::buildMenus() {
     viewMenu->addSeparator();
     viewMenu->addAction("File browser",QKeySequence("Ctrl+B"),this,[this]{toggleBrowser();});
     projectMenu=menus->addMenu("&Project");
+    projectMenu->addAction("Project settings…",QKeySequence("Alt+Return"),this,[this]{signature(0);});
+    projectMenu->addAction("Time signature at playhead…",this,[this]{signature(tick());});
+    projectMenu->addSeparator();
     projectMenu->addAction("Tempo automation…",this,[this]{automation(Tempo);});
     projectMenu->addAction("Gain automation…",this,[this]{automation({Param::Gain,track+1});});
     projectMenu->addAction("Mute automation…",this,[this]{automation({Param::Mute,track+1});});
+    projectMenu->addSeparator();
+    auto rootKey=projectMenu->addAction("Sample root note…",this,[this]{
+        auto& sample=song.tracks[track].sample;
+        if(!sample.data)return;
+        QStringList notes;
+        for(int i=24;i<=95;++i)notes.append(noteName(i));
+        bool ok=false;
+        auto name=QInputDialog::getItem(this,"Sample root",trackName[track]+" plays unpitched at:",
+                                        notes,sample.rootKey-24,false,&ok);
+        if(ok)edit([&]{sample.rootKey=24+int(notes.indexOf(name));});
+    });
+    auto reset=projectMenu->addAction("Restore built-in instrument",this,[this]{
+        edit([&]{song.tracks[track].sample={};});
+    });
+    connect(projectMenu,&QMenu::aboutToShow,this,[this,rootKey,reset]{
+        const auto& slot=song.tracks[track].sample;
+        rootKey->setEnabled(bool(slot.data));reset->setEnabled(bool(slot.data));
+        rootKey->setText(slot.data?trackName[track]+" sample root: "+noteName(slot.rootKey)+"…":"Sample root note…");
+        reset->setText("Restore "+trackName[track]+" instrument");
+    });
     for(auto key:{Qt::Key_Space,Qt::Key_Home,Qt::Key_Escape}){
         auto s=new QShortcut(QKeySequence(key),this);
         connect(s,&QShortcut::activated,this,[this,key]{
@@ -225,7 +250,7 @@ void Window::changeView(View v) {
     for(int i=0;i<4;i++)views[i]->setChecked(v==View(i));
     expand->symbol=v==View::Piano?G::Collapse:G::Maximize;expand->update();
     const QString hints[]={
-        "Double-click clip    Expand piano roll        •        Right-click note    Erase        •        Drag ruler    Seek",
+        "Double-click clip    Expand piano roll        •        Right-click note    Erase        •        Right-click ruler    Time signature",
         "F7    Split view        •        Scroll    Change octave        •        Del    Delete note",
         "Click + to create an automation clip        •        Double-click a clip to edit points",
         "Right-click gain or mute for automation        •        F9    Return to arrangement"
@@ -251,7 +276,8 @@ void Window::preview(int pitch,int velocity) {
 void Window::refresh() {
     int t=tick(),ms=sound.position()/48;
     auto z=[](int n,int size=2){return QString::number(n).rightJustified(size,'0');};
-    time->setText(z(t/(4*PPQ)+1)+"."+z((t/PPQ)%4+1)+"."+z(t%PPQ/Step+1));
+    auto pos=song.meter.position(t);
+    time->setText(z(pos.bar)+"."+z(pos.beat)+"."+z(pos.part/Step+1));
     elapsed->setText(z(ms/60000)+":"+z(ms/1000%60)+"."+z(ms%1000,3));
     play->symbol=sound.playing()?G::Pause:G::Play;
     play->setChecked(sound.playing());

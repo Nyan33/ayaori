@@ -122,11 +122,47 @@ int smoke(const QString& dir) {
     b->autoListen->click();CHECK(w.sound.previewing());
     for(int i=0;i<33;i++)w.sound.pull(audio.data(),512);
     CHECK(!w.sound.previewing() && w.song==frozen && w.tick()==frozenTick);
+    tap(b->assign,b->assign->rect().center());
+    CHECK(w.song.tracks[2].sample.data && w.history.canUndo());
+    auto sampled=w.song;
+    key(w,Qt::Key_Z,Qt::ControlModifier);CHECK(w.song==frozen);
+    key(w,Qt::Key_Y,Qt::ControlModifier);CHECK(w.song==sampled);
+    const auto samplePath=isolated.filePath("sampler.ayaori");
+    CHECK(w.saveAs(samplePath));
+    auto moved=isolated.filePath("moved.ayaori");
+    CHECK(QFile::copy(samplePath,moved));
+    CHECK(QFile::rename(library+"/Kick_03.WAV",library+"/Relocated.wav"));
+    w.load(Song{});w.openFile(moved);
+    CHECK(w.song==sampled && w.song.tracks[2].sample.data);
+    std::array<float,2048> expected{},actual{};
+    renderTrack(compile(sampled),2,0,1024,expected.data());
+    renderTrack(compile(w.song),2,0,1024,actual.data());
+    CHECK(expected==actual && std::any_of(actual.begin(),actual.end(),[](float v){return v!=0.f;}));
+    w.load(changed);w.seek(7*PPQ+Step);
     key(w,Qt::Key_F7);CHECK(w.mode==View::Piano && capture("piano"));
     key(w,Qt::Key_F8);CHECK(w.mode==View::Automation&&w.lanes->isVisible());
     key(w,Qt::Key_F9);CHECK(w.mode==View::Mixer&&w.mixer->isVisible()&& !w.roll->isVisible());
     key(w,Qt::Key_Escape);CHECK(w.mode==View::Arrange);
     for(auto button:w.findChildren<QToolButton*>())if(dynamic_cast<Button*>(button))CHECK(!button->accessibleName().isEmpty());
+    auto meterEdit=[&](bool start,int n,int d){
+        w.activateWindow();w.setFocus();QApplication::processEvents();
+        QTimer::singleShot(0,&w,[=]{
+            auto dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if(!dialog)return;
+            dialog->findChild<QSpinBox*>("numerator")->setValue(n);
+            auto denominator=dialog->findChild<QComboBox*>("denominator");
+            denominator->setCurrentIndex(denominator->findData(d));
+            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
+        if(start)key(w,Qt::Key_Return,Qt::AltModifier);
+        else tap(w.arrange,QPoint(w.arrange->cell(0,1).x(),14),Qt::RightButton);
+        w.activateWindow();w.setFocus();QApplication::processEvents();
+    };
+    meterEdit(true,6,8);CHECK(w.song.meter.at(0).numerator==6);
+    meterEdit(false,3,4);CHECK(w.song.meter.points.size()==2 && w.song.meter.at(ClipTicks).numerator==3);
+    CHECK(capture("markers"));
+    key(w,Qt::Key_Z,Qt::ControlModifier);key(w,Qt::Key_Z,Qt::ControlModifier);
+    CHECK(w.song==changed);
     bool settingsShot=false;
     auto configure=[&](bool accept){
         w.activateWindow();w.setFocus();QApplication::processEvents();

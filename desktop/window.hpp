@@ -24,6 +24,8 @@ struct Pane:QWidget {
 };
 struct Arrangement:Pane {
     using Pane::Pane;
+    void dragEnterEvent(QDragEnterEvent*) override;
+    void dropEvent(QDropEvent*) override;
     int left() const;
     QRect cell(int track,int slot) const;
     void paintEvent(QPaintEvent*) override;
@@ -95,6 +97,7 @@ struct Window final:QWidget {
     bool compact=false;
     void applyPreferences(const Preferences&);
     void settings();
+    void signature(int tick);
     void buildMenus();
     void buildTransport(QBoxLayout*);
     void buildTools(QBoxLayout*);
@@ -128,7 +131,7 @@ struct Window final:QWidget {
     void resizeEvent(QResizeEvent*) override;
 };
 std::filesystem::path pathOf(const QString&);
-void ruler(QPainter&,QRect,int first,int length);
+void ruler(QPainter&,QRect,int first,int length,const Meter&);
 void cursorLine(QPainter&,QRect,int first,int length,int tick);
 int smoke(const QString& dir);
 }
