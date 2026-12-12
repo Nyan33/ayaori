@@ -1,7 +1,7 @@
-name: GameNative Bionic replay on enforcing ARM64 Android
+name: Windows VST3 editor and Android ARM64 output monitor
 on:
   push:
-    branches: ['experiment/vst3-gamenative']
+    branches: ['experiment/vst3-live']
 permissions:
   contents: read
   actions: read
@@ -28,10 +28,94 @@ jobs:
           name: empty-test-shell
           path: experiments/enforcing/unsigned.apk
           retention-days: 1
+  workers:
+    runs-on: windows-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: steinbergmedia/vst3sdk
+          ref: 3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96 # v3.8.1_build_84
+          path: upstream
+          persist-credentials: false
+
+      - name: Compile only the two hosts with the pinned SDK
+        shell: pwsh
+        run: |
+          git -C upstream submodule update --init --depth 1 --jobs 4 base cmake pluginterfaces public.sdk
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $sdk = (Resolve-Path upstream).Path
+          cmake -S experiments/live -B build -A x64 "-DVST3_SDK=$sdk"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build --config Release --target stream editor --parallel 4
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          mkdir workers
+          Copy-Item build/Release/stream.exe,build/Release/editor.exe workers/
+          Copy-Item upstream/LICENSE.txt workers/VST3-SDK-MIT.txt
+          foreach ($part in @("base","cmake","pluginterfaces","public.sdk")) {
+            Copy-Item "upstream/$part/LICENSE.txt" "workers/$part.txt"
+          }
+          Copy-Item LICENSE workers/
+      - name: Fetch the exact Windows artifact
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" \
+            https://api.github.com/repos/Nyan33/ayaori/actions/artifacts/16595062771/zip -o windows.zip
+      - name: Pace NoteOn and NoteOff over live worker pipes (no device on Windows)
+        shell: pwsh
+        run: |
+          if ((Get-FileHash windows.zip).Hash -ne "dbd5c897cada1dabdf48cea01a0b28ce134f898d74f181e01aa1cb7cb479bc3a") { throw "Windows fixture changed" }
+          Expand-Archive windows.zip control
+          cd workers
+          python ../experiments/live/control.py stream.exe ../control/note-expression-synth.vst3
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-FileHash *.exe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: live-hosts
+          path: workers/
+          retention-days: 1
+  window:
+    runs-on: windows-latest
+    timeout-minutes: 6
+    needs: workers
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: live-hosts
+          path: workers
+      - name: Fetch the exact Windows artifact
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" \
+            https://api.github.com/repos/Nyan33/ayaori/actions/artifacts/16595062771/zip -o windows.zip
+      - name: Attach real VST3 HWND, click a parameter, verify repaint and callbacks
+        shell: pwsh
+        run: |
+          if ((Get-FileHash windows.zip).Hash -ne "dbd5c897cada1dabdf48cea01a0b28ce134f898d74f181e01aa1cb7cb479bc3a") { throw "Windows fixture changed" }
+          Expand-Archive windows.zip control
+          Get-FileHash control/note-expression-synth.vst3/Contents/x86_64-win/note-expression-synth.vst3
+          mkdir screenshots
+          cd screenshots
+          ../workers/editor.exe ../control/note-expression-synth.vst3 2>&1 | Tee-Object editor.log
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: editor-evidence
+          path: screenshots/
+          retention-days: 7
   stock:
-    needs: build
+    needs: [build, workers]
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 55
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -39,6 +123,10 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: empty-test-shell
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: live-hosts
+          path: workers
       - name: Fetch the exact Windows artifact
         env:
           GH_TOKEN: ${{ github.token }}
@@ -54,7 +142,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: gamenative-evidence
+          name: live-evidence
           path: evidence/
           retention-days: 7
           if-no-files-found: warn

@@ -9,8 +9,7 @@ import android.util.Base64;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
+import android.media.*;
 import java.security.MessageDigest;
 import java.util.HashSet;
 import java.util.concurrent.TimeUnit;
@@ -39,39 +38,80 @@ public final class Proof extends Activity implements Runnable {
               new File(dest,"ntdll.dll").isFile(),"incomplete "+folder);
         Log.i(TAG,folder+" copied="+copied);
     }
-    // Validate the canonical 44-byte PCM16 header emitted by the Windows
-    // fixture before hashing the complete file, header included. This APK
-    // does not contain reference WAVs or the expected output digests.
-    private static String inspect(File file,boolean silence) throws Exception {
-        check(file.length()==672044,"wrong WAV length: "+file);
-        byte[] raw=Files.readAllBytes(file.toPath());
-        ByteBuffer data=ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN);
-        check(new String(raw,0,4,StandardCharsets.US_ASCII).equals("RIFF") &&
-              new String(raw,8,8,StandardCharsets.US_ASCII).equals("WAVEfmt ") &&
-              new String(raw,36,4,StandardCharsets.US_ASCII).equals("data") &&
-              data.getInt(4)==672036 && data.getInt(16)==16 &&
-              data.getShort(20)==1 && data.getShort(22)==2 &&
-              data.getInt(24)==48000 && data.getInt(28)==192000 &&
-              data.getShort(32)==4 && data.getShort(34)==16 &&
-              data.getInt(40)==672000,"bad PCM16 stereo header: "+file);
-        data.position(44);
-        int peak=0;
-        while(data.hasRemaining()) peak=Math.max(peak,Math.abs((int)data.getShort()));
-        check(silence ? peak==0 : peak>0 && peak<32767,"unexpected signal: "+file);
-        byte[] hash=MessageDigest.getInstance("SHA-256").digest(raw);
-        StringBuilder hex=new StringBuilder(64);
-        for(byte b:hash) hex.append(Integer.toHexString((b&255)|256).substring(1));
-        return "WAV "+file.getName()+" frames=168000 peak="+peak+" sha256="+hex;
+    // A single outstanding pull, not a decoded file or an offline score.
+    // The test driver issues each new event while the AudioTrack is playing.
+    private void play(java.lang.Process child) throws Exception {
+        DataInputStream in=new DataInputStream(new BufferedInputStream(child.getInputStream()));
+        OutputStream commands=child.getOutputStream();
+        byte[] marker="AYALIVE1".getBytes(StandardCharsets.US_ASCII);
+        int matched=0;
+        ByteArrayOutputStream preamble=new ByteArrayOutputStream();
+        for(int i=0;i<65536 && matched<marker.length;i++) {
+            int b=in.read();
+            check(b>=0,"EOF before worker ready: "+preamble.toString("UTF-8"));
+            if(i<512) preamble.write(b);
+            matched=b==marker[matched]?matched+1:(b=='A'?1:0);
+        }
+        check(matched==marker.length,"missing worker signature");
+        final int hz=48000, frames=4096, batches=48;
+        int min=AudioTrack.getMinBufferSize(hz,AudioFormat.CHANNEL_OUT_STEREO,AudioFormat.ENCODING_PCM_16BIT);
+        check(min>0,"invalid AudioTrack minimum");
+        AudioTrack track=new AudioTrack.Builder()
+            .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+            .setAudioFormat(new AudioFormat.Builder().setSampleRate(hz)
+                .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
+            .setTransferMode(AudioTrack.MODE_STREAM).setBufferSizeInBytes(Math.max(min,frames*8)).build();
+        try {
+            check(track.getState()==AudioTrack.STATE_INITIALIZED,"AudioTrack init");
+            AudioManager audio=(AudioManager)getSystemService(AUDIO_SERVICE);
+            Log.i(TAG,"TRACK_READY stream rate="+track.getSampleRate()+" frames="+track.getBufferSizeInFrames()+
+                " musicVol="+audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+            byte[] pcm=new byte[frames*4];
+            MessageDigest hash=MessageDigest.getInstance("SHA-256");
+            int lastHead=0;
+            for(int i=0;i<batches;i++) {
+                int command=(i==8?'C':i==28?'G':(i==20||i==40)?'-':'.');
+                if(command!='.') {
+                    int head=track.getPlaybackHeadPosition();
+                    Log.i(TAG,"SEND "+(char)command+" seq="+i+" played="+head);
+                    check(track.getPlayState()==AudioTrack.PLAYSTATE_PLAYING && head>lastHead,"playback stalled");
+                    lastHead=head;
+                }
+                commands.write(command); commands.flush();
+                check(in.read()==i && in.read()==command,"worker framing at "+i);
+                in.readFully(pcm);
+                hash.update(pcm);
+                for(int pos=0;pos<pcm.length;) {
+                    int n=track.write(pcm,pos,pcm.length-pos,AudioTrack.WRITE_BLOCKING);
+                    check(n>0,"AudioTrack.write "+n);
+                    pos+=n;
+                }
+                if(i==0) track.play();
+            }
+            commands.write('q'); commands.flush();
+            long until=android.os.SystemClock.elapsedRealtime()+30000;
+            while(track.getPlaybackHeadPosition()<frames*batches && android.os.SystemClock.elapsedRealtime()<until)
+                Thread.sleep(25);
+            int played=track.getPlaybackHeadPosition();
+            AudioDeviceInfo route=track.getRoutedDevice();
+            StringBuilder hex=new StringBuilder(64);
+            for(byte b:hash.digest()) hex.append(Integer.toHexString((b&255)|256).substring(1));
+            Log.i(TAG,"TRACK_END played="+played+" underruns="+track.getUnderrunCount()+
+                " route="+(route==null?"none":route.getType())+" sha256="+hex);
+            check(played>=frames*batches,"incomplete playback");
+        } finally { track.release(); }
     }
+
     // External storage may not have mounted yet. Stream only the fixed
     // test's diagnostics, not the WAVs. Stay below logcat's line length,
     // preserving CRLF and non-text bytes from the Windows console.
-    private static void trace(File log) throws Exception {
+    private static void trace(File log,String label) throws Exception {
         check(log.length()>0 && log.length()<=262144,"unexpected trace size");
         byte[] raw=Files.readAllBytes(log.toPath());
         for(int i=0;i<raw.length;i+=2048) {
             int n=Math.min(2048,raw.length-i);
-            Log.i(TAG,"TRACE "+i+"/"+raw.length+" "+Base64.encodeToString(raw,i,n,Base64.NO_WRAP));
+            Log.i(TAG,label+" "+i+"/"+raw.length+" "+Base64.encodeToString(raw,i,n,Base64.NO_WRAP));
         }
     }
     public void run() {
@@ -139,20 +179,32 @@ public final class Proof extends Activity implements Runnable {
                 int n;
                 while((n=in.read(buf))!=-1) cmd.write(buf,0,n);
             }
-            ProcessBuilder pb=new ProcessBuilder("/system/bin/sh","-c",
-                new String(cmd.toByteArray(),StandardCharsets.UTF_8),"proof",
-                Integer.toString(uid),Integer.toString(Process.myPid()),box.getPath());
-            pb.directory(root).redirectErrorStream(true).redirectOutput(log);
-            java.lang.Process child=pb.start();
-            if(!child.waitFor(1500,TimeUnit.SECONDS)) {
-                child.destroyForcibly();throw new IOException("timeout");
+            String command=new String(cmd.toByteArray(),StandardCharsets.UTF_8);
+            String owner=Integer.toString(uid),pid=Integer.toString(Process.myPid());
+            java.lang.Process child=new ProcessBuilder("/system/bin/sh","-c",command,"proof",
+                owner,pid,box.getPath(),"stream").directory(root).redirectError(log).start();
+            Exception soundError=null;
+            try {
+                play(child);
+                check(child.waitFor(90,TimeUnit.SECONDS) && child.exitValue()==0,"audio worker exit");
+            } catch(Exception failure) {
+                soundError=failure;
+                Log.e(TAG,"AUDIO_FAILED "+failure,failure);
+            } finally {
+                if(child.isAlive()) child.destroyForcibly();
+                if(log.length()!=0) trace(log,"TRACE");
             }
-            trace(log);
-            check(child.exitValue()==0,"test exit "+child.exitValue());
-            for(String pass:new String[]{"replay","silent","repeat"}) {
-                String result=inspect(new File(root,"work/"+pass+".wav"),pass.equals("silent"));
-                Log.i(TAG,result);
-            }
+            // Independent GUI probe. Only actual attach + input + repaint
+            // counts as success. Failure must not hide audio measurements.
+            File editorLog=new File(getFilesDir(),"editor.log");
+            java.lang.Process editor=new ProcessBuilder("/system/bin/sh","-c",command,"proof",
+                owner,pid,box.getPath(),"editor").directory(root).redirectErrorStream(true)
+                .redirectOutput(editorLog).start();
+            boolean exited=editor.waitFor(600,TimeUnit.SECONDS);
+            if(!exited) editor.destroyForcibly();
+            Log.i(TAG,"EDITOR_EXIT="+(exited?Integer.toString(editor.exitValue()):"timeout"));
+            if(editorLog.length()!=0) trace(editorLog,"GUI");
+            if(soundError!=null) throw soundError;
             Log.i(TAG,"TEST_OK");
         } catch(Throwable e) { Log.e(TAG,"TEST_FAILED "+e,e); }
     }

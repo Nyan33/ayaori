@@ -25,7 +25,7 @@ echo "67ce4f576687b067d9b36668405b86b9749745d67d31037616aac12c49c63a65  emu.zip"
 unzip -qo emu.zip -d "$ANDROID_HOME"
 rm emu.zip
 sudo apt-get update -qq
-sudo apt-get install -y --no-install-recommends adb libpcre2-16-0 libpulse0 libnss3 libxkbcommon0
+sudo apt-get install -y --no-install-recommends adb libpcre2-16-0 libpulse0 libnss3 libxkbcommon0 pulseaudio pulseaudio-utils
 mkdir -p "$ANDROID_HOME/platform-tools" "$ANDROID_HOME/platforms"
 ln -s "$(command -v adb)" "$ANDROID_HOME/platform-tools/adb"
 # No repository or Actions credentials are supplied to the emulator process.
@@ -43,6 +43,8 @@ hw.lcd.width=480
 hw.lcd.height=800
 hw.lcd.density=240
 hw.keyboard=yes
+hw.audioOutput=yes
+hw.audioInput=no
 hw.gpu.enabled=yes
 hw.gpu.mode=swiftshader_indirect
 disk.dataPartition.size=3G
@@ -67,15 +69,18 @@ else
 fi
 cat evidence/accel.log
 echo "acceleration=$accel"
+source experiments/live/capture.sh
+audio_setup
 adb start-server
 emulator -avd Proof -port 5576 -accel "$accel" -no-window -no-snapshot \
-    -no-audio -no-boot-anim -no-metrics -gpu swiftshader_indirect -show-kernel "${extra[@]}" > emulator.log 2>&1 &
+    -no-boot-anim -no-metrics -gpu swiftshader_indirect -show-kernel "${extra[@]}" > emulator.log 2>&1 &
 pid=$!
 cleanup() {
     cp emulator.log evidence/boot.log
     grep -Ei 'GICv3: CPU|Linux version|^qemu-system-|Kernel panic|^FATAL' emulator.log | tail -15 || true
     tail -18 emulator.log
     kill "$pid" 2>/dev/null || true
+    audio_cleanup
 }
 trap cleanup EXIT
 for n in $(seq 1 270); do
@@ -99,4 +104,10 @@ done
 test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
 test "$(adb shell getprop ro.product.cpu.abi | tr -d '\r')" = arm64-v8a
 test "$(adb shell getenforce | tr -d '\r')" = Enforcing
-bash experiments/enforcing/replay.sh
+audio_begin
+replay_status=0
+bash experiments/enforcing/replay.sh || replay_status=$?
+monitor_status=0
+audio_end || monitor_status=$?
+echo "stream status=$replay_status, output monitor status=$monitor_status"
+test "$replay_status" = 0 && test "$monitor_status" = 0

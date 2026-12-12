@@ -78,12 +78,12 @@ check_user
 adb shell dumpsys package dev.ayaoriqa | grep -E 'userId=|targetSdk=|versionCode=' | tee evidence/package.log
 grep -F 'targetSdk=35' evidence/package.log
 adb shell am start -W -n dev.ayaoriqa/.Proof
-for _ in $(seq 1 660); do
+for _ in $(seq 1 740); do
     adb logcat -d -s AyaoriProof:I AndroidRuntime:E > evidence/launch.log
     if grep -Eq 'AyaoriProof: TEST_(OK|FAILED)|AndroidRuntime: Process: dev\.ayaoriqa,' evidence/launch.log; then break; fi
     sleep 3
 done
-grep -v 'AyaoriProof: TRACE ' evidence/launch.log || true
+grep -Ev 'AyaoriProof: (TRACE|GUI) ' evidence/launch.log || true
 adb logcat -d | grep -E 'avc:.*(ayaori|box64|wine)|Fatal signal.*(box64|wine)' | tail -40 > evidence/denials.log || true
 cat evidence/denials.log
 check_user
@@ -91,21 +91,32 @@ python3 - <<'PY'
 from pathlib import Path
 import base64, re
 log=Path('evidence/launch.log').read_text(errors='replace')
-chunks=re.findall(r'AyaoriProof: TRACE (\d+)/(\d+) (\S+)',log)
-data=bytearray()
-total=int(chunks[0][1]) if chunks else 0
-for offset,size,encoded in chunks:
-    if int(offset)!=len(data) or int(size)!=total:
-        raise ValueError('out-of-order or missing app trace')
-    data.extend(base64.b64decode(encoded,validate=True))
-if not total or len(data)!=total:
-    raise ValueError('incomplete app trace')
-Path('evidence/app.log').write_bytes(data)
+for label,name in [('GUI','editor'),('TRACE','app')]:
+    chunks=re.findall(r'AyaoriProof: '+label+r' (\d+)/(\d+) (\S+)',log)
+    data=bytearray()
+    total=int(chunks[0][1]) if chunks else 0
+    for offset,size,encoded in chunks:
+        if int(offset)!=len(data) or int(size)!=total:
+            raise ValueError('out-of-order or missing '+name+' trace')
+        data.extend(base64.b64decode(encoded,validate=True))
+    if not total or len(data)!=total:
+        print('incomplete '+name+' trace')
+        continue
+    Path('evidence/'+name+'.log').write_bytes(data)
 PY
+tail -35 evidence/editor.log || true
 tail -45 evidence/app.log
 grep -F TEST_OK evidence/launch.log
-test "$(grep -c '^box PID=' evidence/app.log)" -ge 3
-for f in host.exe notes.csv note-expression-synth.vst3/Contents/x86_64-win/note-expression-synth.vst3; do
-    grep -Fx "$(grep -F "  $f" control/SHA256SUMS | tr -d '\r')" evidence/app.log
-done
-python3 experiments/enforcing/verify-log.py | tee evidence/app-result.txt
+grep -F 'box PID=' evidence/app.log
+grep -F 'SELinux context: u:r:untrusted_app:' evidence/app.log
+while IFS= read -r line; do grep -Fx "$line" evidence/app.log; done < evidence/workers.sha256
+grep -F 'IAudioProcessor ready, realtime F32 stereo 48000 Hz' evidence/app.log
+grep -F 'STREAM_END batches=48 process=768 events=4' evidence/app.log
+grep -F 'TRACK_END played=' evidence/launch.log | grep -F "sha256=$(tr -d '\r\n' < workers/stream.sha256)"
+echo "STREAM_AND_TRACK_OK"
+# A missing X11 backend is a measured, separate result. Never call it a pass.
+if grep -Fq 'EDITOR_EXIT=0' evidence/launch.log && grep -Fq 'EDITOR_OK parameter=' evidence/editor.log; then
+    echo ANDROID_WINDOW_OK
+else
+    echo '::warning::No successful Android editor attach and input. Inspect editor.log.'
+fi

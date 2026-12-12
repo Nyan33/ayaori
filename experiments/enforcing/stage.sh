@@ -59,9 +59,10 @@ Path('guest/work').mkdir()
 for name,target in {'c:':'../drive_c','w:':'../../../../work','z:':'../../../..'}.items():
     (prefix/'dosdevices'/name).symlink_to(target)
 
-for f in ('host.exe','notes.csv'): shutil.copyfile('control/'+f,'guest/work/'+f)
+for f in ('stream.exe','editor.exe'): shutil.copyfile('workers/'+f,'guest/work/'+f)
 shutil.copytree('control/note-expression-synth.vst3','guest/work/note-expression-synth.vst3')
 PY
+(cd guest/work; sha256sum stream.exe editor.exe note-expression-synth.vst3/Contents/x86_64-win/note-expression-synth.vst3) | tee evidence/workers.sha256
 sha256sum android-box.tzst android-x86.wcp prefixPack.txz windows.zip guest/usr/bin/box64 \
     guest/opt/wine/bin/wine guest/opt/wine/bin/wineserver \
     guest/opt/wine/lib/wine/x86_64-windows/ntdll.dll | tee evidence/runtime.sha256
