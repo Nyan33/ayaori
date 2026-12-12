@@ -1,0 +1,24 @@
+name: Stock ARM64 Android SELinux check
+on:
+  push:
+    branches: ['experiment/vst3-enforcing']
+permissions:
+  contents: read
+jobs:
+  stock:
+    runs-on: macos-15
+    timeout-minutes: 23
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Boot stock Android ARM64, require Enforcing
+        shell: bash
+        run: bash experiments/enforcing/boot.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: enforcing-evidence
+          path: evidence/
+          retention-days: 7
+          if-no-files-found: warn
