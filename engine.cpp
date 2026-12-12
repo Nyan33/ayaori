@@ -47,6 +47,21 @@ bool History::commit(const Song& before) {
     if (!song.valid()) { song = before; return false; }
     if (past.size() == 100) past.erase(past.begin());
     past.push_back(before);
+    // Control thread only: adjacent knob edits share the immutable bank.
+    // Avoid retaining 100 distinct large imports. Always keep the latest edit
+    // undoable even if its three former banks exceed the history budget.
+    std::set<const devices::SoundFont*> kept;
+    for (auto& i : song.rack.instruments) if (i.font) kept.insert(i.font.get());
+    size_t bytes = 0;
+    for (size_t j = past.size(); j > 0; --j) {
+        for (auto& i : past[j-1].rack.instruments) {
+            if (i.font && kept.insert(i.font.get()).second) bytes += i.font->bytes().size();
+        }
+        if (bytes > devices::SoundFont::MaxFileBytes && j != past.size()) {
+            past.erase(past.begin(),past.begin()+j);
+            break;
+        }
+    }
     future.clear();
     return true;
 }

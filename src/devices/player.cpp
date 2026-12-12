@@ -13,25 +13,35 @@ static void measure(Meters::Bus& bus, const float* audio, int frames) noexcept {
 }
 
 void Player::Chain::prepare(const Bus& bus, const Plan& plan) {
+    trim.prepare(bus.utility);
     eq.prepare(bus.equalizer, plan.rate);
     echo.prepare(bus.delay, plan.rate);
+    room.prepare(bus.reverb, plan.rate);
+    comp.prepare(bus.compressor, plan.rate);
 }
 
 void Player::Chain::reset() noexcept {
     eq.reset();
     echo.reset();
+    room.reset();
+    comp.reset();
 }
 
 bool Player::Chain::active() const noexcept {
-    return eq.active() || echo.active();
+    return trim.active() || eq.active() || echo.active() || room.active() || comp.active();
 }
 
-void Player::Chain::process(const ClockMap& clock, float* data, int frames, int position) noexcept {
+void Player::Chain::process(const ClockMap& clock, float* data, int frames, int position,
+                            Meters::Bus& meter) noexcept {
+    trim.process(data, frames);
     eq.process(data, frames);
     echo.process(clock, position, frames, data);
+    room.process(data, frames);
+    meter.reductionDb = std::max(meter.reductionDb, comp.process(data, frames));
 }
 
 Player::Player(const Plan& plan) {
+    guard.prepare(plan.rack.limiter, plan.rate);
     for (int t = 0; t <= Master; ++t) chain[t].prepare(plan.rack.bus[t], plan);
 
     for (int t = 0; t < Master; ++t) {
@@ -41,6 +51,7 @@ Player::Player(const Plan& plan) {
 }
 
 void Player::resetChains() noexcept {
+    guard.reset();
     for (auto& ch : chain) ch.reset();
 }
 
@@ -55,15 +66,17 @@ void Player::process(const Plan& plan, int position, int frames, float* out) noe
         if (plan.rack.instruments[t].enabled)
             sampler[t].render(plan.gains[t], position, frames, scratch.data());
         else renderTrack(plan, t, position, frames, scratch.data());
-        chain[t].process(plan.clock, scratch.data(), frames, position);
+        chain[t].process(plan.clock, scratch.data(), frames, position, levels.bus[t]);
         measure(levels.bus[t], scratch.data(), frames);
         if (!dryTracks) {
             for (int i = 0; i < frames * 2; ++i) out[i] += scratch[i];
         }
     }
     if (dryTracks) ayaori::render(plan, position, frames, out);
-    chain[Master].process(plan.clock, out, frames, position);
-    measure(levels.bus[Master], out, frames);
+    chain[Master].process(plan.clock, out, frames, position, levels.bus[Master]);
+    auto& meter = levels.bus[Master];
+    meter.limitDb = std::max(meter.limitDb, guard.process(out, frames));
+    measure(meter, out, frames);
 }
 
 void Player::render(const Plan& plan, int position, int frames, float* stereo, bool loop) noexcept {

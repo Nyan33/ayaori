@@ -37,6 +37,7 @@ public:
     const std::string& name() const noexcept { return label; }
     const std::vector<Preset>& presets() const noexcept { return patches; }
     const Preset* find(int bank, int program) const noexcept;
+    const std::string& digest() const noexcept { return hash; }
     std::span<const uint8_t> bytes() const noexcept { return file; }
     // Only with indices checked at load time and by the voice cursor.
     float sample(int index) const noexcept {
@@ -47,7 +48,7 @@ private:
     explicit SoundFont(Bytes source);
     Bytes file;
     size_t pcmOffset = 0;
-    std::string label;
+    std::string label, hash;
     std::vector<Preset> patches;
 };
 

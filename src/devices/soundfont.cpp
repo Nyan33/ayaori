@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "soundfont.hpp"
+#include "digest.hpp"
 #include <algorithm>
 #include <array>
 #include <fstream>
@@ -185,6 +186,7 @@ SoundFont::SoundFont(Bytes source) : file(std::move(source)) {
         }
         if (!patch.zones.empty()) patches.push_back(std::move(patch));
     }
+    hash = sha256(file);
     require(!patches.empty(), "No playable SoundFont preset");
     std::sort(patches.begin(), patches.end(), [](const Preset& a, const Preset& b) {
         return std::pair(a.bank, a.program) < std::pair(b.bank, b.program);

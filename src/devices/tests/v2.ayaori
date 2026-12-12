@@ -1,0 +1,4 @@
+{"schema":2,"ppq":960,"meter":[4,4],"bpm":120,"nextId":9,"tracks":[
+{"id":1,"gain":76,"mute":0,"clips":[{"id":1,"start":0,"notes":[[7,0,960,36,99]]},{"id":2,"start":15360,"notes":[]}]},
+{"id":2,"gain":76,"mute":0,"clips":[{"id":3,"start":0,"notes":[]},{"id":4,"start":15360,"notes":[]}]},
+{"id":3,"gain":76,"mute":0,"clips":[{"id":5,"start":0,"notes":[]},{"id":6,"start":15360,"notes":[]}]}],"automation":[[8,1,0,[[0,120,0],[30720,144,0]]]]}

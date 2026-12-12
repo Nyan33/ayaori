@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "project.hpp"
+#include "src/devices/codec.hpp"
 #include <charconv>
 #include <fstream>
 #include <sstream>
@@ -18,12 +19,14 @@ static void check(bool ok) {
     if (!ok) throw std::runtime_error("Invalid or unsupported Ayaori project");
 }
 // A deliberately narrow JSON profile: canonical key order; arrays of integers.
-// The format has no strings supplied by the user, opaque data, or asset references.
+// A non-default device rack adds schema 4. Banks use fixed IDs, never paths.
 std::string encode(const Song& s) {
     check(s.valid());
     std::ostringstream o;
     o.imbue(std::locale::classic());
-    o << "{\"schema\":2,\"ppq\":960,\"meter\":[4,4],\"bpm\":" << s.bpm
+    const bool devicesPresent = s.rack != devices::State{};
+    o << "{\"schema\":" << (devicesPresent ? 4 : 2)
+      << ",\"ppq\":960,\"meter\":[4,4],\"bpm\":" << s.bpm
       << ",\"nextId\":" << s.nextId << ",\"tracks\":[";
     int id = 0;
     for (auto& t : s.tracks) {
@@ -59,9 +62,11 @@ std::string encode(const Song& s) {
         }
         o << "]]";
     }
-    return o.str() + "]}\n";
+    o << "]";
+    if (devicesPresent) o << ",\"rack\":" << devices::encodeRack(s.rack);
+    return o.str() + "}\n";
 }
-Song decode(std::string_view in,int* schema) {
+static Song parseSong(std::string_view in, int* schema, const fs::path* path) {
     check(in.size() <= 256 * 1024);
     auto space = [&] { in.remove_prefix(std::min(in.size(), in.find_first_not_of(" \n\t\r"))); };
     auto token = [&](std::string_view t) {
@@ -76,7 +81,7 @@ Song decode(std::string_view in,int* schema) {
         in.remove_prefix(p-in.data()); return n;
     };
     Song s;
-    token("{\"schema\":"); int version=number(); check(version==1 || version==2);
+    token("{\"schema\":"); int version=number(); check(version==1 || version==2 || version==4);
     token(",\"ppq\":960,\"meter\":[4,4],\"bpm\":"); s.bpm = number();
     token(",\"nextId\":"); s.nextId = number(); token(",\"tracks\":[");
     int id = 0;
@@ -104,7 +109,7 @@ Song decode(std::string_view in,int* schema) {
         }
         token("]}");
     }
-    if (version==2) {
+    if (version>=2) {
         token("],\"automation\":["); space();
         while (!in.starts_with("]")) {
             if (!s.automation.empty()) token(",");
@@ -123,16 +128,24 @@ Song decode(std::string_view in,int* schema) {
             s.automation.push_back(std::move(a));
         }
     }
-    token("]}"); space(); check(in.empty() && s.valid());
+    token("]");
+    if (version == 4) {
+        token(",\"rack\":");
+        s.rack = devices::decodeRack(in,path);
+    }
+    token("}"); space(); check(in.empty() && s.valid());
     if (schema) *schema=version;
     return s;
+}
+Song decode(std::string_view in,int* schema) {
+    return parseSong(in,schema,nullptr);
 }
 Song readSong(const fs::path& path,int* schema) {
     std::ifstream f(path, std::ios::binary | std::ios::ate);
     auto len = f.tellg();
     check(len >= 0 && len <= 256*1024);
     std::string in(size_t(len), '\0'); f.seekg(0);
-    check(bool(f.read(in.data(), len))); return decode(in,schema);
+    check(bool(f.read(in.data(), len))); return parseSong(in,schema,&path);
 }
 // Stage in an exclusively created sibling directory. Never truncate the target.
 template<class Write> static void replace(const fs::path& path, Write write) {
@@ -159,6 +172,7 @@ template<class Write> static void replace(const fs::path& path, Write write) {
 void saveSong(const Song& song, const fs::path& path) {
     if (fs::exists(path)) (void)readSong(path); // Protect newer/unknown schemas.
     auto data = encode(song);
+    devices::saveBanks(song.rack,path);
     replace(path, [&](auto& o) { o << data; });
 }
 void writeWav(const Plan& plan, const fs::path& path) {

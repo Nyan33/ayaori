@@ -4,7 +4,23 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-add_library(ayaori_core engine.cpp project.cpp automation.cpp src/devices/player.cpp src/devices/delay.cpp src/devices/equalizer.cpp src/devices/sampler.cpp src/devices/soundfont.cpp src/devices/factory_bank.cpp)
+add_library(ayaori_core
+    automation.cpp
+    engine.cpp
+    project.cpp
+    src/devices/codec.cpp
+    src/devices/delay.cpp
+    src/devices/digest.cpp
+    src/devices/dynamics.cpp
+    src/devices/equalizer.cpp
+    src/devices/factory_bank.cpp
+    src/devices/player.cpp
+    src/devices/room.cpp
+    src/devices/sampler.cpp
+    src/devices/soundfont.cpp
+    src/devices/studies.cpp
+)
+configure_file(src/devices/tests/v2.ayaori v2.ayaori COPYONLY)
 configure_file(v1.ayaori v1.ayaori COPYONLY)
 add_executable(ayaori_test tests.cpp)
 target_link_libraries(ayaori_test PRIVATE ayaori_core)
@@ -29,6 +45,13 @@ add_device_test(response)
 add_device_test(equalizer)
 add_device_test(echo)
 add_device_test(sync)
+add_device_test(utility)
+add_device_test(compressor)
+add_device_test(limiter)
+add_device_test(room)
+add_device_test(master)
+add_device_test(codec)
+add_device_test(history)
 
 if(WIN32)
     enable_language(RC)
