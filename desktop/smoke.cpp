@@ -282,6 +282,33 @@ int smoke(const QString& dir) {
         CHECK(audio->rate==48000 && audio->pcm.size()==size_t(2*(w.clock.frame(16*PPQ)-w.clock.frame(4*PPQ))));
     }
     w.activateWindow();w.setFocus();QApplication::processEvents();
+    bool midiShot=false;
+    const auto midiFile=isolated.filePath("Night shuttle.mid");
+    watchdog.start(12000);
+    QTimer::singleShot(0,&w,[&]{
+        auto d=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if(!d)return;
+        auto format=d->findChild<QComboBox*>("format");
+        auto source=d->findChild<QComboBox*>("source");
+        source->setCurrentIndex(1);format->setCurrentIndex(3);
+        d->adjustSize();QApplication::processEvents();
+        bool correct=source->currentData().toInt()==-1 && source->findData(3)<0
+            && !d->findChild<QComboBox*>("sampleRate")->isVisible()
+            && !d->findChild<QComboBox*>("channels")->isVisible();
+        d->findChild<QLineEdit*>("destination")->setText("Night shuttle.mid");
+        midiShot=correct && d->grab().save(dir+"/export-midi.png");
+        d->findChild<QPushButton*>("render")->click();
+    });
+    key(w,Qt::Key_R,Qt::ControlModifier|Qt::ShiftModifier);
+    watchdog.stop();
+    CHECK(midiShot && w.status->text().startsWith("Exported ") && w.song==changed);
+    QFile midi(midiFile);CHECK(midi.open(QIODevice::ReadOnly));
+    CHECK(midi.read(14).toHex()=="4d546864000000060001000403c0");
+    midi.close();
+    QFile proof(dir+"/night.mid");
+    CHECK(proof.open(QIODevice::WriteOnly) && midi.open(QIODevice::ReadOnly));
+    CHECK(proof.write(midi.readAll())==midi.size());proof.close();
+    w.activateWindow();w.setFocus();QApplication::processEvents();
     auto configure=[&](bool accept){
         w.activateWindow();w.setFocus();QApplication::processEvents();
         QTimer::singleShot(0,&w,[&,accept]{

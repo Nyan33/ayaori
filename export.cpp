@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "export.hpp"
 #include "atomic_file.hpp"
+#include "midi.hpp"
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -72,9 +73,18 @@ void exportSong(const Song& song,const fs::path& path,ExportSpec opts,ExportMoni
         int(opts.source)<-1 || int(opts.source)>3 ||
         (opts.rate!=44100 && opts.rate!=48000 && opts.rate!=96000) ||
         (opts.channels!=1 && opts.channels!=2) ||
-        (opts.encoding!=Encoding::Pcm16 && opts.encoding!=Encoding::Pcm24 && opts.encoding!=Encoding::Float32))
+        (opts.encoding!=Encoding::Pcm16 && opts.encoding!=Encoding::Pcm24 && opts.encoding!=Encoding::Float32 && opts.encoding!=Encoding::Midi1))
         throw std::invalid_argument("Invalid export settings");
     if(monitor)monitor->report(0);
+    if(opts.encoding==Encoding::Midi1){
+        if(!song.valid() || opts.source==Bus::Stems)throw std::invalid_argument("Invalid MIDI export");
+        io::writeAtomic(path,[&](std::ostream& out){
+            midi::write(out,song,opts);
+            if(monitor)monitor->report(999);
+        });
+        if(monitor)monitor->permille.store(1000);
+        return;
+    }
     auto plan=compile(song,opts.rate);
     if(opts.source==Bus::Stems)stems(path,plan,opts,monitor);
     else io::writeAtomic(path,[&](std::ostream& out){wave(out,plan,opts,int(opts.source),0,monitor);});

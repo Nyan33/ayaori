@@ -30,7 +30,7 @@ struct ExportDialog final:QDialog{
 void Window::exportFile(){
     ExportDialog d(this);d.setObjectName("exportDialog");d.setWindowTitle("Export");
     auto box=column(&d,20,13);
-    label(box,"Export audio",ink,17,true);
+    auto title=label(box,"Export audio",ink,17,true);
     auto panel=new QWidget;box->addWidget(panel);
     auto inner=column(panel,0,12);
     auto form=new QFormLayout;form->setHorizontalSpacing(18);form->setVerticalSpacing(10);inner->addLayout(form);
@@ -43,7 +43,7 @@ void Window::exportFile(){
     source->addItem("All tracks as stems",3);
     for(int i=0;i<3;++i)source->addItem(trackName[i],i);
     auto format=combo("format","Format");
-    format->addItems({"WAV   ·   16-bit PCM","WAV   ·   24-bit PCM","WAV   ·   32-bit float"});
+    format->addItems({"WAV   ·   16-bit PCM","WAV   ·   24-bit PCM","WAV   ·   32-bit float","MIDI   ·   Type 1"});
     format->setCurrentIndex(1);
     auto rate=combo("sampleRate","Sample rate");
     rate->addItem("44.1 kHz",44100);rate->addItem("48 kHz",48000);rate->addItem("96 kHz",96000);
@@ -81,16 +81,18 @@ void Window::exportFile(){
         }
         return options;
     };
+    auto midi=[&]{return format->currentIndex()==int(Encoding::Midi1);};
+    auto extension=[&]()->QString{return midi()?".mid":".wav";};
     auto defaultName=[&]{
         auto opts=specs();
         if(opts.source==Bus::Stems)return name+" - Stems";
-        return (int(opts.source)<0?name:name+" - "+trackName[int(opts.source)])+".wav";
+        return (int(opts.source)<0?name:name+" - "+trackName[int(opts.source)])+extension();
     };
     auto destination=[&]{
         auto current=path->text().trimmed();
         if(current.isEmpty())current=defaultName();
         if(QDir::isRelativePath(current))current=QDir(dir).absoluteFilePath(current);
-        if(specs().source!=Bus::Stems&&!current.endsWith(".wav",Qt::CaseInsensitive))current+=".wav";
+        if(specs().source!=Bus::Stems&&!current.endsWith(extension(),Qt::CaseInsensitive))current+=extension();
         return QDir::cleanPath(QDir::fromNativeSeparators(current));
     };
     button(fileRow,G::Folder,"Choose destination",[&]{
@@ -98,7 +100,8 @@ void Window::exportFile(){
         if(specs().source==Bus::Stems){
             auto home=QFileDialog::getExistingDirectory(&d,"Parent folder for the new stems folder",dir);
             if(!home.isEmpty())choice=QDir(home).filePath(defaultName());
-        }else choice=QFileDialog::getSaveFileName(&d,"Export WAV",destination(),"WAVE audio (*.wav)",
+        }else choice=QFileDialog::getSaveFileName(&d,midi()?"Export MIDI":"Export WAV",destination(),
+                                                   midi()?"MIDI sequence (*.mid)":"WAVE audio (*.wav)",
                                                    nullptr,QFileDialog::DontConfirmOverwrite);
         if(!choice.isEmpty())path->setText(QDir::toNativeSeparators(choice));
     });
@@ -114,6 +117,8 @@ void Window::exportFile(){
         auto opts=specs();
         bool stems=opts.source==Bus::Stems;
         form->setRowVisible(bars,range->currentData().toInt()==2);
+        form->setRowVisible(rate,!midi());form->setRowVisible(channels,!midi());
+        title->setText(midi()?"Export MIDI":"Export audio");
         auto map=timeline(song,opts.rate);
         int frames=map.frame(opts.end)-map.frame(opts.first);
         int bytes=(int(opts.encoding)+2)*opts.channels*frames;
@@ -125,13 +130,36 @@ void Window::exportFile(){
         hint->setText(stems?"Three aligned, post-fader WAVs in a new folder. Track automation is included; the master fader is not.":
             opts.source==Bus::Mix?"Includes all audible tracks, automation and master level.":
             "One track after gain, mute and balance, before the master fader.");
+        if(midi()){
+            hint->setText("Notes, velocity, tempo and meter. No audio, mix, instruments or slides. Muted notes are included.");
+            summary->setText(QString("%1 s     ·     960 PPQ     ·     %2")
+                .arg(frames/double(opts.rate),0,'f',3).arg(opts.source==Bus::Mix?"3 note tracks":"1 note track"));
+            go->setText("Export MIDI");
+        }
         errorLine->hide();
     };
     connect(source,&QComboBox::currentIndexChanged,&d,[&]{
         if(!path->text().isEmpty())path->setText(QDir(QFileInfo(path->text()).absolutePath()).filePath(defaultName()));
         update();
     });
-    for(auto c:{format,rate,channels,range})connect(c,&QComboBox::currentIndexChanged,&d,update);
+    connect(format,&QComboBox::currentIndexChanged,&d,[&]{
+        bool previouslyMidi=source->findData(3)<0;
+        if(previouslyMidi!=midi()){
+            auto oldBus=source->currentData();
+            QSignalBlocker block(source);source->clear();
+            source->addItem(midi()?"All note tracks":"Master mix",-1);
+            if(!midi())source->addItem("All tracks as stems",3);
+            for(int i=0;i<3;++i)source->addItem(trackName[i],i);
+            source->setCurrentIndex(std::max(0,source->findData(oldBus)));
+            if(!path->text().isEmpty()){
+                QFileInfo previous(path->text());
+                auto name=oldBus.toInt()==3?defaultName():previous.completeBaseName()+extension();
+                path->setText(previous.dir().filePath(name));
+            }
+        }
+        update();d.adjustSize();
+    });
+    for(auto c:{rate,channels,range})connect(c,&QComboBox::currentIndexChanged,&d,update);
     connect(from,&QSpinBox::valueChanged,&d,[&](int n){to->setMinimum(n);update();});
     connect(to,&QSpinBox::valueChanged,&d,update);
     update();
@@ -155,7 +183,7 @@ void Window::exportFile(){
         if(info.exists()||info.isSymLink()){
             if(opts.source==Bus::Stems){complain("Choose a new folder. Existing folders are never merged.");return;}
             if(info.isSymLink()||!info.isFile()){complain("Choose a regular file.");return;}
-            if(QMessageBox::question(&d,"Replace audio?",QString("Replace %1?").arg(info.fileName()),
+            if(QMessageBox::question(&d,"Replace file?",QString("Replace %1?").arg(info.fileName()),
                                       QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
         }
         errorLine->hide();d.running=true;

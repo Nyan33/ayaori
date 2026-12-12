@@ -1,0 +1,90 @@
+name: Studio desktop
+on:
+  push:
+    branches: ['feature/ayaori-interface']
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install Qt for MSVC x64
+        id: qt
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
+        with:
+          version: '6.8.3'
+          arch: win64_msvc2022_64
+          modules: qtmultimedia
+          cache: false
+      - name: Compile the studio and run headless regression tests
+        shell: pwsh
+        env:
+          SDK: ${{ steps.qt.outputs.qt-root-dir }}
+        run: |
+          cmake -S . -B build -A x64 -DAYAORI_DESKTOP=ON "-DCMAKE_PREFIX_PATH=$env:SDK"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build --config Release --parallel 3
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ctest --test-dir build -C Release --output-on-failure --no-tests=error
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Stage a Windows test folder with the native media backend
+        shell: pwsh
+        env:
+          SDK: ${{ steps.qt.outputs.qt-root-dir }}
+        run: |
+          $dest = (New-Item -ItemType Directory -Force AyaoriStudio).FullName
+          $exe = Join-Path $dest AyaoriStudio.exe
+          Copy-Item build/desktop/Release/AyaoriStudio.exe $exe
+          Copy-Item LICENSE,README.md,desktop/THIRD_PARTY.md $dest
+          $platforms = New-Item -ItemType Directory -Force "$dest/platforms"
+          Copy-Item "$env:SDK/plugins/platforms/qwindows.dll" $platforms.FullName
+          $multimedia = New-Item -ItemType Directory -Force "$dest/multimedia"
+          $windows = Get-ChildItem "$env:SDK/plugins/multimedia/*windows*.dll" | Where-Object { !$_.Name.EndsWith("d.dll") } | Select-Object -First 1
+          if (!$windows) { throw 'Qt native Windows media backend not found' }
+          Copy-Item $windows.FullName $multimedia.FullName
+          windeployqt --release --no-plugins --no-translations --no-opengl-sw --no-compiler-runtime --no-system-d3d-compiler --dir $dest $exe $windows.FullName
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (Test-Path "$dest/avcodec*.dll") { throw 'Unexpected codec distribution' }
+          $licenses = New-Item -ItemType Directory -Force "$dest/LICENSES"
+          Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/qt/qtbase/v6.8.3/LICENSES/LGPL-3.0-only.txt' -OutFile "$($licenses.FullName)/LGPL-3.0-only.txt"
+          git archive --format=zip --output="$dest/Ayaori-source.zip" HEAD
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Exercise packaged EXE without SDK paths or a physical audio device
+        shell: pwsh
+        run: |
+          $env:PATH = "$env:SystemRoot\system32;$env:SystemRoot"
+          $env:QT_PLUGIN_PATH = ''
+          $env:QT_QPA_PLATFORM = 'windows'
+          $env:QT_MEDIA_BACKEND = 'windows'
+          $folder = (Resolve-Path AyaoriStudio).Path
+          $proof = (New-Item -ItemType Directory -Force proof).FullName
+          $process = Start-Process -FilePath "$folder/AyaoriStudio.exe" -ArgumentList '--smoke proof' -WorkingDirectory $PWD -PassThru
+          if (!$process.WaitForExit(90000)) { $process.Kill(); throw 'Desktop smoke timeout' }
+          if ($process.ExitCode) { throw "Desktop smoke exited $($process.ExitCode)" }
+          foreach ($item in 'night.mid','night.ayaori','patterns.png','preferences.png','export-stems.png','export-midi.png','piano.png') {
+            if ((Get-Item "$proof/$item").Length -lt 64) { throw "Missing proof: $item" }
+          }
+      - name: Keep the verified test folder
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: AyaoriStudio-windows-x64
+          path: AyaoriStudio/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Keep workflow captures and interchange samples
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: AyaoriStudio-proof
+          path: |
+            proof/
+            build/desktop/proof/
+            build/Testing/Temporary/LastTest.log
+          if-no-files-found: warn
+          retention-days: 7

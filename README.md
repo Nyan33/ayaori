@@ -1,4 +1,47 @@
-# Ayaori · Windows prototype
+# Ayaori Studio
+
+The cross-platform workspace and Win32 reference host in this branch share
+a C++20 audio engine, offline renderer, Undo history and project format.
+Use **AyaoriStudio** for the file browser, expanded editors, meter markers,
+WAV samples and current export options. **Ayaori.exe** is the smaller Win32
+reference, not the new interface.
+
+### Build the Studio
+
+Install Qt 6.5+ Widgets, Concurrent and Multimedia, select that SDK in
+`CMAKE_PREFIX_PATH` or use Qt's `qt-cmake`, then run:
+
+```sh
+cmake -S . -B studio -DAYAORI_DESKTOP=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build studio --config Release --parallel
+ctest --test-dir studio -C Release --output-on-failure
+```
+
+On Linux launch `studio/desktop/AyaoriStudio`; for a multi-config Windows
+build use `studio/desktop/Release/AyaoriStudio.exe` with that Qt SDK on PATH
+or deploy the runtime with `windeployqt`. Neither requires Blender at runtime.
+
+- **Ctrl+B**: show or hide the browser. Search in the current folder, star
+  locations, preview a WAV, drop it on a track or use the plus button.
+  A project embeds short samples. See [format and limits](desktop/FORMAT.md).
+- Double-click a pattern or use **F7** for the piano roll. Choose **B** draw,
+  **V** pointer or **E** erase; drag velocity handles, Ctrl-drag copies.
+  Set the source endpoint on the roll ruler, then drag a placement's right
+  edge to repeat rather than stretch. **Ctrl+D** makes an independent copy.
+- **Project settings** changes the initial meter. Right-click the arrangement
+  ruler for a marker. **F8** opens automation, double-click for detailed
+  point values. **F9** opens the separate mixer. **Ctrl+,** opens preferences.
+- **File → Export audio or MIDI** (**Ctrl+Shift+R**) renders an arrangement,
+  a placement's time span, or an inclusive range of bars. See
+  [interchange and stem routing](desktop/EXPORT.md).
+
+The headless Qt test uses the real Studio executable and temporary settings;
+it drives editor widgets and renders to memory/files, not a physical audio
+device. The Android app, plug-in hosting and built-in device rack are not part
+of this branch. See [interaction references](desktop/INTERACTION.md) and
+[the original app icon](branding/README.md).
+
+## Legacy Windows prototype
 
 An eight-bar piano roll with a three-track arrangement and a device-independent C++20 renderer. Open the portable build by extracting the whole folder, then launching **Ayaori.exe**. No plug-ins or downloads are required. The initial song, *Night shuttle*, uses synthesized drums, bass and glass keys.
 
@@ -54,6 +97,6 @@ The Windows shell is a temporary Win32/GDI+ front end with a polling waveOut wor
 
 The v2 .ayaori format is a restricted, canonical-order JSON manifest: 960 ticks per quarter, 4/4, two independent four-bar placements per track, integer sixteenths, up to 256 notes and 12 simultaneous voices per clip. Each note stores [id, start, duration, MIDI pitch, velocity]. A staging directory alongside the destination protects the previous save. Unknown schemas cannot be overwritten by project saves.
 
-This is not yet a full DAW. No Linux or Android GUI, touch layout, sample import, arbitrary clip placement, launcher, time-signature markers, FX, recording or VST host in this slice. See [architecture](ARCHITECTURE.md) and [roadmap](ROADMAP.md) for the longer-term Qt Quick design.
+The legacy shell does not expose Studio's sampler, meter markers or desktop workspace. Neither shell implements arbitrary clip placement, launcher recording or a VST host here. See [architecture](ARCHITECTURE.md) and [roadmap](ROADMAP.md) for the longer-term Qt Quick design.
 
 Original code, built-in demo and [Blender encoder artwork](KNOB.md): [GPL-3.0-only](LICENSE). The renderer and tests need no third-party SDK.

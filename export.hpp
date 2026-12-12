@@ -6,7 +6,7 @@
 #include <stdexcept>
 
 namespace ayaori {
-enum class Encoding { Pcm16, Pcm24, Float32 };
+enum class Encoding { Pcm16, Pcm24, Float32, Midi1 };
 enum class Bus { Mix=-1, Drums=0, Bass=1, Lead=2, Stems=3 };
 struct ExportSpec {
     Encoding encoding=Encoding::Pcm24;

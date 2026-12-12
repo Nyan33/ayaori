@@ -98,7 +98,7 @@ void Window::buildMenus() {
     fileMenu->addAction("&Save",QKeySequence::Save,this,[this]{save();});
     fileMenu->addAction("Save &as…",QKeySequence::SaveAs,this,[this]{save(true);});
     fileMenu->addSeparator();
-    fileMenu->addAction("&Export audio…",QKeySequence("Ctrl+Shift+R"),this,[this]{exportFile();})->setObjectName("fileExport");
+    fileMenu->addAction("&Export audio or MIDI…",QKeySequence("Ctrl+Shift+R"),this,[this]{exportFile();})->setObjectName("fileExport");
     fileMenu->addSeparator();
     fileMenu->addAction("Quit",QKeySequence("Ctrl+Q"),this,[this]{close();});
     editMenu=menus->addMenu("&Edit");
