@@ -111,6 +111,32 @@ def verify_recall(editor,launch,profile_text,report):
                   fresh_instance_switch=1)
 
 
+def verify_recall_audio(editor, launch, report):
+    """Distinguish a checked UI from actual DSP state in the replacement."""
+    dexed = "mono_id" in report
+    configured = one(editor, r"^RECALL_CONFIGURED 48000 Hz, 256 frames$")
+    recalled = one(editor, r"^STATE_RECALLED id=")
+    begin = one(editor, r"^VST_SESSION_CLOSED original$")
+    end = one(editor, r"^VST_SESSION_CLOSED restored$")
+    commands = list(re.finditer(r"^RECALL cmd=.*$", editor, re.M))
+    expected = [f"RECALL cmd={cmd} batch={batch} paired={int(dexed)} parameterWrites=0"
+                for cmd, batch in [("N",8), ("-",20)]]
+    require([m[0] for m in commands]==expected, "unexpected fresh input or parameter")
+    done = one(editor, rf"^RECALL_END batches=28 process=448 events={4 if dexed else 3}$")
+    require(begin.start() < configured.start() < recalled.start() < commands[0].start()
+            < commands[1].start() < done.start() < end.start(), "fresh DSP not run after recall")
+    require(not re.search(r"^(beginEdit|performEdit|endEdit|CHORD cmd=|LIVE cmd=)",
+                          editor[begin.end():], re.M), "new gesture during recall")
+    expected_note = "C4" if dexed else "G4"
+    track = one(launch, r"AyaoriProof: TRACK_END ")
+    pcm = one(launch, rf"AyaoriProof: STATE_PCM_OK note={expected_note} windows=(\d+) parameterWrites=0$")
+    ok = one(launch, r"AyaoriProof: TEST_OK$")
+    require(track.start() < pcm.start() < ok.start() and (6 if dexed else 20)<=int(pcm[1])<=24,
+            "short or out-of-order state audio check")
+    return {"fresh_pcm": {"note": expected_note, "windows": int(pcm[1]),
+                          "parameter_writes": 0, "route": "in-memory only"}}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
@@ -130,6 +156,10 @@ def main():
         require(gates["fresh_state"],"missing fresh instance state proof")
         report.update(verify_contact(editor,launch))
         report.update(verify_recall(editor,launch,read(folder,"profile.txt"),report))
+        # Pre-extension evidence only exercises visual state recall. Keep it
+        # auditable without letting it satisfy today's device verdict.
+        if args.monitor or "RECALL_CONFIGURED" in editor or "STATE_PCM_OK" in launch:
+            report.update(verify_recall_audio(editor,launch,report))
     elif args.monitor:
         raise ValueError("device verdict requires signed profile and fresh state")
     if args.monitor:

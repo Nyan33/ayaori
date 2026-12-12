@@ -40,6 +40,7 @@ inline void binaryPipes() {
 struct Transport {
     std::atomic<int> value{0};
     std::atomic<int> completed{0};
+    std::atomic<bool> recallRequested{false};
 };
 
 // The caller owns initialization, termination and lifetime of the component.
@@ -49,6 +50,7 @@ class LiveBus {
     IComponent& component;
     const Instrument instrument;
     const ParamID editTarget;
+    const bool recallOnly;
     FUnknownPtr<IAudioProcessor> processor;
     bool active = false;
     EventList events{4};
@@ -61,6 +63,7 @@ class LiveBus {
     int calls = 0, total = 0, key = 0, id = 0, applied = 0;
 
     void parameter(ParamID param, double value) {
+        require(!recallOnly,"parameter injection during state recall");
         int32 index = 0;
         auto* queue = changes.addParameterData(param,index);
         require(queue && queue->addPoint(0,value,index)==kResultOk,"input parameter");
@@ -127,7 +130,7 @@ class LiveBus {
             events.clear();
             changes.clearQueue();
             output.silenceFlags = 0;
-            if (!calls && instrument==Instrument::NoteExpressionSynth) parameter(noiseVolume,0.);
+            if (!recallOnly && !calls && instrument==Instrument::NoteExpressionSynth) parameter(noiseVolume,0.);
             if (requested!=applied) {
                 parameter(editTarget,double(requested));
                 applied = requested;
@@ -149,8 +152,8 @@ class LiveBus {
     }
 public:
     explicit LiveBus(IComponent& c, Instrument kind=Instrument::NoteExpressionSynth,
-                     ParamID edit=kNoParamId)
-        : component(c),instrument(kind),editTarget(edit),processor(&c) {}
+                     ParamID edit=kNoParamId,bool recalled=false)
+        : component(c),instrument(kind),editTarget(edit),recallOnly(recalled),processor(&c) {}
     LiveBus(const LiveBus&) = delete;
     LiveBus& operator=(const LiveBus&) = delete;
     ~LiveBus() {
@@ -178,7 +181,7 @@ public:
         data.outputs = &output;
         data.inputEvents = &events;
         data.numSamples = block;
-        std::cerr << "IAudioProcessor ready, realtime F32 stereo " << rate
+        std::cerr << (recallOnly?"RECALL_CONFIGURED ":"IAudioProcessor ready, realtime F32 stereo ") << rate
                   << " Hz, " << block << " frames\n";
     }
     // Blocking transport is outside render(), not a device callback. An
@@ -186,6 +189,7 @@ public:
     void serve(Transport* editor=nullptr, std::FILE* replies=stdout) {
         require(active,"inactive component");
         require(!editor || editTarget!=kNoParamId,"missing editor parameter");
+        require(!recallOnly || editor,"state recall requires paired input");
         const bool paired=editor && instrument==Instrument::Dexed;
         auto result = processor->setProcessing(true);
         require(result==kResultOk || result==kNotImplemented,"setProcessing");
@@ -193,13 +197,17 @@ public:
             IAudioProcessor* processor;
             ~Stop() { processor->setProcessing(false); }
         } stop{processor.getInterface()};
-        require(std::fputs(editor?"AYAEDIT1":"AYALIVE1",replies)>=0 && std::fflush(replies)==0,
+        require(std::fputs(recallOnly?"AYARCL01":editor?"AYAEDIT1":"AYALIVE1",replies)>=0 && std::fflush(replies)==0,
                 "worker header");
         for (int seq=0; seq<(editor?4096:256); ++seq) {
             int command = std::fgetc(stdin);
-            if (command=='q') {
+            // Optional extension: 'r' ends the original stream AND asks for
+            // an independent pass through a newly restored instance. Plain
+            // 'q' still closes exactly as it did with the original protocol.
+            if (command=='q' || (command=='r' && editor && !recallOnly)) {
                 require(key==0,"note left held");
-                std::cerr << "STREAM_END batches=" << seq << " process=" << calls
+                if(command=='r') editor->recallRequested.store(true);
+                std::cerr << (recallOnly?"RECALL_END batches=":"STREAM_END batches=") << seq << " process=" << calls
                           << " events=" << total << '\n';
                 return;
             }
@@ -207,8 +215,12 @@ public:
                     (editor ? command=='N' : (command=='C' || command=='G')),
                     "unknown command / closed stream");
             int requested = editor ? editor->value.load() : 0;
+            if(recallOnly) require(!requested,"recall gesture not allowed");
             render(command,requested,paired);
-            if (paired && command!='.')
+            if (recallOnly && command!='.')
+                std::cerr << "RECALL cmd=" << char(command) << " batch=" << seq
+                          << " paired=" << paired << " parameterWrites=0" << '\n';
+            else if (paired && command!='.')
                 std::cerr << "CHORD cmd=" << char(command) << " batch=" << seq
                           << " pitches=" << (key?"60,67":"off") << " mono=" << applied << '\n';
             else if (command!='.')

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Synthetic trace checks only, not a substitute for Android."""
 import unittest
-from check_integrated import verify, verify_recall, verify_contact
+from check_integrated import verify, verify_recall, verify_recall_audio, verify_contact
 
 EDITOR = """EDITOR_READY name=Note Expression Synth width=380
 IAudioProcessor ready, realtime F32 stereo 48000 Hz, 256 frames
@@ -85,6 +85,37 @@ class Traces(unittest.TestCase):
                 verify_recall(editor,launch,"DEXED_DSP",metadata)
             with self.assertRaises(ValueError):
                 verify_recall(editor,launch+launch,profile,metadata)
+
+    def test_fresh_audio_is_not_the_switch(self):
+        for dx in (False, True):
+            windows, note, events = (9,"C4",4) if dx else (24,"G4",3)
+            metadata = {"mono_id":1823063846} if dx else {}
+            editor = ("VST_SESSION_CLOSED original\nRECALL_CONFIGURED 48000 Hz, 256 frames\n"
+                      f"STATE_RECALLED id={metadata.get('mono_id',5)} before=0 after=1 changed=52 drift=0\n"
+                      f"RECALL cmd=N batch=8 paired={int(dx)} parameterWrites=0\n"
+                      f"RECALL cmd=- batch=20 paired={int(dx)} parameterWrites=0\n"
+                      f"RECALL_END batches=28 process=448 events={events}\nVST_SESSION_CLOSED restored\n")
+            launch = (LAUNCH+f"AyaoriProof: STATE_PCM_OK note={note} windows={windows} parameterWrites=0\n"
+                      "AyaoriProof: TEST_OK\n")
+            proof=verify_recall_audio(editor,launch,metadata)
+            self.assertEqual(proof["fresh_pcm"],dict(note=note,windows=windows,parameter_writes=0,
+                                                      route="in-memory only"))
+            for old,new in (("parameterWrites=0","parameterWrites=1"),("batch=8","batch=7"),
+                            ("process=448","process=447"),(f"events={events}","events=2"),
+                            ("RECALL_CONFIGURED","beginEdit id=5\nRECALL_CONFIGURED"),
+                            ("cmd=-","cmd=N"),(f"paired={int(dx)}",f"paired={int(not dx)}"),
+                            ("STATE_RECALLED",""),("RECALL_END","RECALL cmd=.\nRECALL_END")):
+                with self.assertRaises(ValueError):
+                    verify_recall_audio(editor.replace(old,new),launch,metadata)
+            for old,new in ((note,"G4" if dx else "C4"),("parameterWrites=0","parameterWrites=1"),
+                            (f"windows={windows}", "windows=25"), (f"windows={windows}", "windows=5"),
+                            ("TRACK_END",""),("TEST_OK","")):
+                with self.assertRaises(ValueError):
+                    verify_recall_audio(editor,launch.replace(old,new),metadata)
+            for ed, log in ((editor, launch+launch), (editor+editor, launch),
+                            ("\n".join(editor.splitlines()[::-1]), launch)):
+                with self.assertRaises(ValueError):
+                    verify_recall_audio(ed,log,metadata)
 
     def test_reject(self):
         for old,new in (("pitch=67","pitch=60"),("bypass=1","bypass=0"),("endEdit","beginEdit"),

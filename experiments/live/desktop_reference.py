@@ -83,8 +83,9 @@ def run(host, plugin):
                                    "VST_VIEW_ATTACHED ", f"beginEdit id={parameter}", f"performEdit id={parameter} normalized=1",
                                    f"endEdit id={parameter}", "EDITOR_OK parameter=", "REOPEN_OK normalized=1",
                                    "VST_VIEW_REMOVED cycle=2", "STATE_CAPTURED processor_bytes=",
-                                   "VST_SESSION_CLOSED original", f"STATE_RECALLED id={parameter} before=0 after=1 ",
-                                   "VST_SESSION_CLOSED restored", "VST_MODULE_RELEASED", "VST_HOST_CLOSED"):
+                                   "VST_SESSION_CLOSED original", "RECALL_CONFIGURED ",
+                                   f"STATE_RECALLED id={parameter} before=0 after=1 ",
+                                   "RECALL_END batches=28 process=448 ", "VST_SESSION_CLOSED restored", "VST_MODULE_RELEASED", "VST_HOST_CLOSED"):
                         check(marker in trace, f"missing {marker}")
                     Path("desktop.json").write_text(json.dumps(report,indent=2)+"\n")
                     print("WINE_DESKTOP_DUPLEX_OK", json.dumps(report))

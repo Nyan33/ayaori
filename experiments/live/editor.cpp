@@ -191,10 +191,13 @@ struct Playback {
     std::exception_ptr failure;
     std::thread worker;
 
-    Playback(Session& s,bool dexed,std::FILE* replies)
+    Playback(Session& s,bool dexed,bool recalled=false)
         : bus(*s.component.get(),dexed?ayaori::probe::Instrument::Dexed:
-              ayaori::probe::Instrument::NoteExpressionSynth,s.handler->target) {
+              ayaori::probe::Instrument::NoteExpressionSynth,s.handler->target,recalled) {
         bus.configure();
+    }
+    void start(Session& s,std::FILE* replies) {
+        check(!worker.joinable() && !done.load(),"duplicate processing start");
         worker=std::thread([this,&s,replies]{
             try { bus.serve(&s.handler->transport,replies); }
             catch (...) { failure=std::current_exception(); }
@@ -562,7 +565,8 @@ int main(int argc, char** argv) try {
     const auto deadline = GetTickCount64() + (manual ? 300000 : live ? 45000 : 5000);
     if (live) {
         check(before==0.,"expected initially inactive switch");
-        playback=std::make_unique<Playback>(s,dexed,dexedLive?replies.get():stdout);
+        playback=std::make_unique<Playback>(s,dexed);
+        playback->start(s,dexedLive?replies.get():stdout);
         while (s.handler->transport.completed.load()<14 && GetTickCount64()<deadline) {
             playback->poll();
             check(!playback->done.load(),"early audio worker exit");
@@ -639,10 +643,15 @@ int main(int argc, char** argv) try {
         saved.capture(*s.component.get(),*s.controller.get());
         std::cerr << "STATE_CAPTURED processor_bytes=" << saved.processor->size()
                   << " controller_bytes=" << saved.ui->size() << '\n';
+        const bool verifyAudio=s.handler->transport.recallRequested.load();
         finishSession(original,"original");
         auto fresh=openSession(false);
         check(fresh->handler->target==target && fresh->controller->getParamNormalized(target)==before,
               "fresh instance must start with the unchanged switch");
+        // VST3 allows setState in Activated on the UI thread. Dexed
+        // clears its internal command queue in prepareToPlay. Loading
+        // before activation left the box checked but the sound polyphonic.
+        auto restoredBus=std::make_unique<Playback>(*fresh,dexed,true);
         saved.restore(*fresh->component.get(),*fresh->controller.get());
         check(fresh->controller->getParamNormalized(target)==after,"lost restored switch");
         HWND restored=attach(*fresh,cls,fixture);
@@ -654,6 +663,13 @@ int main(int argc, char** argv) try {
         check(fresh->detach(),"restored view did not detach");
         std::cerr << "STATE_RECALLED id=" << target << " before=" << before << " after=" << after
                   << " changed=" << difference << " drift=" << offset << '\n';
+        if(verifyAudio) {
+            restoredBus->start(*fresh,dexedLive?replies.get():stdout);
+            restoredBus->finish(GetTickCount64()+(manual?180000:30000));
+            check(!fresh->handler->begun && fresh->controller->getParamNormalized(target)==after,
+                  "gesture or parameter change during recall");
+        }
+        restoredBus.reset();
         finishSession(fresh,"restored");
     } else {
         finishSession(original,"original");

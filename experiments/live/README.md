@@ -133,6 +133,27 @@ what was passed into process(); the independent frequency test determines
 whether the instrument honored the edit. The original AYALIVE1 standalone
 protocol and its Windows reference hash stay unchanged.
 
+### Did the replacement component restore the sound?
+
+For an edited AYAEDIT1 stream, the driver can finish with 'r' instead of
+'q'. This requests a single AYARCL01 pass after the first playback stops,
+the component is **destroyed** and the replacement editor has detached.
+For that replacement, activate **before** restoring state on the UI thread;
+only then start processing. Dexed 1.1.1 clears its command queue in
+[prepareToPlay](https://github.com/asb2m10/dexed/blob/v1.1.1/source/PluginProcessor.cpp).
+Restoring first can leave Mono checked but the synth still polyphonic.
+
+Use the same sequence, command and PCM framing as AYAEDIT1, restarting at
+zero. Send 28 requests (N at 8, release at 20, otherwise '.'), then 'q'.
+Each reply must report zero parameter writes. The worker rejects host
+parameter delivery in this mode, even the SDK fixture's initial noise
+setting. Expect 448 process calls and a **single** C4 from Dexed for the
+C4+G4 dyad, or G4 from the SDK sample for G4 with -7 semitones of tuning.
+The Android reader and independent Python control check attack pitches,
+window counts, silence and sequence numbers, not just the checkbox.
+This short post-restore probe is in memory only, after Android releases
+AudioTrack; it is **not** a third attack on the virtual sound card.
+
 ### A second instrument, independent of the Steinberg sample
 
 The opt-in [android dexed] lane tests the official Windows x64 VST3 from

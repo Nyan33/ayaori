@@ -18,6 +18,34 @@ def check(ok, message):
         raise RuntimeError(message)
 
 
+def recall_attack(p,dexed):
+    # Re-use the exact input from the live case after replacing the complete
+    # instance. No output target or parameter is sent on this pipe.
+    check(p.stdout.read(8)==b'AYARCL01','fresh audio worker handshake')
+    labels=[]
+    for seq in range(28):
+        command='N' if seq==8 else '-' if seq==20 else '.'
+        p.stdin.write(command.encode('ascii'))
+        p.stdin.flush()
+        index,echo,writes=struct.unpack('<HBB',p.stdout.read(4))
+        check((index,echo,writes)==(seq,ord(command),0),'unexpected recall command or edit')
+        block=p.stdout.read(FRAMES*4)
+        check(len(block)==FRAMES*4,'short recall PCM')
+        for offset in range(0,len(block),WINDOW*4):
+            note,peak,_=classify(struct.unpack_from('<4096h',block,offset),dexed)
+            check(peak<32767,'recall clipped')
+            if 8<=seq<20:
+                labels.append(note)
+            elif seq!=20:
+                check(peak==0,'nonzero PCM outside recalled note or release')
+    p.stdin.write(b'q')
+    p.stdin.flush()
+    expected='C' if dexed else 'G'
+    check(labels.count(expected)>=(6 if dexed else 20) and not set(labels)&(set('PCG')-{expected}),
+          f'wrong recalled DSP: {"".join(labels)}')
+    return {'note':expected+'4','parameter_writes':0,'pcm_windows':''.join(labels)}
+
+
 def drive(p, fixed, initial=8, on_armed=None, exit_timeout=30, dexed=False):
     check(p.stdout.read(8) == b'AYAEDIT1', 'duplex worker handshake')
     start = time.monotonic()
@@ -56,8 +84,9 @@ def drive(p, fixed, initial=8, on_armed=None, exit_timeout=30, dexed=False):
                 check(peak == 0, 'nonzero PCM outside note and release')
     else:
         raise RuntimeError('no gesture response')
-    p.stdin.write(b'q')
+    p.stdin.write(b'q' if fixed else b'r')
     p.stdin.flush()
+    recall=None if fixed else recall_attack(p,dexed)
     check(p.wait(timeout=exit_timeout) == 0, 'worker exit')
     if dexed:
         expected = ('P','P' if fixed else 'C')
@@ -73,7 +102,7 @@ def drive(p, fixed, initial=8, on_armed=None, exit_timeout=30, dexed=False):
               f'expected {names[pitch]}, saw {"".join(labels)}')
     return {'request': request, 'changed_batch': first_change,
             'second_note_batch': second, 'pcm_windows': [''.join(n) for n in notes],
-            'expected': [names[p] for p in expected], 'batches': seq}
+            'expected': [names[p] for p in expected], 'batches': seq, 'state_replay': recall}
 
 
 def main():
@@ -119,7 +148,9 @@ def main():
         markers = ['VST_VIEW_ATTACHED ', 'DUPLEX_ARMED ', f'beginEdit id={parameter}', f'performEdit id={parameter} normalized=1',
                    f'endEdit id={parameter}', 'EDITOR_OK parameter=', 'DUPLEX_END ', 'REOPEN_OK normalized=1',
                    'VST_VIEW_REMOVED cycle=2', 'STATE_CAPTURED processor_bytes=',
-                   'VST_SESSION_CLOSED original', f'STATE_RECALLED id={parameter} before=0 after=1 ',
+                   'VST_SESSION_CLOSED original', 'RECALL_CONFIGURED ',
+                   f'STATE_RECALLED id={parameter} before=0 after=1 ', 'RECALL cmd=N batch=8 ',
+                   'RECALL cmd=- batch=20 ', 'RECALL_END batches=28 process=448 ',
                    'VST_SESSION_CLOSED restored', 'VST_MODULE_RELEASED', 'VST_HOST_CLOSED']
     elif args.mode == 'control':
         markers = ['VST_VIEW_ATTACHED ', 'DUPLEX_ARMED ', 'DUPLEX_CONTROL_OK unchanged=0',

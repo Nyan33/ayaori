@@ -25,12 +25,13 @@ jobs:
       - name: Compile a no-permission test activity
         working-directory: experiments/enforcing
         run: |
-          javac -d "$RUNNER_TEMP/viewport-test" Xwd.java PullSequence.java MonitorTrim.java LaunchProfile.java \
-            tests/XwdTest.java tests/PullSequenceTest.java tests/MonitorTrimTest.java tests/LaunchProfileTest.java
+          javac -d "$RUNNER_TEMP/viewport-test" Xwd.java PullSequence.java MonitorTrim.java RecallProbe.java LaunchProfile.java \
+            tests/XwdTest.java tests/PullSequenceTest.java tests/MonitorTrimTest.java tests/RecallProbeTest.java tests/LaunchProfileTest.java
           java -cp "$RUNNER_TEMP/viewport-test" dev.ayaoriqa.LaunchProfileTest
           java -cp "$RUNNER_TEMP/viewport-test" dev.ayaoriqa.XwdTest
           java -cp "$RUNNER_TEMP/viewport-test" dev.ayaoriqa.PullSequenceTest
           java -cp "$RUNNER_TEMP/viewport-test" dev.ayaoriqa.MonitorTrimTest
+          java -cp "$RUNNER_TEMP/viewport-test" dev.ayaoriqa.RecallProbeTest
           javac -d "$RUNNER_TEMP/viewport-test" Xwd.java tests/CaptureProof.java tests/CaptureProofTest.java
           java -Djava.awt.headless=true -cp "$RUNNER_TEMP/viewport-test" dev.ayaoriqa.CaptureProofTest
           bash build-shell.sh unsigned.apk

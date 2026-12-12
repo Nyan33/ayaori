@@ -122,7 +122,7 @@ public final class Proof extends Activity implements Runnable {
             }
             guard.arm("drain and stop",integrated?300000:120000);
             int batches=sequence.count();
-            commands.write('q'); commands.flush();
+            commands.write(integrated?'r':'q'); commands.flush();
             long until=android.os.SystemClock.elapsedRealtime()+30000;
             while(track.getPlaybackHeadPosition()<frames*batches && android.os.SystemClock.elapsedRealtime()<until)
                 Thread.sleep(25);
@@ -139,6 +139,13 @@ public final class Proof extends Activity implements Runnable {
                 " route="+(route==null?"none":route.getType())+" sha256="+hex);
             check(played>=frames*batches,"incomplete playback");
         } finally { track.release(); }
+        if(integrated) {
+            // No device replay here. Probe a new component, not a held
+            // note or cached PCM, while the independent UI check finishes.
+            guard.arm("post-restore PCM",300000);
+            Log.i(TAG,RecallProbe.run(in,commands,dexed));
+            guard.arm("post-restore shutdown",90000);
+        }
     }
 
     // External storage may not have mounted yet. Stream only the fixed
