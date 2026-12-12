@@ -2,6 +2,7 @@
 // Windows GUI probe. The supplied VST3, not this host, paints the editor and handles its controls.
 #include "public.sdk/source/vst/hosting/module.h"
 #include "public.sdk/source/vst/hosting/hostclasses.h"
+#include "public.sdk/source/vst/hosting/connectionproxy.h"
 #include "pluginterfaces/gui/iplugview.h"
 #include "pluginterfaces/vst/ivstcomponent.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
@@ -25,7 +26,19 @@ using namespace Steinberg;
 using namespace Steinberg::Vst;
 namespace fs = std::filesystem;
 constexpr ParamID bypass = ayaori::probe::bypassSNA; // Pinned SDK sample's BypassSNA control tag.
-constexpr int referenceW = 380, referenceH = 420, targetX = 25, targetY = 318;
+// These are instrument-specific acceptance tests, not generic coordinates.
+// The control belongs entirely to the unmodified VST3.
+struct Fixture {
+    const wchar_t* caption;
+    const char* name;
+    const char* parameter;
+    int width, height, x, y;
+};
+constexpr Fixture synthFixture{L"Ayaori test | Note Expression Synth",
+    "Note Expression Synth", "Bypass_Note_Expression", 380,420,25,318};
+// Dexed 1.1.1: PluginEditor.cpp places GlobalEditor at (2,436).
+// GlobalEditor.cpp places the 48x26 Mono Mode switch at (249,65).
+constexpr Fixture dexedFixture{L"Ayaori test | Dexed", "Dexed", "Mono_Mode",866,674,275,514};
 
 static void check(bool ok, const char* message) {
     if (!ok) throw std::runtime_error(message);
@@ -50,11 +63,12 @@ template <typename I> struct Interface : I {
     virtual ~Interface() = default;
 };
 struct Handler : Interface<IComponentHandler> {
+    ParamID target = bypass;
     bool begun = false, ended = false, performed = false;
     ParamValue last = -1.;
     ayaori::probe::Transport transport;
     tresult PLUGIN_API beginEdit(ParamID id) override {
-        if (id == bypass) {
+        if (id == target) {
             begun = true;
             performed = ended = false;
             std::cerr << "beginEdit id=" << id << '\n';
@@ -62,7 +76,7 @@ struct Handler : Interface<IComponentHandler> {
         return kResultOk;
     }
     tresult PLUGIN_API performEdit(ParamID id, ParamValue value) override {
-        if (id == bypass && begun && !ended) {
+        if (id == target && begun && !ended) {
             performed = true;
             last = value;
             std::cerr << "performEdit id=" << id << " normalized=" << value << '\n';
@@ -70,7 +84,7 @@ struct Handler : Interface<IComponentHandler> {
         return kResultOk;
     }
     tresult PLUGIN_API endEdit(ParamID id) override {
-        if (id == bypass && begun && performed) {
+        if (id == target && begun && performed) {
             ended = true;
             if (last == 0. || last == 1.) transport.bypass.store(int(last));
             std::cerr << "endEdit id=" << id << '\n';
@@ -104,6 +118,18 @@ struct Session {
     IPtr<Handler> handler = owned(new Handler);
     IPtr<Frame> frame = owned(new Frame);
     IPtr<IPlugView> view;
+    IPtr<ConnectionProxy> componentLink, controllerLink;
+    // JUCE exposes its UI through a separate controller, which must
+    // connect to the processor before it can create its own editor.
+    void link() {
+        FUnknownPtr<IConnectionPoint> processor(component.get()), ui(controller.get());
+        check(processor && ui,"missing VST3 controller connection");
+        componentLink=owned(new ConnectionProxy(processor.get()));
+        controllerLink=owned(new ConnectionProxy(ui.get()));
+        check(componentLink->connect(ui.get())==kResultOk &&
+              controllerLink->connect(processor.get())==kResultOk,
+              "connecting VST3 controller");
+    }
     bool ci = false, ei = false, attached = false;
     bool detach() {
         bool ok = !attached || view->removed()==kResultOk;
@@ -117,6 +143,10 @@ struct Session {
     }
     ~Session() {
         detach();
+        if (componentLink) componentLink->disconnect();
+        if (controllerLink) controllerLink->disconnect();
+        componentLink=nullptr;
+        controllerLink=nullptr;
         if (ei) {
             controller->setComponentHandler(nullptr);
             controller->terminate();
@@ -324,7 +354,25 @@ static void probeDesktop(bool manual) {
     UnregisterClassW(cls.lpszClassName,cls.hInstance);
 }
 
-static HWND attach(Session& s,const WNDCLASSW& cls) {
+// Read the actual normalized boolean parameter, never silently assume a
+// numeric ID from another plug-in or a specific JUCE parameter list order.
+static ParamID monoMode(IEditController& controller) {
+    const auto count=controller.getParameterCount();
+    check(count>0 && count<=65536,"Dexed parameter count");
+    constexpr char16_t name[]=u"Mono Mode";
+    ParamID requested=kNoParamId;
+    for(int32 i=0;i<count;++i) {
+        ParameterInfo info{};
+        check(controller.getParameterInfo(i,info)==kResultOk,"getParameterInfo");
+        if (!std::equal(std::begin(name),std::end(name),info.title)) continue;
+        check(requested==kNoParamId && info.stepCount==1,"unexpected Mono Mode parameter");
+        requested=info.id;
+    }
+    check(requested!=kNoParamId,"Mono Mode parameter not found");
+    std::cerr << "DEXED_CONTROLLER params=" << count << " mono_id=" << requested << '\n';
+    return requested;
+}
+static HWND attach(Session& s,const WNDCLASSW& cls,const Fixture& fixture) {
     std::cerr << "VST_STAGE createView" << '\n';
     s.view = owned(s.controller->createView(ViewType::kEditor));
     check(s.view != nullptr,"IEditController::createView returned null");
@@ -334,7 +382,7 @@ static HWND attach(Session& s,const WNDCLASSW& cls) {
     check(s.view->getSize(&size) == kResultOk && size.getWidth() > 0 && size.getHeight() > 0,
           "initial editor size");
     s.frame->window = CreateWindowExW(WS_EX_TOPMOST,cls.lpszClassName,
-        L"Ayaori test | Note Expression Synth",style,8,8,410,460,nullptr,nullptr,cls.hInstance,nullptr);
+        fixture.caption,style,8,8,410,460,nullptr,nullptr,cls.hInstance,nullptr);
     HWND window = s.frame->window;
     check(window != nullptr,"CreateWindow");
     check(s.view->setFrame(s.frame.get()) == kResultOk,"setFrame");
@@ -351,11 +399,11 @@ static HWND attach(Session& s,const WNDCLASSW& cls) {
     pump(850);
     return window;
 }
-static int checkboxDelta(const Image& a,const Image& b) {
+static int checkboxDelta(const Image& a,const Image& b,const Fixture& f) {
     check(a.w == b.w && a.h == b.h,"editor size changed");
     int changed = 0;
-    for (int y = MulDiv(309,a.h,referenceH); y < MulDiv(328,a.h,referenceH); ++y)
-        for (int x = MulDiv(14,a.w,referenceW); x < MulDiv(34,a.w,referenceW); ++x)
+    for (int y = MulDiv(f.y-9,a.h,f.height); y < MulDiv(f.y+10,a.h,f.height); ++y)
+        for (int x = MulDiv(f.x-11,a.w,f.width); x < MulDiv(f.x+9,a.w,f.width); ++x)
             changed += a.color(x,y) != b.color(x,y);
     return changed;
 }
@@ -384,12 +432,14 @@ static void awaitDesktop() {
 int main(int argc, char** argv) try {
     std::cerr << std::unitbuf;
     const std::string mode = argc==3 ? argv[2] : "";
+    const bool dexed = mode=="--dexed-window";
+    const auto& fixture = dexed ? dexedFixture : synthFixture;
     const bool android = mode=="--android" || mode=="--android-live";
     const bool manual = android || mode=="--manual";
     const bool control = mode=="--live-control";
     const bool live = control || mode=="--live" || mode=="--android-live";
-    check(argc==2 || (argc==3 && (manual || live)),
-          "usage: editor note-expression-synth.vst3 [--manual|--android|--live|--android-live|--live-control]");
+    check(argc==2 || (argc==3 && (manual || live || dexed)),
+          "usage: editor plugin.vst3 [--manual|--android|--live|--android-live|--live-control|--dexed-window]");
     if (live) ayaori::probe::binaryPipes();
     if (android) awaitDesktop();
     // Windows CI captures into its requested working directory. The Android
@@ -412,7 +462,16 @@ int main(int argc, char** argv) try {
     factory.setHostContext(context.get());
     // This bundle registers two processors. The headless class used for
     // audio deliberately has no editor. Select ProcessorWithUIController.
-    const VST3::UID processorId(0x41466D9B,0xB0654576,0xB641098F,0x686371B3);
+    const VST3::UID expressionId(0x41466D9B,0xB0654576,0xB641098F,0x686371B3);
+    const VST3::UID dexedId(0xABCDEF01,0x9182FAEB,0x44475342,0x44657864);
+    const auto& processorId=dexed ? dexedId : expressionId;
+    if (dexed) {
+        bool ok=false;
+        for(const auto& cls:factory.classInfos())
+            if(cls.category()==kVstAudioEffectClass && cls.ID()==processorId &&
+               cls.name()=="Dexed" && cls.version()=="1.1.1") ok=true;
+        check(ok && factory.info().vendor()=="Digital Suburban","unexpected Dexed module");
+    }
     std::cerr << "UI processor: " << processorId.toString() << '\n';
     Session s;
     s.component = factory.createInstance<IComponent>(processorId);
@@ -426,20 +485,27 @@ int main(int argc, char** argv) try {
     check(s.controller->initialize(context.get()) == kResultOk,"controller initialize");
     s.ei = true;
     check(s.controller->setComponentHandler(s.handler.get()) == kResultOk,"setComponentHandler");
+    if (dexed) {
+        s.link();
+        s.handler->target=monoMode(*s.controller.get());
+    }
+    const ParamID target=s.handler->target;
     WNDCLASSW cls{};
     cls.hInstance = GetModuleHandleW(nullptr);
     cls.lpszClassName = L"AyaoriVst3EditorProof";
     cls.lpfnWndProc = wndproc;
     cls.hCursor = LoadCursorW(nullptr,IDC_ARROW);
     check(RegisterClassW(&cls) != 0,"RegisterClass");
-    HWND window = attach(s,cls);
-    const double before = s.controller->getParamNormalized(bypass);
+    HWND window = attach(s,cls,fixture);
+    const double before = s.controller->getParamNormalized(target);
     check(before == 0. || before == 1.,"checkbox initial value");
     auto image = screenshot(window,"editor-before.bmp");
-    const POINT clickAt{MulDiv(targetX,image.w,referenceW),MulDiv(targetY,image.h,referenceH)};
+    check(!dexed || (before==0. && image.w==fixture.width && image.h==fixture.height),
+          "unexpected initial Dexed profile");
+    const POINT clickAt{MulDiv(fixture.x,image.w,fixture.width),MulDiv(fixture.y,image.h,fixture.height)};
     POINT desktop = clickAt;
     check(ClientToScreen(window,&desktop) != FALSE,"screen coordinates");
-    std::cerr << "EDITOR_READY name=Note Expression Synth width=" << image.w << " height=" << image.h
+    std::cerr << "EDITOR_READY name=" << fixture.name << " width=" << image.w << " height=" << image.h
               << " clientX=" << clickAt.x << " clientY=" << clickAt.y << " desktopX="
               << desktop.x << " desktopY=" << desktop.y << " initial=" << before << '\n';
     std::unique_ptr<Playback> playback;
@@ -457,7 +523,7 @@ int main(int argc, char** argv) try {
         if (control) {
             playback->finish(deadline);
             playback.reset();
-            check(!s.handler->begun && s.controller->getParamNormalized(bypass)==0.,
+            check(!s.handler->begun && s.controller->getParamNormalized(target)==0.,
                   "negative control received a gesture");
             check(s.detach(),"control did not detach");
             std::cerr << "DUPLEX_CONTROL_OK unchanged=0" << '\n';
@@ -472,16 +538,16 @@ int main(int argc, char** argv) try {
         }
         pump(40);
     }
-    const double after = s.controller->getParamNormalized(bypass);
+    const double after = s.controller->getParamNormalized(target);
     check(s.handler->ended && s.handler->last == after && after == 1. - before,
           "click did not complete the VST3 checkbox parameter gesture");
-    POINT clear{MulDiv(185,image.w,referenceW),MulDiv(34,image.h,referenceH)};
+    POINT clear{MulDiv(185,image.w,fixture.width),MulDiv(34,image.h,fixture.height)};
     if (ClientToScreen(window,&clear)) SetCursorPos(clear.x,clear.y);
     pump(350);
     const auto changed = screenshot(window,"editor-after.bmp");
-    const int changedPixels = checkboxDelta(image,changed);
+    const int changedPixels = checkboxDelta(image,changed,fixture);
     check(changedPixels >= 6,"checkbox pixels did not change");
-    std::cerr << "EDITOR_OK parameter=Bypass_Note_Expression id=" << bypass << " before=" << before
+    std::cerr << "EDITOR_OK parameter=" << fixture.parameter << " id=" << target << " before=" << before
               << " after=" << after << " changedCheckboxPixels=" << changedPixels << '\n';
     if (playback) {
         playback->finish(deadline);
@@ -492,11 +558,11 @@ int main(int argc, char** argv) try {
     check(s.detach(),"first editor did not detach");
     std::cerr << "VST_VIEW_REMOVED cycle=1" << '\n';
     pump(150);
-    HWND replacement=attach(s,cls);
-    check(s.controller->getParamNormalized(bypass)==after,"lost parameter when reopening");
+    HWND replacement=attach(s,cls,fixture);
+    check(s.controller->getParamNormalized(target)==after,"lost parameter when reopening");
     const auto reopened=screenshot(replacement,"editor-reopened.bmp");
-    const int stillChanged=checkboxDelta(image,reopened);
-    const int drift=checkboxDelta(changed,reopened);
+    const int stillChanged=checkboxDelta(image,reopened,fixture);
+    const int drift=checkboxDelta(changed,reopened,fixture);
     check(stillChanged>=6 && drift<stillChanged,"checkbox did not persist across reopen");
     std::cerr << "REOPEN_OK normalized=" << after << " changed=" << stillChanged
               << " drift=" << drift << '\n';

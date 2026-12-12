@@ -115,7 +115,7 @@ jobs:
           path: workers/
           retention-days: 1
   window:
-    if: "!contains(github.event.head_commit.message, '[android dexed]')"
+    if: "!contains(github.event.head_commit.message, '[android dexed]') || contains(github.event.head_commit.message, '[dexed window]')"
     runs-on: windows-latest
     timeout-minutes: 6
     needs: workers
@@ -135,7 +135,18 @@ jobs:
         run: |
           curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" \
             https://api.github.com/repos/Nyan33/ayaori/actions/artifacts/16595062771/zip -o windows.zip
+      - name: Connect the real JUCE controller and toggle Mono Mode in its HWND
+        if: contains(github.event.head_commit.message, '[dexed window]')
+        shell: pwsh
+        run: |
+          python -B experiments/live/dexed.py fetch instrument
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          mkdir screenshots
+          cd screenshots
+          ../workers/editor.exe ../instrument/Dexed.vst3 --dexed-window 2>&1 | Tee-Object editor.log
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Attach real VST3 HWND, click a parameter, verify repaint and callbacks
+        if: "!contains(github.event.head_commit.message, '[android dexed]')"
         shell: pwsh
         run: |
           if ((Get-FileHash windows.zip).Hash -ne "dbd5c897cada1dabdf48cea01a0b28ce134f898d74f181e01aa1cb7cb479bc3a") { throw "Windows fixture changed" }
@@ -146,6 +157,7 @@ jobs:
           ../workers/editor.exe ../control/note-expression-synth.vst3 2>&1 | Tee-Object editor.log
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Prove a real edit changes the sound of identical notes in the same VST3 instance
+        if: "!contains(github.event.head_commit.message, '[android dexed]')"
         shell: pwsh
         run: |
           mkdir screenshots/duplex
@@ -194,6 +206,24 @@ jobs:
           trap '"$WINESERVER" -k || true' EXIT
           timeout -k 10 220 env -u DISPLAY python3 -B experiments/live/dexed.py run \
             workers/stream.exe instrument/Dexed.vst3 --wine "$WINELOADER" --out wine-evidence/dexed.json
+      - name: Exercise the same JUCE window with no GLX or Vulkan in Wine
+        if: contains(github.event.head_commit.message, '[dexed window]')
+        run: |
+          sudo apt-get install -y --no-install-recommends xauth xvfb x11-utils
+          export WINEARCH=win64 WINEPREFIX="$RUNNER_TEMP/ayaori-dexed-window" WINEDEBUG=fixme-all
+          export WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree,mshtml,winevulkan='
+          export WINESERVER=/usr/lib/wine/wineserver64 WINELOADER=/usr/lib/wine/wine64
+          trap '"$WINESERVER" -k || true' EXIT
+          cd wine-evidence
+          timeout -k 10 220 xvfb-run -a -s '-screen 0 1024x768x24 -nolisten tcp -extension GLX' \
+            bash -eu -o pipefail -c '
+              xdpyinfo -queryExtensions > extensions.log
+              if grep -qw GLX extensions.log; then exit 2; fi
+              "$WINELOADER" ../workers/editor.exe ../instrument/Dexed.vst3 --dexed-window 2>&1 | tee editor.log
+            '
+          grep -Fq 'EDITOR_OK parameter=Mono_Mode ' editor.log
+          grep -Fq 'REOPEN_OK normalized=1' editor.log
+          grep -Fxq 'VST_VIEW_REMOVED cycle=2' editor.log
       - name: Run both modes on a private X display using distribution Wine
         if: "!contains(github.event.head_commit.message, '[android dexed]')"
         env:

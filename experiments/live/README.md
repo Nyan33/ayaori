@@ -145,3 +145,20 @@ the exact --android-live client mode on Xvfb without GLX. It disables
 Wine's automatic Explorer for that one x86_64 client to exercise the
 explicit second-client startup barrier, then uses external XTEST input.
 It is not proof of Box64, Android permissions or a physical touch.
+
+### Second editor control, independent of the Steinberg GUI
+
+Run the Windows x64 probe on a clean profile with the 1.1.1 bundle above:
+
+    <build>/editor.exe instrument/Dexed.vst3 --dexed-window
+
+The opt-in [editor only] [android dexed] [dexed window] CI selectors run
+Windows and desktop Wine only. The latter uses a 1024x768 X display with
+GLX and Wine's Vulkan module disabled. Connect the JUCE controller and
+processor via SDK connection proxies, discover the actual Mono Mode boolean
+by title, click its switch in the plug-in, and require a controller gesture,
+changed switch pixels, and retained state after removing and recreating the
+editor. Geometry references: source/ui/PluginEditor.{h,cpp} and
+source/ui/GlobalEditor.cpp in the pinned release. No parameter setter,
+synthetic image, or fallback UI is used. This is separate from Dexed DSP
+testing and does not, by itself, prove this editor on Android.
