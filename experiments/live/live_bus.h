@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include "public.sdk/source/vst/hosting/eventlist.h"
+#include "public.sdk/source/vst/hosting/parameterchanges.h"
+#include "pluginterfaces/vst/ivstaudioprocessor.h"
+#include "pluginterfaces/vst/ivstnoteexpression.h"
+#include <array>
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <iostream>
+#include <stdexcept>
+#ifdef _WIN32
+#include <io.h>
+#include <fcntl.h>
+#endif
+
+namespace ayaori::probe {
+using namespace Steinberg;
+using namespace Steinberg::Vst;
+constexpr int rate = 48000, block = 256, batch = 4096;
+constexpr ParamID noiseVolume = 1, bypassSNA = 5; // Pinned Note Expression Synth only.
+static_assert(std::atomic<int>::is_always_lock_free);
+
+inline void require(bool ok, const char* message) {
+    if (!ok) throw std::runtime_error(message);
+}
+
+inline void binaryPipes() {
+#ifdef _WIN32
+    require(_setmode(_fileno(stdin),_O_BINARY)>=0 && _setmode(_fileno(stdout),_O_BINARY)>=0,
+            "binary mode");
+#endif
+}
+
+// One discrete parameter, not a general automation queue. A completed
+// gesture published by the main thread is consumed at the next pull.
+struct Transport {
+    std::atomic<int> bypass{0};
+    std::atomic<int> completed{0};
+};
+
+// The caller owns initialization, termination and lifetime of the component.
+// configure/deactivate on the main thread, serve on the worker thread.
+// No instrument, note sequencer or recording lives in this host.
+class LiveBus {
+    IComponent& component;
+    FUnknownPtr<IAudioProcessor> processor;
+    bool active = false;
+    EventList events{4};
+    ParameterChanges changes{2};
+    std::array<float,block> left{},right{};
+    float* channels[2]{left.data(),right.data()};
+    AudioBusBuffers output{};
+    ProcessData data{};
+    std::array<int16_t,batch*2> pcm{};
+    int calls = 0, total = 0, key = 0, id = 0, applied = 0;
+
+    void parameter(ParamID param, double value) {
+        int32 index = 0;
+        auto* queue = changes.addParameterData(param,index);
+        require(queue && queue->addPoint(0,value,index)==kResultOk,"input parameter");
+    }
+    void event(int command) {
+        Event e{};
+        if (command=='-') {
+            require(key!=0,"unmatched release");
+            e.type = Event::kNoteOffEvent;
+            e.noteOff.noteId = id;
+            e.noteOff.pitch = int16(key);
+            key = 0;
+        } else {
+            require(key==0,"overlap");
+            key = command=='C' ? 60 : 67;
+            e.type = Event::kNoteOnEvent;
+            e.noteOn.noteId = ++id;
+            e.noteOn.pitch = int16(key);
+            e.noteOn.velocity = .9f;
+        }
+        require(events.addEvent(e)==kResultOk,"add note");
+        ++total;
+        if (command=='N') {
+            // Always the same G4 and -7 semitones of tuning. The ONLY
+            // difference on the second note is the editor's bypass value.
+            Event expression{};
+            expression.type = Event::kNoteExpressionValueEvent;
+            expression.noteExpressionValue.noteId = id;
+            expression.noteExpressionValue.typeId = kTuningTypeID;
+            expression.noteExpressionValue.value = .5 - 7./240.;
+            require(events.addEvent(expression)==kResultOk,"add expression");
+            ++total;
+        }
+    }
+    void render(int command, int bypass) {
+        for (int start=0; start<batch; start+=block) {
+            left.fill(0);
+            right.fill(0);
+            events.clear();
+            changes.clearQueue();
+            output.silenceFlags = 0;
+            if (!calls) parameter(noiseVolume,0.);
+            if (bypass!=applied) {
+                parameter(bypassSNA,double(bypass));
+                applied = bypass;
+            }
+            data.inputParameterChanges = changes.getParameterCount() ? &changes : nullptr;
+            if (!start && command!='.') event(command);
+            require(processor->process(data)==kResultOk,"process");
+            ++calls;
+            int at = start*2;
+            for (int i=0; i<block; ++i) for (float* channel : channels) {
+                const float sample = channel[i];
+                require(std::isfinite(sample) && std::abs(sample)<=1.f,"nonfinite or clipped output");
+                pcm[at++] = int16_t(std::lround(sample*32767.f));
+            }
+        }
+    }
+public:
+    explicit LiveBus(IComponent& c) : component(c),processor(&c) {}
+    LiveBus(const LiveBus&) = delete;
+    LiveBus& operator=(const LiveBus&) = delete;
+    ~LiveBus() {
+        if (active) component.setActive(false);
+    }
+    void configure() {
+        require(processor!=nullptr,"no IAudioProcessor");
+        require(component.getBusCount(kAudio,kInput)==0 &&
+                component.getBusCount(kAudio,kOutput)==1 &&
+                component.getBusCount(kEvent,kInput)>=1,"unexpected buses");
+        SpeakerArrangement layout=SpeakerArr::kStereo;
+        require(processor->setBusArrangements(nullptr,0,&layout,1)==kResultOk,"stereo arrangement");
+        require(processor->canProcessSampleSize(kSample32)==kResultTrue,"float32 processing unsupported");
+        ProcessSetup setup{kRealtime,kSample32,block,double(rate)};
+        require(processor->setupProcessing(setup)==kResultOk,"setupProcessing");
+        require(component.activateBus(kAudio,kOutput,0,true)==kResultOk &&
+                component.activateBus(kEvent,kInput,0,true)==kResultOk,"activateBus");
+        require(component.setActive(true)==kResultOk,"setActive");
+        active = true;
+        output.numChannels = 2;
+        output.channelBuffers32 = channels;
+        data.processMode = kRealtime;
+        data.symbolicSampleSize = kSample32;
+        data.numOutputs = 1;
+        data.outputs = &output;
+        data.inputEvents = &events;
+        data.numSamples = block;
+        std::cerr << "IAudioProcessor ready, realtime F32 stereo " << rate
+                  << " Hz, " << block << " frames\n";
+    }
+    // Blocking transport is outside render(), not a device callback. An
+    // immutable request/response pair bounds the amount of outstanding PCM.
+    void serve(Transport* editor=nullptr) {
+        require(active,"inactive component");
+        auto result = processor->setProcessing(true);
+        require(result==kResultOk || result==kNotImplemented,"setProcessing");
+        struct Stop {
+            IAudioProcessor* processor;
+            ~Stop() { processor->setProcessing(false); }
+        } stop{processor.getInterface()};
+        require(std::fputs(editor?"AYAEDIT1":"AYALIVE1",stdout)>=0 && std::fflush(stdout)==0,
+                "worker header");
+        for (int seq=0; seq<(editor?4096:256); ++seq) {
+            int command = std::fgetc(stdin);
+            if (command=='q') {
+                require(key==0,"note left held");
+                std::cerr << "STREAM_END batches=" << seq << " process=" << calls
+                          << " events=" << total << '\n';
+                return;
+            }
+            require(command=='.' || command=='-' ||
+                    (editor ? command=='N' : (command=='C' || command=='G')),
+                    "unknown command / closed stream");
+            int requested = editor ? editor->bypass.load() : 0;
+            render(command,requested);
+            if (command!='.')
+                std::cerr << "LIVE cmd=" << char(command) << " batch=" << seq
+                          << " pitch=" << key << " bypass=" << applied << '\n';
+            require(std::fputc(seq & 255,stdout)!=EOF &&
+                    (!editor || std::fputc(seq>>8,stdout)!=EOF) &&
+                    std::fputc(command,stdout)!=EOF &&
+                    (!editor || std::fputc(applied,stdout)!=EOF) &&
+                    std::fwrite(pcm.data(),sizeof(int16_t),pcm.size(),stdout)==pcm.size() &&
+                    std::fflush(stdout)==0,"PCM transport");
+            if (editor) editor->completed.store(seq+1);
+        }
+        throw std::runtime_error("batch limit");
+    }
+};
+} // namespace ayaori::probe

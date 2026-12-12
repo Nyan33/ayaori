@@ -8,6 +8,10 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <objbase.h>
+#include "live_bus.h"
+#include <cstdlib>
+#include <memory>
+#include <thread>
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -20,7 +24,7 @@
 using namespace Steinberg;
 using namespace Steinberg::Vst;
 namespace fs = std::filesystem;
-constexpr ParamID bypass = 5; // Pinned SDK sample's BypassSNA control tag.
+constexpr ParamID bypass = ayaori::probe::bypassSNA; // Pinned SDK sample's BypassSNA control tag.
 constexpr int referenceW = 380, referenceH = 420, targetX = 25, targetY = 318;
 
 static void check(bool ok, const char* message) {
@@ -48,11 +52,12 @@ template <typename I> struct Interface : I {
 struct Handler : Interface<IComponentHandler> {
     bool begun = false, ended = false, performed = false;
     ParamValue last = -1.;
+    ayaori::probe::Transport transport;
     tresult PLUGIN_API beginEdit(ParamID id) override {
         if (id == bypass) {
             begun = true;
             performed = ended = false;
-            std::cout << "beginEdit id=" << id << '\n';
+            std::cerr << "beginEdit id=" << id << '\n';
         }
         return kResultOk;
     }
@@ -60,14 +65,15 @@ struct Handler : Interface<IComponentHandler> {
         if (id == bypass && begun && !ended) {
             performed = true;
             last = value;
-            std::cout << "performEdit id=" << id << " normalized=" << value << '\n';
+            std::cerr << "performEdit id=" << id << " normalized=" << value << '\n';
         }
         return kResultOk;
     }
     tresult PLUGIN_API endEdit(ParamID id) override {
         if (id == bypass && begun && performed) {
             ended = true;
-            std::cout << "endEdit id=" << id << '\n';
+            if (last == 0. || last == 1.) transport.bypass.store(int(last));
+            std::cerr << "endEdit id=" << id << '\n';
         }
         return kResultOk;
     }
@@ -137,6 +143,43 @@ static void pump(unsigned duration) {
         Sleep(10);
     } while (GetTickCount64() < end);
 }
+// Keep the window's thread pumping while the SAME component processes
+// events. Blocking pipe reads/writes happen only on this private worker.
+// The separate Android process or Python driver owns the wall-clock timeout.
+struct Playback {
+    ayaori::probe::LiveBus bus;
+    std::atomic<bool> done{false};
+    std::exception_ptr failure;
+    std::thread worker;
+
+    explicit Playback(Session& s) : bus(*s.component.get()) {
+        bus.configure();
+        worker=std::thread([this,&s]{
+            try { bus.serve(&s.handler->transport); }
+            catch (...) { failure=std::current_exception(); }
+            done.store(true);
+        });
+    }
+    void poll() {
+        if (done.load() && failure) std::rethrow_exception(failure);
+    }
+    void finish(ULONGLONG deadline) {
+        while (!done.load() && GetTickCount64()<deadline) pump(25);
+        check(done.load(),"live worker timeout");
+        worker.join();
+        poll();
+    }
+    ~Playback() {
+        if (!worker.joinable()) return;
+        // A broken UI cannot safely tear down while process() or a pipe
+        // read is outstanding. Fail this isolated test worker, not the DAW.
+        if (!done.load()) {
+            std::cerr << "DUPLEX_ABORT editor failed with an active worker" << std::endl;
+            std::_Exit(2);
+        }
+        worker.join();
+    }
+};
 struct Image {
     int w, h;
     std::vector<uint32_t> pixels;
@@ -270,7 +313,7 @@ static void probeDesktop(bool manual) {
         }
     }
     if (painted) {
-        std::cout << "WIN32_WINDOW_OK x=" << xy.x << " y=" << xy.y
+        std::cerr << "WIN32_WINDOW_OK x=" << xy.x << " y=" << xy.y
                   << " left=158249 right=a631c3" << '\n';
         // Let the Android Activity independently see these two desktop
         // samples via the private X server, not from a Windows BMP file.
@@ -282,7 +325,7 @@ static void probeDesktop(bool manual) {
 }
 
 static HWND attach(Session& s,const WNDCLASSW& cls) {
-    std::cout << "VST_STAGE createView" << '\n';
+    std::cerr << "VST_STAGE createView" << '\n';
     s.view = owned(s.controller->createView(ViewType::kEditor));
     check(s.view != nullptr,"IEditController::createView returned null");
     check(s.view->isPlatformTypeSupported(kPlatformTypeHWND) == kResultTrue,
@@ -301,10 +344,10 @@ static HWND attach(Session& s,const WNDCLASSW& cls) {
           SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) != FALSE,"initial editor bounds");
     ShowWindow(window,SW_SHOW);
     SetForegroundWindow(window);
-    std::cout << "VST_STAGE attach" << '\n';
+    std::cerr << "VST_STAGE attach" << '\n';
     check(s.view->attached(window,kPlatformTypeHWND) == kResultOk,"IPlugView::attached");
     s.attached = true;
-    std::cout << "VST_VIEW_ATTACHED width=" << size.getWidth() << " height=" << size.getHeight() << '\n';
+    std::cerr << "VST_VIEW_ATTACHED width=" << size.getWidth() << " height=" << size.getHeight() << '\n';
     pump(850);
     return window;
 }
@@ -325,7 +368,7 @@ static void awaitDesktop() {
                               FILE_ATTRIBUTE_NORMAL,nullptr);
     check(joined!=INVALID_HANDLE_VALUE,"could not mark the editor ready");
     CloseHandle(joined);
-    std::cout << "WIN32_AWAIT_DESKTOP pid=" << GetCurrentProcessId() << '\n';
+    std::cerr << "WIN32_AWAIT_DESKTOP pid=" << GetCurrentProcessId() << '\n';
     const auto until=GetTickCount64()+900000;
     while(GetFileAttributesW(L"W:\\desktop.ready")==INVALID_FILE_ATTRIBUTES) {
         check(GetTickCount64()<until,"desktop handshake timed out");
@@ -334,16 +377,20 @@ static void awaitDesktop() {
     const HWND desktop=GetDesktopWindow();
     DWORD owner=0;
     const DWORD thread=GetWindowThreadProcessId(desktop,&owner);
-    std::cout << "WIN32_DESKTOP hwnd=" << desktop << " owner=" << owner
+    std::cerr << "WIN32_DESKTOP hwnd=" << desktop << " owner=" << owner
               << " thread=" << thread << " client=" << GetCurrentProcessId() << '\n';
 }
 
 int main(int argc, char** argv) try {
-    std::cout << std::unitbuf;
-    const bool android = argc == 3 && std::string(argv[2]) == "--android";
-    check(argc == 2 || android || (argc == 3 && std::string(argv[2]) == "--manual"),
-          "usage: editor note-expression-synth.vst3 [--manual|--android]");
-    const bool manual = argc == 3;
+    std::cerr << std::unitbuf;
+    const std::string mode = argc==3 ? argv[2] : "";
+    const bool android = mode=="--android" || mode=="--android-live";
+    const bool manual = android || mode=="--manual";
+    const bool control = mode=="--live-control";
+    const bool live = control || mode=="--live" || mode=="--android-live";
+    check(argc==2 || (argc==3 && (manual || live)),
+          "usage: editor note-expression-synth.vst3 [--manual|--android|--live|--android-live|--live-control]");
+    if (live) ayaori::probe::binaryPipes();
     if (android) awaitDesktop();
     // Windows CI captures into its requested working directory. The Android
     // Activity verifies the private worker's screen readback on its work drive.
@@ -356,7 +403,7 @@ int main(int argc, char** argv) try {
     } apartment;
     check(SUCCEEDED(apartment.setup),"COM STA");
     probeDesktop(manual);
-    std::cout << "VST_STAGE load" << '\n';
+    std::cerr << "VST_STAGE load" << '\n';
     auto context = owned(new HostApplication);
     std::string error;
     auto module = VST3::Hosting::Module::create(pluginPath.u8string(),error);
@@ -366,7 +413,7 @@ int main(int argc, char** argv) try {
     // This bundle registers two processors. The headless class used for
     // audio deliberately has no editor. Select ProcessorWithUIController.
     const VST3::UID processorId(0x41466D9B,0xB0654576,0xB641098F,0x686371B3);
-    std::cout << "UI processor: " << processorId.toString() << '\n';
+    std::cerr << "UI processor: " << processorId.toString() << '\n';
     Session s;
     s.component = factory.createInstance<IComponent>(processorId);
     check(s.component != nullptr,"reference VST3 component not found");
@@ -392,12 +439,39 @@ int main(int argc, char** argv) try {
     const POINT clickAt{MulDiv(targetX,image.w,referenceW),MulDiv(targetY,image.h,referenceH)};
     POINT desktop = clickAt;
     check(ClientToScreen(window,&desktop) != FALSE,"screen coordinates");
-    std::cout << "EDITOR_READY name=Note Expression Synth width=" << image.w << " height=" << image.h
+    std::cerr << "EDITOR_READY name=Note Expression Synth width=" << image.w << " height=" << image.h
               << " clientX=" << clickAt.x << " clientY=" << clickAt.y << " desktopX="
               << desktop.x << " desktopY=" << desktop.y << " initial=" << before << '\n';
+    std::unique_ptr<Playback> playback;
+    const auto deadline = GetTickCount64() + (manual ? 300000 : live ? 45000 : 5000);
+    if (live) {
+        check(before==0.,"expected note expression initially enabled");
+        playback=std::make_unique<Playback>(s);
+        while (s.handler->transport.completed.load()<14 && GetTickCount64()<deadline) {
+            playback->poll();
+            check(!playback->done.load(),"early audio worker exit");
+            pump(25);
+        }
+        check(s.handler->transport.completed.load()>=14,"audio did not start");
+        std::cerr << "DUPLEX_ARMED batches=" << s.handler->transport.completed.load() << '\n';
+        if (control) {
+            playback->finish(deadline);
+            playback.reset();
+            check(!s.handler->begun && s.controller->getParamNormalized(bypass)==0.,
+                  "negative control received a gesture");
+            check(s.detach(),"control did not detach");
+            std::cerr << "DUPLEX_CONTROL_OK unchanged=0" << '\n';
+            return 0;
+        }
+    }
     if (!manual) click(window,clickAt);
-    const auto deadline = GetTickCount64() + (manual ? 240000 : 5000);
-    while (!s.handler->ended && GetTickCount64() < deadline) pump(40);
+    while (!s.handler->ended && GetTickCount64()<deadline) {
+        if (playback) {
+            playback->poll();
+            check(!playback->done.load(),"audio finished before the gesture");
+        }
+        pump(40);
+    }
     const double after = s.controller->getParamNormalized(bypass);
     check(s.handler->ended && s.handler->last == after && after == 1. - before,
           "click did not complete the VST3 checkbox parameter gesture");
@@ -407,11 +481,16 @@ int main(int argc, char** argv) try {
     const auto changed = screenshot(window,"editor-after.bmp");
     const int changedPixels = checkboxDelta(image,changed);
     check(changedPixels >= 6,"checkbox pixels did not change");
-    std::cout << "EDITOR_OK parameter=Bypass_Note_Expression id=" << bypass << " before=" << before
+    std::cerr << "EDITOR_OK parameter=Bypass_Note_Expression id=" << bypass << " before=" << before
               << " after=" << after << " changedCheckboxPixels=" << changedPixels << '\n';
+    if (playback) {
+        playback->finish(deadline);
+        playback.reset();
+        std::cerr << "DUPLEX_END batches=" << s.handler->transport.completed.load() << '\n';
+    }
     if (manual) pump(60000); // Hold the real window for the second Android capture.
     check(s.detach(),"first editor did not detach");
-    std::cout << "VST_VIEW_REMOVED cycle=1" << '\n';
+    std::cerr << "VST_VIEW_REMOVED cycle=1" << '\n';
     pump(150);
     HWND replacement=attach(s,cls);
     check(s.controller->getParamNormalized(bypass)==after,"lost parameter when reopening");
@@ -419,10 +498,10 @@ int main(int argc, char** argv) try {
     const int stillChanged=checkboxDelta(image,reopened);
     const int drift=checkboxDelta(changed,reopened);
     check(stillChanged>=6 && drift<stillChanged,"checkbox did not persist across reopen");
-    std::cout << "REOPEN_OK normalized=" << after << " changed=" << stillChanged
+    std::cerr << "REOPEN_OK normalized=" << after << " changed=" << stillChanged
               << " drift=" << drift << '\n';
     check(s.detach(),"second editor did not detach");
-    std::cout << "VST_VIEW_REMOVED cycle=2" << '\n';
+    std::cerr << "VST_VIEW_REMOVED cycle=2" << '\n';
     return 0;
 } catch (const std::exception& e) {
     std::cerr << "EDITOR_FAILED: " << e.what() << '\n';

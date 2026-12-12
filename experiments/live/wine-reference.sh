@@ -6,6 +6,7 @@ export WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree,mshtml='
 export WINEARCH=win64 WINEDEBUG=fixme-all LIBGL_ALWAYS_SOFTWARE=true
 export WINELOADER=/usr/lib/wine/wine64 WINESERVER=/usr/lib/wine/wineserver64
 host="$PWD/workers/editor.exe"
+driver="$PWD/experiments/live/integrated.py"
 plugin="$PWD/control/note-expression-synth.vst3"
 test -x "$WINELOADER" && test -x "$WINESERVER"
 test -f "$host" && test -f "$plugin/Contents/x86_64-win/note-expression-synth.vst3"
@@ -37,7 +38,13 @@ probe() (
                 exit 2
             fi
             "$WINELOADER" "$2" "$3" > editor.log 2>&1
-        ' _ "$tag" "$host" "$plugin"
+            if [[ "$1" == vulkan ]]; then
+                mkdir duplex && cd duplex
+                for run in control edit; do
+                    python3 -B "$4" "$2" "$3" --mode "$run" --wine "$WINELOADER"
+                done
+            fi
+        ' _ "$tag" "$host" "$plugin" "$driver"
 )
 # Collect all results even if one of the Win32 calls fails. Do not mask
 # infrastructure failure or a missing log as evidence of any graphics issue.
@@ -62,3 +69,6 @@ grep -Fq 'REOPEN_OK normalized=1' wine-evidence/with-glx/editor.log
 grep -Fq 'VST_VIEW_REMOVED cycle=2' wine-evidence/with-glx/editor.log
 test -s wine-evidence/without-glx/editor.log
 grep -Fq 'Using the Vulkan renderer.' wine-evidence/vulkan/editor.log
+grep -Fxq 'vulkan exit=0' wine-evidence/probes.log
+test -s wine-evidence/vulkan/duplex/duplex-control.json
+test -s wine-evidence/vulkan/duplex/duplex-edit.json

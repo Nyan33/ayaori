@@ -65,3 +65,31 @@ changed X11 pixels in the checkbox. Only X11 supplies pixels to Android.
 The same controller survives release of the first view and parent HWND.
 A fresh IPlugView and HWND must show the changed checkbox; both views must
 detach before the worker exits. This tests view lifetime, not app restart.
+
+### Can the editor affect sound, not just pixels?
+
+A paired Windows control uses one **UI-enabled** component, not a second
+headless instance hidden behind it. The main thread pumps the real VST3
+window while a worker pulls 256-frame stereo blocks from that component.
+This is opt-in lab code, not the DAW's audio callback.
+
+Run from a fresh working directory on an interactive Windows desktop:
+
+    python <src>/integrated.py <build>/editor.exe <bundle.vst3> --mode control
+    python <src>/integrated.py <build>/editor.exe <bundle.vst3> --mode edit
+
+Both runs request **the same two G4 notes**, each with -7 semitones of
+VST3 note expression. The first run leaves the editor alone; expect C4/C4.
+In the second, a real mouse click on "Bypass Note Expression" triggers
+beginEdit/performEdit/endEdit. Only then may the worker forward parameter 5
+on the next batch; expect C4/G4. The Python side never sends a parameter or
+a second pitch. It checks the response order, normalized state, silence,
+output spectrum, redraw and reopen. A Linux build of the standalone SDK
+test instrument can also run the no-edit half via stream --mode headless.
+
+AYAEDIT1 denotes the bounded lab pipe: '.', 'N' (G4 + tuning), '-' (off),
+'q' (quit). A normal reply contains sequence u16le, command u8, applied
+bypass u8 and 4096 stereo s16le frames at 48 kHz. A response reports only
+what was passed into process(); the independent frequency test determines
+whether the instrument honored the edit. The original AYALIVE1 standalone
+protocol and its Windows reference hash stay unchanged.
