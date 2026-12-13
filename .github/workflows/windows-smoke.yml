@@ -1,7 +1,6 @@
-name: Windows prototype smoke
+name: Legacy Win32 reference (manual)
 on:
-  push:
-    branches: ['prototype/windows', 'feature/workspace-automation']
+  workflow_dispatch:
 permissions:
   contents: read
 
