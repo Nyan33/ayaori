@@ -9,11 +9,14 @@ work without a plug-in, an account or a network connection.
 
 ## Run it
 
+GitHub Actions builds and packages **Windows x64 only**. Linux and
+Android are experimental local builds for contributors.
+
 | Platform | What you can run |
 | --- | --- |
-| **Windows x64** | Open a successful [Studio desktop build](https://github.com/Nyan33/ayaori/actions/workflows/studio-smoke.yml?query=branch%3Amain), sign in to download **AyaoriStudio-windows-x64** under Artifacts, extract the entire ZIP and run `AyaoriStudio.exe`. [Requirements](desktop/THIRD_PARTY.md) |
-| **Linux** | [Build the Qt editor](#build-the-studio) with CMake and Ninja. No proprietary SDK is required. |
-| **Android** | [Build the ARM64 engine or diagnostic shell](docs/ANDROID.md). The full editor is **not** available as an APK. |
+| **Windows x64** | Open a successful [Windows Studio build](https://github.com/Nyan33/ayaori/actions/workflows/studio-smoke.yml?query=branch%3Amain), sign in to download **AyaoriStudio-windows-x64** under Artifacts, extract the entire ZIP and run `AyaoriStudio.exe`. [Requirements](desktop/THIRD_PARTY.md) |
+| **Linux** | [Build the Qt editor locally](#build-the-studio) with CMake and Ninja. No proprietary SDK is required. |
+| **Android** | [Cross-compile the ARM64 engine or build the diagnostic shell](docs/ANDROID.md). The full editor is **not** available as an APK. |
 
 This development build has a three-track arrangement. Keep backups when
 opening projects across versions. The smaller [Win32 reference app](docs/LEGACY.md)

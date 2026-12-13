@@ -1,4 +1,4 @@
-name: Studio desktop
+name: Windows Studio (x64)
 on:
   push:
     branches: [main, 'integration/**']
@@ -211,45 +211,3 @@ jobs:
             build/Testing/Temporary/LastTest.log
           if-no-files-found: warn
           retention-days: 7
-
-
-  linux:
-    name: Linux Studio without third-party plugins
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
-        with:
-          version: '6.8.3'
-          arch: linux_gcc_64
-          modules: qtmultimedia
-          cache: false
-      - name: Build and test the standard editor
-        run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DAYAORI_DESKTOP=ON
-          cmake --build build --parallel 3
-          ctest --test-dir build --output-on-failure --no-tests=error
-
-  android:
-    name: Android ARM64 core and unsigned diagnostic shell
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - name: Cross-compile the engine with the runner's installed NDK
-        run: |
-          cmake -S . -B build-android -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
-            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 \
-            -DANDROID_STL=c++_static -DAYAORI_CORE_ONLY=ON
-          cmake --build build-android --target ayaori_core --parallel 3
-          "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" \
-            -h build-android/libayaori_core.a > "$RUNNER_TEMP/core-headers.txt"
-          awk '/Machine:/ { count++; if ($2 != "AArch64") bad=1 } END { exit (!count || bad) }' "$RUNNER_TEMP/core-headers.txt"
-      - name: Verify the API 35 shell only (no signing material, runtime or plugin)
-        run: bash experiments/android-keys/build-shell.sh "$RUNNER_TEMP/shell.apk"
