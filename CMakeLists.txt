@@ -25,6 +25,11 @@ target_sources(ayaori_core PRIVATE
     src/devices/soundfont.cpp
     src/devices/studies.cpp
 )
+# Reuse the exact same engine source list from the chip lab and NDK builds.
+option(AYAORI_CORE_ONLY "Build the embeddable engine without apps or tests" OFF)
+if(AYAORI_CORE_ONLY)
+    return()
+endif()
 configure_file(src/devices/tests/studio-v3.ayaori studio-v3.ayaori COPYONLY)
 configure_file(src/devices/tests/rack-v6.ayaori rack-v6.ayaori COPYONLY)
 configure_file(src/devices/tests/kinu-v7.ayaori kinu-v7.ayaori COPYONLY)

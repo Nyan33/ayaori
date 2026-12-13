@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Local, offline smoke. Build/test three trusted source directories together.
+cmake_minimum_required(VERSION 3.20)
+get_filename_component(sdk "${CMAKE_CURRENT_LIST_DIR}" REALPATH)
+get_filename_component(root "${sdk}/../.." REALPATH)
+if(NOT DEFINED OUT)
+  set(OUT "${CMAKE_CURRENT_BINARY_DIR}/build-native")
+endif()
+get_filename_component(OUT "${OUT}" ABSOLUTE)
+if(NOT DEFINED JOBS)
+  set(JOBS 2)
+endif()
+if(NOT DEFINED EDITOR)
+  set(EDITOR OFF)
+endif()
+if(NOT DEFINED NESSIE)
+  set(NESSIE "${root}/ayaori-nessie")
+endif()
+if(NOT DEFINED GINNY)
+  set(GINNY "${root}/ayaori-ginny")
+endif()
+set(generator)
+if(DEFINED GENERATOR)
+  set(generator -G "${GENERATOR}")
+endif()
+function(verify src dst)
+  execute_process(COMMAND "${CMAKE_COMMAND}" -S "${src}" -B "${OUT}/${dst}" ${generator}
+                  -DCMAKE_BUILD_TYPE=Release ${ARGN} COMMAND_ERROR_IS_FATAL ANY)
+  execute_process(COMMAND "${CMAKE_COMMAND}" --build "${OUT}/${dst}" --config Release
+                  --parallel "${JOBS}" COMMAND_ERROR_IS_FATAL ANY)
+  execute_process(COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${OUT}/${dst}" -C Release
+                  -V --output-on-failure -j "${JOBS}" COMMAND_ERROR_IS_FATAL ANY)
+endfunction()
+verify("${NESSIE}" nessie "-DAYAORI_SDK=${sdk}")
+verify("${GINNY}" ginny "-DAYAORI_SDK=${sdk}")
+verify("${sdk}" host "-DAY_NESSIE=${OUT}/nessie/Nessie.ayplug" "-DAY_GINNY=${OUT}/ginny/Ginny.ayplug"
+       "-DAY_EDITOR=${EDITOR}")
+message(STATUS "Tested local packages and host in ${OUT}")
