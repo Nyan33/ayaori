@@ -2,7 +2,17 @@
 
 All cross-platform milestones are open. Checked items record specific prototype tests, not product readiness. The native workstation and the optional Windows plug-in experiment can progress independently. Each milestone ends with a reproducible demonstration, not a feature count.
 
-## Studio branch evidence
+## Android build and test boundaries
+
+- [x] [Cross-compile the engine](docs/ANDROID.md) for ARM64, API 26; build
+  the first-party diagnostic shell against API 35. Neither is the editor.
+- [x] [Separate Live Keys lab](experiments/android-keys/RESULTS.md): confirm
+  one Windows instrument produces PCM and the playback head advances on
+  one physical Android 14 ARM64 device. No acoustic latency measurement.
+- [ ] Integrate a native Android editor, exercise lifecycle changes and
+  verify the project round trip independently of the compatibility lab.
+
+## Studio evidence
 
 Run the [Studio test commands](README.md#build-the-studio). The optional Qt
 test drives the same executable as a musician. `--smoke DIR` writes actual

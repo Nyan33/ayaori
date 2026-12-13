@@ -12,6 +12,13 @@ Use a matte graphite grid, clear bar lines and amber focus. Reserve physical dep
 
 ## Current Studio boundary
 
+[Android builds](docs/ANDROID.md) cross-compile this same core with
+`AYAORI_CORE_ONLY`. The independent Live Keys experiment is not an
+Android port of Studio. The [ABI 1 chip host](native/README.md) also
+reuses the core but builds separately; neither it nor the
+[standalone SDK](https://github.com/Nyan33/ayaori-plugin-sdk) installs a
+generic AyPlug loader in the desktop editor.
+
 `-DAYAORI_DESKTOP=ON` selects a Qt Widgets test host; it is not the proposed
 Qt Quick Android client. The widget tree is disposable: clip, placement,
 mix, meter and embedded sample data belong to Song and use one History.

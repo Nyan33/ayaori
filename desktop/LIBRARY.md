@@ -108,7 +108,10 @@ Cancel discards edits. The circular arrow in the browser repeats discovery.
   restores the track’s native generator. Undo can reverse these edits.
 - **Unavailable** shows unsupported formats and inventory. Hover for the
   explanation. VST3, CLAP, LV2, AU, VST, AAX and DLL entries are detected
-  by name, not validated or launched. AYPLUG package names and roles may
+  by name, not validated or launched during scanning. In a
+  [worker-enabled build](../experiments/vst3-host/README.md), use the
+  explicit VST3 attach command to load a trusted local module.
+  AYPLUG package names and roles may
   be read from a bounded descriptor, never by running its code. A listed
   file is neither authorized nor guaranteed to work.
 

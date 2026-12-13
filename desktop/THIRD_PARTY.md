@@ -25,3 +25,12 @@ Corresponding Qt sources, third-party notices and build instructions:
 
 The test folder uses Qt's Windows platform and Windows media integration.
 The WAVE decoder, MIDI writer and offline mixer are part of Ayaori itself.
+
+The separate `ayaori-vst3-worker.exe` is built with the MIT-licensed
+[Steinberg VST 3 SDK](https://github.com/steinbergmedia/vst3sdk/tree/3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96)
+and its pinned base, cmake, pluginterfaces and public.sdk submodules.
+See `LICENSES/VST3-SDK-MIT.txt`. The source checkout and rebuild commands
+are in `docs/LINUX.md` inside Ayaori-source.zip; Windows uses the matching
+MSVC build in `.github/workflows/studio-smoke.yml`. VST is a trademark of
+Steinberg Media Technologies GmbH. Dexed is a test dependency only; no
+third-party instrument or compatibility runtime is packaged.

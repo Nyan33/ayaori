@@ -10,14 +10,22 @@
 | 6 | Device-only extension of 2. Three instruments, four ordered chains and optional note expression. |
 | 7 | Kinu: the Studio payload, ordered rack with patch rows, and optional note expression. |
 | 8 | Kinu layers, modulation matrix, in-patch FX and macro automation. |
+| 9 | Studio with external VST3 bindings. The nested `rackSchema` is 6 without Kinu, 8 with Kinu. |
 
 Numbers identify layouts; a larger number does not imply a superset. The writer
 uses 2 if neither extension is needed, 3 for Studio-only state, 6 for rack or
-note expression alone, and 5 for their combination. A Kinu patch, even when bypassed, selects 7 unless its additional state or macro automation needs 8. A note with nonzero initial
+note expression alone, and 5 for their combination. Without external bindings, a Kinu patch (even when bypassed) selects 7 unless its additional state or macro automation needs 8. A note with nonzero initial
 pitch trim or pan is a device extension even without a slide. A session must
 pass full validation before it can replace the open one. Unknown layouts,
 unsupported catalog keys and missing bank files do not silently become dry
 tracks. Save As is recommended when exchanging files with older builds.
+
+Schema 9 stores a `vst3` list and optional `vst3fx` list, ordered by
+one-based track number. Each binding includes the processor class ID,
+module SHA-256 and up to 256 KiB of processor state, not the plugin
+binary, its installation path or a baked audio cache. Effects also store
+Mix and bypass. Relink a trusted local copy to render after reopening.
+See [VST3 restrictions](../experiments/vst3-host/README.md#build-and-limitations).
 
 A custom SoundFont is stored next to the file as `ayaori-<sha256>.sf2`.
 The loader resolves a validated digest, never an arbitrary path. Keep the
