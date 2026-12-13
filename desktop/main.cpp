@@ -16,6 +16,7 @@ int main(int argc,char** argv){
 #ifdef AYAORI_HAS_NOTE_SLIDES
     if(args.value(1)=="--smoke-slides")return ui::slidesSmoke(args.value(2));
 #endif
+    if(args.value(1)=="--smoke-vst")return ui::vstSmoke(args.value(2),args.value(3),args.value(4));
     if(args.value(1)=="--smoke-kinu")return ui::kinuSmoke(args.value(2));
     if(args.value(1)=="--smoke-library")return ui::librarySmoke(args.value(2));
     if(args.value(1)=="--smoke-fx")return ui::fxSmoke(args.value(2));

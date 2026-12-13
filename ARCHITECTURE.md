@@ -64,6 +64,34 @@ A cancelled touch never commits. The file list independently accepts kinetic
 scrolling. Hardware touch, tablet audio routes and Android lifecycle tests
 are outstanding.
 
+### Optional desktop VST3 worker experiment
+
+`AYAORI_VST3_SDK` builds an independent process for explicitly trusted
+local VST3 bundles. Neither project loading nor folder scans activate plugins.
+Track bindings store class ID, a binary fingerprint and bounded processor
+state, not an absolute machine path. Cached dry instrument and wet insert
+audio are immutable; the real-time callback never calls plugins, blocks on
+IPC, or spawns processes. Missing/stale caches cannot silently appear
+as valid audio exports. See [the fixture and limitations](experiments/vst3-host/README.md).
+
+Opt-in typing-key monitoring uses a **different** long-lived instance.
+Only the selected, explicitly linked instrument's class, digest and bounded
+state are forwarded in a temporary project. The child restores after
+activation and before starting realtime processing. Ordered AYK1 requests
+and numbered 256-frame stereo replies travel over private local pipes; the
+binary protocol targets little-endian hosts. This is fault isolation, not
+a permissions sandbox.
+
+The UI enqueues at most 128 note changes. Overflow revokes the whole session
+rather than losing Note Off. An IPC thread owns QProcess, validates replies,
+and feeds a fixed single-producer/single-consumer queue. Only the audio pull
+can advance its partial read cursor. Missing frames contribute silence;
+a session token invalidates queued audio immediately on stop. The consumer
+counts short pulls during held notes and drops packets older than the
+look-ahead allowance using its frame clock. The monitor applies static track
+gain, balance, mute and master gain and mixes after the normal player like
+an audition cue. It does not run the insert chain again or enter exports.
+
 ## Ownership and data flow
 
 | Boundary | Responsibility |

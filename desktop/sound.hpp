@@ -3,6 +3,7 @@
 #include "engine.hpp"
 #include "samples.hpp"
 #include "monitor.hpp"
+#include "live_monitor.hpp"
 #include "src/devices/meter_queue.hpp"
 #include <QIODevice>
 #include <QAudioSink>
@@ -68,6 +69,7 @@ class Sound final : public QIODevice {
     qint64 writeData(const char*,qint64) override{return -1;}
 public:
     Monitor monitor;
+    LiveMonitor liveKeys;
     explicit Sound(bool test,bool testFloat=false);
     ~Sound() override;
     bool isSequential() const override{return true;}
@@ -87,7 +89,7 @@ public:
     bool previewing() const{return previewOn.load();}
     int previewPosition() const{return previewFrame.load();}
     void pause(){running.store(false);}
-    void stop(){pause();stopPreview();seek(0);wantedHit.store(0);}
+    void stop(){liveKeys.stop();pause();stopPreview();seek(0);wantedHit.store(0);}
     bool audition(const ayaori::Song&,int track,int pitch,int velocity);
     bool openOutput();
     bool configure(QByteArray device,int frames);

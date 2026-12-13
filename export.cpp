@@ -78,7 +78,7 @@ void stems(const fs::path& folder,const Plan& plan,const ExportSpec& opts,Export
     }
 }
 }
-void exportSong(const Song& song,const fs::path& path,ExportSpec opts,ExportMonitor* monitor){
+void exportSong(const Song& song,const fs::path& path,ExportSpec opts,ExportMonitor* monitor,const ExternalAudio& external,const ExternalAudio& wet){
     if(path.filename().empty() || path.filename()=="." || path.filename()==".." ||
         opts.first<0 || opts.first>=opts.end || opts.end>SongTicks ||
         int(opts.source)<-1 || int(opts.source)>3 ||
@@ -97,6 +97,15 @@ void exportSong(const Song& song,const fs::path& path,ExportSpec opts,ExportMoni
         return;
     }
     auto plan=compile(song,opts.rate);
+    for(int t=0;t<3;++t) {
+        const auto bus=int(opts.source);
+        if(plan.usesVst[t] && (bus<0 || bus==3 || bus==t) && !external[t])
+            throw std::runtime_error("Render the linked VST3 track before audio export");
+        if(plan.usesVst[t])plan.vstAudio[t]=external[t];
+        if(plan.vstMix[t] && (bus<0 || bus==3 || bus==t) && !wet[t])
+            throw std::runtime_error("Render the linked VST3 effect before audio export");
+        if(plan.vstMix[t])plan.vstWet[t]=wet[t];
+    }
     if(opts.source==Bus::Stems)stems(path,plan,opts,monitor);
     else io::writeAtomic(path,[&](std::ostream& out){wave(out,plan,opts,int(opts.source),0,monitor);});
     if(monitor)monitor->permille.store(1000);

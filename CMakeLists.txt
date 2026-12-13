@@ -142,6 +142,12 @@ endif()
 # continue to configure without a Qt SDK.
 option(AYAORI_DESKTOP "Build the Qt 6 studio workspace" OFF)
 option(AYAORI_DEVICE_RACK "Also build the standalone rack lab" OFF)
+# Opt in to an out-of-process worker. The core/Studio need no Steinberg SDK.
+set(AYAORI_VST3_SDK "" CACHE PATH "Optional verified Steinberg VST3 SDK checkout")
+if(AYAORI_VST3_SDK)
+    add_subdirectory(experiments/vst3-host)
+endif()
+
 if(AYAORI_DEVICE_RACK OR AYAORI_DESKTOP)
     add_subdirectory(src/devices/ui)
 endif()

@@ -29,5 +29,5 @@ struct ExportMonitor {
 inline constexpr const char* stemName[]={"01 Drums.wav","02 Bass.wav","03 Lead.wav"};
 // Control/worker thread only; no file operations in render() or Device::pull().
 // A stem destination is exclusively a NEW directory, not an existing file.
-void exportSong(const Song&,const std::filesystem::path&,ExportSpec,ExportMonitor* monitor=nullptr);
+void exportSong(const Song&,const std::filesystem::path&,ExportSpec,ExportMonitor* monitor=nullptr,const ExternalAudio& external={},const ExternalAudio& wet={});
 }

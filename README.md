@@ -27,7 +27,14 @@ or deploy the runtime with `windeployqt`. Neither requires Blender at runtime.
 - In **Edit → Preferences → Library**, add plug-in and sample folders. In
   **Plug-ins**, search for Kinu and press Enter. The same browser is in
   **F9 → Instrument → + Instrument** and **Add FX**. Dim external entries
-  are inventory only; this Studio build never runs them.
+  are inventory only; scanning never loads native code.
+- **Optional VST3 build:** [configure the external worker](experiments/vst3-host/README.md)
+  and select a trusted local instrument via **Project → Attach / relink VST3
+  instrument**. Press **Ctrl+K** or the small keyboard beside Ghost in the
+  piano roll. Play **A W S E D F T G Y H U J K** (C4 to C5), **Z/X** for
+  octaves, or drag on the piano keys. **Esc** disarms, **Stop** disarms and
+  rewinds. This is a dry monitor, not recording. It leaves clip playback
+  and WAV export on their cached instrument and insert paths.
 - [Kinu](desktop/LIBRARY.md) has two independent wavetable/sample
   oscillators. Drop a WAV onto A or B. **Matrix** routes macros, key,
   velocity, an envelope or LFO. **FX** adds inserts inside the patch,
@@ -74,8 +81,7 @@ Use `--smoke-kinu DIR` to test both oscillator drops, start/loop and
 matrix edits, instrument effects, portable preset recall after removing
 the two original WAVs, and Play versus WAV export of the hybrid song.
 These checks pull from the playback byte stream, not physical speakers.
-The Android app and external plug-in hosting are
-not part of this branch. See [interaction references](desktop/INTERACTION.md) and
+Android and vendor editor windows are not part of this desktop experiment. See [interaction references](desktop/INTERACTION.md) and
 [the original app icon](branding/README.md).
 
 ## Legacy Windows prototype
@@ -134,6 +140,6 @@ The Windows shell is a temporary Win32/GDI+ front end with a polling waveOut wor
 
 The v2 .ayaori format is a restricted, canonical-order JSON manifest: 960 ticks per quarter, 4/4, two independent four-bar placements per track, integer sixteenths, up to 256 notes and 12 simultaneous voices per clip. Each note stores [id, start, duration, MIDI pitch, velocity]. A staging directory alongside the destination protects the previous save. Unknown schemas cannot be overwritten by project saves.
 
-The legacy shell does not expose Studio's sampler, meter markers or desktop workspace. Neither shell implements arbitrary clip placement, launcher recording or a VST host here. See [architecture](ARCHITECTURE.md) and [roadmap](ROADMAP.md) for the longer-term Qt Quick design.
+The legacy shell does not expose Studio's sampler, meter markers or desktop workspace. Neither shell implements arbitrary clip placement or launcher recording. Only Studio has the optional VST3 worker. See [architecture](ARCHITECTURE.md) and [roadmap](ROADMAP.md) for the longer-term Qt Quick design.
 
 Original code, built-in demo and [Blender encoder artwork](KNOB.md): [GPL-3.0-only](LICENSE). The renderer and tests need no third-party SDK.

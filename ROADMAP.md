@@ -34,7 +34,16 @@ sink, not physical speakers or a touchscreen.
   with `--smoke-fx DIR`.
 - [x] Confirm wet track stems bypass the Master chain and a partial bounce
   matches the same slice of the full render at 44.1, 48 and 96 kHz.
+- [x] In the opt-in Linux Qt build, drive an external Dexed 1.1.1 from
+  typing keys and synthetic touch, including chords and release. Verify
+  simultaneous cached playback, reloading Mono after a parameter edit,
+  and that monitoring does not change the MIDI or exported cached audio.
+- [x] With a test child, exercise a late block, invalid replies, process
+  exit, a hung process, queue overflow, restart, and fragmented PCM16 and
+  float32 output. Count allocations and frees during audio pulls.
 - [ ] Repeat gestures on real hardware and check the negotiated audio route.
+- [ ] Measure live end-to-end latency and sustained underruns on Windows
+  and Linux audio devices. Do not infer either from a memory-sink run.
 
 ## M0 · Hear the same bar everywhere
 

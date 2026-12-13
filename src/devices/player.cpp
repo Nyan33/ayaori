@@ -21,7 +21,7 @@ Player::Player(const Plan& plan) {
         const auto& instrument=plan.rack.instruments[t];
         if(instrument.enabled&&instrument.kinu)
             instrumentFx[t].prepare(instrument.kinu->fx,plan.rate);
-        dryTracks &= !plan.rack.instruments[t].enabled && !chain[t].audible();
+        dryTracks &= !plan.rack.instruments[t].enabled && !chain[t].audible() && !plan.vstWet[t];
     }
 }
 
@@ -60,7 +60,7 @@ int Stream::continueFrom(Stream& old, int position) noexcept {
 void Player::process(const Plan& plan, int position, int frames, float* out,
                      std::array<float*,Master> taps) noexcept {
     for (int t = 0; t < Master; ++t) {
-        if (plan.rack.instruments[t].enabled) {
+        if (!plan.usesVst[t] && plan.rack.instruments[t].enabled) {
             if(plan.rack.instruments[t].kinu){
                 kinu[t].render(plan.gains[t],plan.controls[t],position,frames,scratch.data());
                 // Instance processing belongs before pan, track inserts and Master.
@@ -73,6 +73,12 @@ void Player::process(const Plan& plan, int position, int frames, float* out,
                 for (int i=0;i<frames*2;i+=2) { scratch[i]*=l; scratch[i+1]*=r; }
             }
         } else renderTrack(plan, t, position, frames, scratch.data(), dryTracks ? out : nullptr);
+        if(const auto& wet=plan.vstWet[t];wet && plan.vstMix[t]>0){
+            const auto mix=plan.vstMix[t]*.01f;
+            const auto ratio=double(wet->rate)/plan.rate;
+            for(int i=0;i<frames;++i)for(int ch=0;ch<2;++ch)
+                scratch[2*i+ch]=std::lerp(scratch[2*i+ch],wet->at((position+i)*ratio,ch),mix);
+        }
         chain[t].process(plan.clock, position, frames, scratch.data(), levels.bus[t]);
         measure(levels.bus[t], scratch.data(), frames);
         if (taps[t]) std::copy_n(scratch.data(),2*frames,taps[t]);
@@ -113,6 +119,7 @@ void Player::render(const Plan& plan, int position, int frames, float* stereo, b
 Cue::Cue(const Song& source, int track, int pitch, int velocity, int rate) {
     if (track < 0 || track >= Master || pitch < 24 || pitch > 95 || velocity <= 0 ||
         rate < 8000 || rate > 192000) return;
+    if(source.tracks[track].external.binding)return; // No stale built-in preview.
     audio.resize(rate/5*2);
     if (source.rack == State{} && !source.tracks[track].sample.data && rate == Rate) {
         audition(track,pitch,velocity,0,int(audio.size()/2),audio.data());

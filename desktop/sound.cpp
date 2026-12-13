@@ -12,7 +12,7 @@ Sound::Sound(bool test,bool testFloat):testing(test),floating(test&&testFloat){o
 Sound::~Sound(){if(sink)sink->stop();sink.reset();close();}
 bool Sound::configure(QByteArray device,int frames){
     if(device==outputId && frames==bufferFrames)return false;
-    pause();stopPreview();wantedHit.store(0);
+    liveKeys.stop();pause();stopPreview();wantedHit.store(0);
     if(sink){sink->stop();sink.reset();}
     pendingBytes=0;
     outputId=std::move(device);bufferFrames=frames;return true;
@@ -35,6 +35,10 @@ bool Sound::openOutput(){
     if(!device.isFormatSupported(f))return false;
     floating=f.sampleFormat()==QAudioFormat::Float;
     sink=std::make_unique<QAudioSink>(device,f);
+    connect(sink.get(),&QAudioSink::stateChanged,this,[this,device=sink.get()](QAudio::State state){
+        if(state==QAudio::StoppedState && sink.get()==device && device->error()!=QAudio::NoError)
+            liveKeys.stop();
+    },Qt::QueuedConnection);
     sink->setBufferSize(f.bytesForFrames(bufferFrames));
     sink->start(this);
     if(sink->state()==QAudio::StoppedState){sink.reset();return false;}
@@ -42,7 +46,7 @@ bool Sound::openOutput(){
 }
 bool Sound::start(){if(!openOutput())return false;running.store(true);return true;}
 bool Sound::audition(const Song& song,int track,int pitch,int velocity){
-    if(!openOutput())return false;
+    if(track<0 || track>=3 || song.tracks[track].external.binding || !openOutput())return false;
     if(++nextHit==0)++nextHit;
     hits.publish({devices::Cue(song,track,pitch,velocity),nextHit});
     wantedHit.store(nextHit);return true;
@@ -98,6 +102,7 @@ void Sound::pull(float* out,int frames) noexcept {
         }
         if(previewOn.load())previewFrame.store(previewAge);
     }
+    liveKeys.mix(out,frames,now?&now->plan:nullptr);
     float top=0.f;
     for(int i=0;i<frames*2;++i)top=std::max(top,std::abs(out[i]));
     int value=int(std::min(top,2.f)*10000);

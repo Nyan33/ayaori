@@ -20,7 +20,7 @@ void Song::duplicate(int track, int from) {
     tracks[track].placements[1-from].source=tracks[track].placements[from].source;
 }
 SlideCapabilities slideCapabilities(const Song& s, int track) noexcept {
-    if (track < 0 || track >= devices::Master) return {};
+    if (track < 0 || track >= devices::Master || s.tracks[track].external.binding) return {};
     // The percussion generator has no sustained pitched oscillator. External
     // plug-ins must opt in via a proven per-note backend, never channel bend.
     if (s.rack.instruments[track].enabled || s.tracks[track].sample.data || track == 1 || track == 2)
@@ -42,7 +42,7 @@ bool Song::valid() const {
     }
     for (int t = 0; t < int(tracks.size()); ++t) {
         const auto& track = tracks[t];
-        if (!track.sample.valid() || track.balance<0 || track.balance>100 ||
+        if (!track.sample.valid() || !track.external.valid() || !track.externalFx.valid() || track.balance<0 || track.balance>100 ||
             !track.placements[0].valid(0) || !track.placements[1].valid(1)) return false;
         if (track.gain < 0 || track.gain > 100) return false;
         for (auto& clip : track.clips) {
@@ -224,9 +224,13 @@ Plan compile(const Song& s, int rate) {
     for (int t = 0; t < 3; ++t) {
         auto& track = s.tracks[t];
         plan.samples[t] = track.sample;
+        plan.usesVst[t]=bool(track.external.binding);
+        plan.vstMix[t]=track.externalFx.enabled()?track.externalFx.mix:0;
+        plan.vstGain[t]=track.mute?0:track.gain;
         plan.balance[t] = track.balance;
         if (track.mute && !s.find({Param::Mute,t+1})) continue;
         plan.gains[t] = levels(s,t,plan.clock);
+        if(plan.usesVst[t])continue;
         if(plan.rack.instruments[t].kinu)plan.controls[t]=controls(s,t,plan.clock);
         forEachPlacedNote(s,t,[&](const Note& n,int tick,int length){
             int first=plan.clock.frame(tick),end=plan.clock.frame(tick+length);
@@ -307,6 +311,29 @@ static void mix(const Tone& n, int pos, int count, float* out, int rate, const G
         if(tap){tap[2*(i-pos)]+=l;tap[2*(i-pos)+1]+=r;}
     }
 }
+// Cached worker output is an absolute timeline, not a pitched sample instrument.
+static void mixExternal(const Plan& p,int t,int pos,int count,float* out,float* tap) noexcept {
+    const auto* pcm=p.vstAudio[t].get();if(!pcm)return;
+    const auto& g=p.gains[t];
+    const GainTick* seg=nullptr;
+    if(!g.empty()){
+        const auto after=std::upper_bound(g.begin(),g.end(),pos,[](int frame,const GainTick& v){return frame<v.first;});
+        seg=&*(after-1);
+    }
+    const float l=std::min(1.f,(100-p.balance[t])/50.f),r=std::min(1.f,p.balance[t]/50.f);
+    const double ratio=double(pcm->rate)/p.rate;
+    for(int i=0;i<count;++i){
+        const int frame=pos+i;
+        float gain=p.vstGain[t]*.01f;
+        if(seg){
+            while(seg+1<g.data()+g.size() && frame>=(seg+1)->first)++seg;
+            gain=seg->gain+(frame-seg->first)*seg->slope;
+        }
+        const float left=pcm->at(frame*ratio,0)*gain*l,right=pcm->at(frame*ratio,1)*gain*r;
+        out[2*i]+=left;out[2*i+1]+=right;
+        if(tap){tap[2*i]+=left;tap[2*i+1]+=right;}
+    }
+}
 void render(const Plan& p, int pos, int frames, float* out, bool loop) noexcept {
     renderBuses(p,pos,frames,out,{},loop);
 }
@@ -320,6 +347,7 @@ void renderBuses(const Plan& p,int pos,int frames,float* out,std::array<float*,3
         int count = std::min(p.frames - pos, frames);
         for (auto& n : p.tones)
             if (n.first < pos + count && n.end > pos) mix(n,pos,count,out,p.rate,&p.gains[n.track],&p.samples[n.track],p.balance[n.track],taps[n.track]);
+        for(int t=0;t<3;++t)if(p.usesVst[t])mixExternal(p,t,pos,count,out,taps[t]);
         if(p.master!=100)for(int i=0;i<2*count;++i)out[i]*=p.master*.01f;
         if (!loop) break;
         pos = 0; out += count * 2; frames -= count;
@@ -331,11 +359,12 @@ void renderTrack(const Plan& p,int track,int pos,int frames,float* out,float* dr
     std::fill_n(out,2*frames,0.f);
     if(track<0 || track>=3 || pos<0 || pos>=p.frames)return;
     int count=std::min(p.frames-pos,frames);
+    if(p.usesVst[track]){mixExternal(p,track,pos,count,out,drySum);return;}
     for(const auto& n:p.tones)if(n.track==track && n.first<pos+count && n.end>pos)
         mix(n,pos,count,out,p.rate,&p.gains[track],&p.samples[track],p.balance[track],drySum);
 }
 void audition(const Plan& p,int track,int pitch,int vel,int age,int count,float* stereo) noexcept {
-    if(track>=0 && track<3)
+    if(track>=0 && track<3 && !p.usesVst[track])
         mix(tone(0,p.rate/5,track,pitch,vel/160.),age,count,stereo,p.rate,nullptr,&p.samples[track]);
 }
 void audition(int track, int pitch, int vel, int age, int count, float* stereo) noexcept {

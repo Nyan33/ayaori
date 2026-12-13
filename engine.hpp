@@ -3,6 +3,7 @@
 #include "automation.hpp"
 #include "samples.hpp"
 #include "meter.hpp"
+#include "vst_binding.hpp"
 #include "src/devices/state.hpp"
 #include <memory>
 #include <optional>
@@ -64,6 +65,8 @@ struct Track {
     int end(int slot) const{return slot*ClipTicks+placements[slot].length;}
     SampleSlot sample;
     int balance=50; // 0 hard left, 50 unchanged, 100 hard right
+    ExternalInstrument external;
+    VstInsert externalFx;
     bool operator==(const Track&) const = default;
 };
 // The first schema has fixed track IDs, instruments and placements: drums, bass,
@@ -156,7 +159,13 @@ struct Plan {
     devices::State rack;
     std::array<int,3> balance{50,50,50};
     int master=100;
+    std::array<bool,3> usesVst{};
+    std::array<int,3> vstGain{};
+    std::array<SamplePtr,3> vstAudio{};
+    std::array<SamplePtr,3> vstWet{};
+    std::array<int,3> vstMix{};
 };
+using ExternalAudio=std::array<SamplePtr,3>;
 int frameAt(int tick, int bpm, int rate);
 Plan compile(const Song&, int rate = Rate);
 // Independent absolute-position rendering; no residual voices after seek/stop.

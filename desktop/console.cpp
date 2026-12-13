@@ -25,7 +25,7 @@ ConsoleControl::ConsoleControl(Window& window,int index,bool pan):
         if(automated){sync();return;}
         if(before){
             Song copy=*before;assign(copy,value);
-            w.sound.publish(compile(copy));w.mixer->sync();
+            w.sound.publish(w.compileLive(copy));w.mixer->sync();
         }else w.edit([&]{assign(w.song,value);});
     });
 }

@@ -42,6 +42,24 @@ struct Arrangement:Pane {
 };
 struct Roll:Pane {
     using Pane::Pane;
+    struct Keys {
+        int track=-1,base=60,pointer=0,preview=0;
+        unsigned serial=0;
+        std::array<int,13> typed{};
+        std::array<unsigned char,128> owners{};
+        std::shared_ptr<const VstBinding> binding;
+        QString bundle;
+        LiveMonitor::State state=LiveMonitor::State::Off;
+    } keys;
+    enum KeyOwner { Typing=1, PointerKey=2, PreviewKey=4 };
+    bool armed() const { return keys.track>=0; }
+    bool typing(QKeyEvent*,bool pressed);
+    void keyReleaseEvent(QKeyEvent*) override;
+    void keySource(int& source,int pitch,KeyOwner owner,int velocity);
+    void releaseKeys();
+    void previewKey(int pitch,int velocity);
+    void showKeyRange();
+    void paintLiveKey(QPainter&,QRect key,int pitch,bool black);
     int rows=25;
     struct Scroll {int pressY,base;};
     std::optional<Scroll> keyScroll;
@@ -169,6 +187,31 @@ struct Window final:QWidget {
     Library* library;
     std::array<quint64,3> libraryTicket{};
     KinuEditor* instrumentEditor=nullptr;
+    struct ExternalSlot {
+        QString selectedBundle;
+        std::optional<Song> source;
+        SamplePtr audio;
+        bool rendering=false;
+    };
+    std::array<ExternalSlot,3> vstSlots, vstFxSlots;
+    Button* keyButton=nullptr;
+    QAction* keyAction=nullptr;
+    void toggleKeys();
+    void stopKeys();
+    void syncKeys();
+    void keyHint();
+    void chooseVst(int target=-1);
+    void editVst(int target=-1);
+    void chooseVstFx(int target=-1);
+    void attachVstFx(int target,const QString& path);
+    void refreshVstFx();
+    ExternalAudio vstWetSnapshot() const;
+    void setVstParameter(int target,quint32 id,double value);
+    void attachVst(int target,const QString& path);
+    void refreshVst();
+    void rebuildLive(bool keepTime);
+    Plan compileLive(const Song&) const;
+    ExternalAudio vstSnapshot() const;
     void editKinu(int target);
     void syncKinu(bool close=false);
     void install(const Entry&,int target,int anchor=0,bool replace=false);
@@ -193,7 +236,7 @@ struct Window final:QWidget {
     void select(int track,int slot);
     Clip& clip(){return song.tracks[track].clips[slot];}
     int tick() const{return clock.tick(sound.position());}
-    void seek(int tick){sound.seek(clock.frame(tick));refresh();}
+    void seek(int tick){if(roll->armed())roll->releaseKeys();sound.seek(clock.frame(tick));refresh();}
     void togglePlay();
     void stop();
     void preview(int pitch,int velocity);
@@ -223,6 +266,9 @@ void cursorLine(QPainter&,QRect,int first,int length,int tick);
 int smoke(const QString& dir);
 int fxSmoke(const QString& dir);
 int kinuSmoke(const QString& dir);
+QString vstWorkerPath();
+void liveSmoke(Window&,const QString& directory);
+int vstSmoke(const QString& dir,const QString& module,const QString& effect);
 int librarySmoke(const QString& dir);
 #ifdef AYAORI_HAS_NOTE_SLIDES
 int slidesSmoke(const QString& dir);

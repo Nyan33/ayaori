@@ -189,8 +189,8 @@ void Window::exportFile(){
         errorLine->hide();d.running=true;
         panel->setEnabled(false);go->setEnabled(false);
         progress->setValue(0);progress->show();d.progress.cancel.store(false);poll.start(40);
-        watcher.setFuture(QtConcurrent::run([copy=song,out=pathOf(target),opts,monitor=&d.progress]()->QString{
-            try{exportSong(copy,out,opts,monitor);return {};}
+        watcher.setFuture(QtConcurrent::run([copy=song,out=pathOf(target),opts,external=vstSnapshot(),wet=vstWetSnapshot(),monitor=&d.progress]()->QString{
+            try{exportSong(copy,out,opts,monitor,external,wet);return {};}
             catch(const std::exception& e){return QString::fromUtf8(e.what());}
             catch(...){return "Export failed.";}
         }));

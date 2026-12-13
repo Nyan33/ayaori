@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "window.hpp"
+#include <QInputDialog>
 #include "browser.hpp"
 #include "catalog_view.hpp"
 #include "console.hpp"
@@ -154,6 +155,7 @@ struct Mixer::Surface final:QWidget{
     Button* backFromRack;
     QComboBox* choice;
     QCheckBox* hold;
+    QToolButton* vstMenu;
     int focus=3;
     bool detail=false,showSpectrum=false;
     explicit Surface(Window& window):w(window){
@@ -178,7 +180,7 @@ struct Mixer::Surface final:QWidget{
         rack->setSampleRate(Rate);
         rack->selectBus(focus);
         rack->setPreview([this]{
-            if(w.sound.playing())w.sound.publish(compile(w.song));
+            if(w.sound.playing())w.sound.publish(w.compileLive(w.song));
         });
         rack->setAudition([this](int bus,int key,int velocity){
             if(!w.sound.audition(w.song,bus,key,velocity))
@@ -193,6 +195,33 @@ struct Mixer::Surface final:QWidget{
         backFromRack->setObjectName("backToChannels");
         rack->addHeaderControl(backFromRack);
         connect(backFromRack,&QToolButton::clicked,this,channels);
+        vstMenu=new QToolButton(rack);
+        vstMenu->setText("VST3");vstMenu->setObjectName("vstMixer");
+        vstMenu->setAccessibleName("External VST3 controls");
+        rack->addHeaderControl(vstMenu);
+        connect(vstMenu,&QToolButton::clicked,this,[this]{
+            if(focus<0 || focus>=3)return;
+            const int track=focus;
+            QMenu menu(vstMenu);
+            menu.addAction("Attach / relink instrument…",[this,track]{w.chooseVst(track);});
+            if(w.song.tracks[track].external.binding)
+                menu.addAction("Instrument parameters…",[this,track]{w.editVst(track);});
+            menu.addSeparator();
+            menu.addAction("Attach / relink effect…",[this,track]{w.chooseVstFx(track);});
+            const auto& fx=w.song.tracks[track].externalFx;
+            if(fx.source.binding){
+                menu.addAction(QString("Mix %1%…").arg(fx.mix),[this,track]{
+                    bool ok=false;
+                    auto value=QInputDialog::getInt(this,"VST3 effect","Mix (%)",w.song.tracks[track].externalFx.mix,0,100,1,&ok);
+                    if(ok)w.edit([&]{w.song.tracks[track].externalFx.mix=value;});
+                });
+                menu.addAction(fx.bypass?"Enable effect":"Bypass effect",[this,track]{
+                    w.edit([&]{auto& item=w.song.tracks[track].externalFx;item.bypass=!item.bypass;});
+                });
+                menu.addAction("Detach effect",[this,track]{w.edit([&]{w.song.tracks[track].externalFx={};});});
+            }
+            menu.exec(vstMenu->mapToGlobal(QPoint(0,vstMenu->height())));
+        });
         analysis=new QWidget;
         stack->addWidget(analysis,1);
         auto content=column(analysis,8,8);
@@ -234,6 +263,7 @@ struct Mixer::Surface final:QWidget{
         back->setVisible(small);
         backFromRack->setVisible(small);
         rack->setVisible(!showSpectrum);
+        vstMenu->setVisible(focus<3);
         analysis->setVisible(showSpectrum);
         console->setVisible(!small||!detail);
         right->setVisible(!small||detail);

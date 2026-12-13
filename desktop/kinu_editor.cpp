@@ -460,7 +460,7 @@ class KinuEditor final : public QDialog {
         if(!editing||!source().kinu||!w.sound.playing())return;
         auto draft=w.song;
         auto& current=draft.rack.instruments[bus];current.kinu=patch;current.levelDb10=level;
-        w.sound.publish(compile(draft));
+        w.sound.publish(w.compileLive(draft));
     }
     void finish(bool apply){
         if(!editing)return;
@@ -469,7 +469,7 @@ class KinuEditor final : public QDialog {
         if(apply&&(source().levelDb10!=level||*source().kinu!=patch)){
             w.edit([this]{source().kinu=patch;source().levelDb10=level;});
         }else{
-            if(w.sound.playing())w.sound.publish(compile(w.song));
+            if(w.sound.playing())w.sound.publish(w.compileLive(w.song));
             refresh();
         }
     }

@@ -48,6 +48,7 @@ void Roll::paintEvent(QPaintEvent*){
         auto key=QRect(0,y.top(),g.x()-1,y.height());
         p.fillRect(key,black?QColor("#949aa4"):QColor("#b0b4bc"));
         if(black)p.fillRect(0,key.y(),key.width()*3/5,key.height(),deck);
+        if(armed())paintLiveKey(p,key,pitch,black);
         if(!black||i==0)line(p,0,key.bottom(),key.right(),key.bottom(),bed);
         if(pitch%12==0){
             line(p,g.x(),y.bottom(),g.right(),y.bottom(),slab);
@@ -107,6 +108,7 @@ void Roll::changeTool(Tool next){
     w.sync();setFocus();updatePointer(mapFromGlobal(QCursor::pos()));
 }
 void Roll::cancel(){
+    if(keys.pointer)keySource(keys.pointer,0,PointerKey,0);
     drag.reset();keyScroll.reset();pinch.reset();finger=false;
     seeking=false;sourcePreview=-1;update();
 }
@@ -211,6 +213,7 @@ void Roll::changeSelected(int deltaTick,int deltaPitch){
     }
 }
 void Roll::keyPressEvent(QKeyEvent* e){
+    if(typing(e,true))return;
     int pitch=e->modifiers()&Qt::ShiftModifier?12:1;
     switch(e->key()){
 #ifdef AYAORI_HAS_NOTE_SLIDES
@@ -228,6 +231,7 @@ void Roll::keyPressEvent(QKeyEvent* e){
 }
 bool Roll::event(QEvent* e){
     const auto kind=e->type();
+    if(armed() && (kind==QEvent::FocusOut || kind==QEvent::WindowDeactivate || kind==QEvent::Hide))releaseKeys();
     if(kind==QEvent::TouchCancel){cancel();e->accept();return true;}
     if((kind!=QEvent::TouchBegin && kind!=QEvent::TouchUpdate && kind!=QEvent::TouchEnd) ||
        !testAttribute(Qt::WA_AcceptTouchEvents))return QWidget::event(e);
@@ -273,6 +277,10 @@ void Roll::mouseMoveEvent(QMouseEvent* e){
     auto g=gridRect();
     auto pos=e->position().toPoint();
     int edge=g.x()+g.width()*w.song.tracks[w.track].placements[w.slot].source/ClipTicks;
+    if(keys.pointer) {
+        keySource(keys.pointer,pos.x()<g.x() && pos.y()>=g.y() && pos.y()<=g.bottom()?pitchAt(pos):0,PointerKey,velocity);
+        return;
+    }
     if(keyScroll){
         int dy=int(std::lround((pos.y()-keyScroll->pressY)*double(rows)/g.height()));
         bases[w.track]=std::clamp(keyScroll->base+dy,24,96-rows);
@@ -353,7 +361,9 @@ void Roll::mousePressEvent(QMouseEvent* e){
     bool velocities=pos.y()>g.bottom();
     int pitch=pitchAt(pos);
     if(pos.x()<g.x()){
-        if(!velocities && w.prefs.touch && e->button()==Qt::LeftButton)
+        if(!velocities && armed() && e->button()==Qt::LeftButton)
+            keySource(keys.pointer,pitch,PointerKey,velocity);
+        else if(!velocities && w.prefs.touch && e->button()==Qt::LeftButton)
             keyScroll=Scroll{pos.y(),bases[w.track]};
         else if(!velocities)w.preview(pitch,velocity);
         return;
@@ -389,6 +399,7 @@ void Roll::mousePressEvent(QMouseEvent* e){
 }
 void Roll::mouseReleaseEvent(QMouseEvent* e){
     seeking=false;
+    if(keys.pointer){keySource(keys.pointer,0,PointerKey,0);return;}
     if(keyScroll){
         mouseMoveEvent(e);
         int y=keyScroll->pressY;keyScroll.reset();

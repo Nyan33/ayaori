@@ -41,14 +41,17 @@ std::string encode(const Song& s) {
                 hasSlides |= !n.slides.empty();
                 hasInitialMix |= (n.fine || n.pan);
             }
-    const bool devicesPresent = hasInitialMix || hasSlides || s.rack != devices::State{};
+    const bool external=std::any_of(s.tracks.begin(),s.tracks.end(),
+        [](const Track& t){return bool(t.external.binding || t.externalFx.source.binding);});
+    extended|=external;
+    const bool devicesPresent = external || hasInitialMix || hasSlides || s.rack != devices::State{};
     // v5 is the explicit combination. Never reinterpret v3 or v6 or
     // force projects using only one extension into the combined format.
     // Kinu rows extend the combined payload. Do not bump unrelated files.
     extended|=s.rack.hasKinu();
     const bool hybrid=s.rack.hasExtendedKinu() || std::any_of(s.automation.begin(),s.automation.end(),
         [](const auto& clip){return isMacro(clip.target.param);});
-    const int version = hybrid ? 8 : s.rack.hasKinu() ? 7 : devicesPresent ? (extended ? 5 : 6) : (extended ? 3 : 2);
+    const int version = external ? 9 : hybrid ? 8 : s.rack.hasKinu() ? 7 : devicesPresent ? (extended ? 5 : 6) : (extended ? 3 : 2);
     auto first=s.meter.points.front();
     o << "{\"schema\":" << version << ",\"ppq\":960,\"meter\":[" << first.numerator
       << ',' << first.denominator << "],\"bpm\":" << s.bpm
@@ -119,7 +122,8 @@ std::string encode(const Song& s) {
         }
     }
     o << "]";
-    if (devicesPresent) o << ",\"rack\":" << devices::encodeRack(s.rack,hybrid);
+    if(external)o << ",\"rackSchema\":" << (s.rack.hasKinu()?8:6);
+    if (devicesPresent) o << ",\"rack\":" << devices::encodeRack(s.rack,hybrid || (external && s.rack.hasKinu()));
     if (hasSlides) {
         o << ",\"slides\":[";
         bool comma = false;
@@ -137,6 +141,24 @@ std::string encode(const Song& s) {
                 }
                 o << ']';
             }
+        }
+        o << ']';
+    }
+    if(external)for(int fx=0;fx<2;++fx) {
+        o << (fx?",\"vst3fx\":[":",\"vst3\":[");
+        bool comma=false;
+        for(std::size_t track=0;track<s.tracks.size();++track) {
+            const auto& t=s.tracks[track];
+            const auto& b=fx?t.externalFx.source.binding:t.external.binding;
+            if(!b)continue;
+            if(comma)o << ',';
+            comma=true;
+            o << '[' << track+1 << ",\"" << b->classId << "\",\"" << b->binarySha << "\",\"";
+            constexpr std::string_view digits="0123456789abcdef";
+            for(const auto byte:b->state)o << digits[byte>>4] << digits[byte&15];
+            o << '\"';
+            if(fx)o << ',' << t.externalFx.mix << ',' << int(t.externalFx.bypass);
+            o << ']';
         }
         o << ']';
     }
@@ -171,8 +193,8 @@ static Song parseSong(std::string_view in, int* schema, const fs::path* path) {
         return {};
     };
     Song s;
-    token("{\"schema\":"); int version=number(); check(version>=1 && version<=8);
-    check(version==8 || bytes<=LegacyMax);
+    token("{\"schema\":"); int version=number(); check(version>=1 && version<=9);
+    check(version>=8 || bytes<=LegacyMax);
     const bool studio=version==3 || version==5 || version>=7;
     const bool rack=version==4 || version==5 || version==6 || version>=7;
     check(studio || in.size()<=(rack?512:256)*1024);
@@ -270,10 +292,12 @@ static Song parseSong(std::string_view in, int* schema, const fs::path* path) {
     }
     token("]");
     if (rack) {
+        int rackSchema=version==5?6:version;
+        if(version==9){token(",\"rackSchema\":");rackSchema=number();check(rackSchema==6 || rackSchema==8);}
         token(",\"rack\":");
-        s.rack = devices::decodeRack(in,path,version==5 ? 6 : version);
+        s.rack = devices::decodeRack(in,path,rackSchema);
         space();
-        if (in.starts_with(",")) {
+        if (in.starts_with(",\"slides\":[")) {
             token(",\"slides\":["); space();
             std::map<int,Note*> notes;
             for (auto& t : s.tracks) for (auto& c : t.clips)
@@ -299,6 +323,44 @@ static Song parseSong(std::string_view in, int* schema, const fs::path* path) {
             }
             token("]");
         }
+    }
+    if(version==9) {
+        auto hexField=[&](std::size_t max) {
+            token("\""); auto end=in.find('"');
+            check(end!=std::string_view::npos && end<=max);
+            const auto value=in.substr(0,end); in.remove_prefix(end+1);
+            check(VstBinding::hex(value,end));
+            return value;
+        };
+        bool any=false;
+        for(int fx=0;fx<2;++fx) {
+            if(fx && !in.starts_with(",\"vst3fx\":["))break;
+            token(fx?",\"vst3fx\":[":",\"vst3\":["); space();
+            int previous=0;
+            while(!in.starts_with("]")) {
+                if(previous)token(",");
+                token("["); const int track=number();
+                check(track>previous && track<=int(s.tracks.size()));previous=track;any=true;
+                token(","); const auto id=hexField(32);
+                token(","); const auto digest=hexField(64);
+                token(","); const auto bytes=hexField(VstBinding::MaxState*2);
+                check(!bytes.empty() && bytes.size()%2==0);
+                auto binding=std::make_shared<VstBinding>();
+                binding->classId=id; binding->binarySha=digest; binding->state.reserve(bytes.size()/2);
+                auto nibble=[](char c){return c<='9'?c-'0':c-'a'+10;};
+                for(size_t i=0;i<bytes.size();i+=2)
+                    binding->state.push_back(uint8_t(16*nibble(bytes[i])+nibble(bytes[i+1])));
+                check(binding->valid());
+                auto& t=s.tracks[track-1];
+                if(fx){
+                    token(",");t.externalFx.mix=number();token(",");const int bypass=number();check(bypass<=1);
+                    t.externalFx.bypass=bypass!=0;t.externalFx.source.binding=std::move(binding);
+                }else t.external.binding=std::move(binding);
+                token("]");space();
+            }
+            token("]");space();
+        }
+        check(any);
     }
     token("}"); space(); check(in.empty() && s.valid());
     if (schema) *schema=version;

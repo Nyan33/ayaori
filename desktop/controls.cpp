@@ -108,6 +108,12 @@ void glyph(QPainter& p,G g,QRectF r,QColor c) {
     case G::Spectrum:
         path({{1,14},{4,5},{8,12},{11,8},{14,11},{17,7},{19,10}});
         stroke(1,17,19,17);break;
+    case G::Keyboard:
+        p.drawRoundedRect(QRectF(1,4,18,12),1.5,1.5);
+        stroke(6,13,14,13);
+        for(int x:{4,7,10,13,16})dot(x,7,.8);
+        for(int x:{5,8,11,14})dot(x,10,.8);
+        break;
     case G::Count:break;
     }
     p.restore();

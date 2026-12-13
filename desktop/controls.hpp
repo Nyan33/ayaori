@@ -14,7 +14,7 @@ inline const QColor trackColor[] = {blue, sea, violet, amber};
 inline const QString trackName[] = {"Drums","Bass","Lead","Master"};
 enum class G { Undo,Redo,Home,Stop,Play,Pause,Loop,Browser,Arrange,Piano,Automation,Mixer,
     Folder,Up,Back,Forward,Search,Clear,Phones,Sound,Add,Minus,Copy,Select,Draw,Erase,Grid,Ghost,
-    Maximize,Collapse,More,Settings,Flag,Export,Save,Star,Glide,Spectrum,Count };
+    Maximize,Collapse,More,Settings,Flag,Export,Save,Star,Glide,Spectrum,Keyboard,Count };
 QFont type(int pixels, bool bold=false, bool mono=false);
 void style();
 void glyph(QPainter&,G,QRectF,QColor);

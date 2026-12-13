@@ -83,6 +83,7 @@ Window::Window(bool test,QString settingsFile,QString folder):testing(test),sett
     status->setStyleSheet("background:#191c20");
     connect(&pulse,&QTimer::timeout,this,[this]{
         sound.collect();
+        if(roll->armed() && roll->keys.state!=sound.liveKeys.state())syncKeys();
         if(sound.playing()||play->isChecked()||level)refresh();
         else if((level=sound.getPeak())>0)peakDisplay->update();
     });
@@ -134,6 +135,27 @@ void Window::buildMenus() {
     viewMenu->addSeparator();
     viewMenu->addAction("File browser",QKeySequence("Ctrl+B"),this,[this]{toggleBrowser();});
     projectMenu=menus->addMenu("&Project");
+    projectMenu->addAction("Attach / relink VST3 instrument…",this,[this]{chooseVst();});
+    projectMenu->addAction("VST3 parameters…",this,[this]{editVst();});
+    keyAction=projectMenu->addAction("Play VST3 on typing keyboard",QKeySequence("Ctrl+K"),this,[this]{toggleKeys();});
+    keyAction->setCheckable(true);
+    keyAction->setAutoRepeat(false);
+    keyAction->setObjectName("liveVstKeys");
+    projectMenu->addAction("Attach / relink VST3 effect…",this,[this]{chooseVstFx();});
+    projectMenu->addAction("VST3 effect Mix…",this,[this]{
+        if(!song.tracks[track].externalFx.source.binding)return;
+        bool ok=false;const int n=QInputDialog::getInt(this,"VST3 effect","Mix (%)",song.tracks[track].externalFx.mix,0,100,1,&ok);
+        if(ok)edit([&]{song.tracks[track].externalFx.mix=n;});
+    });
+    projectMenu->addAction("Toggle VST3 effect bypass",this,[this]{
+        if(song.tracks[track].externalFx.source.binding)edit([&]{auto& fx=song.tracks[track].externalFx;fx.bypass=!fx.bypass;});
+    });
+    projectMenu->addAction("Detach VST3 effect",this,[this]{
+        if(song.tracks[track].externalFx.source.binding)edit([&]{song.tracks[track].externalFx={};});
+    });
+    projectMenu->addAction("Detach VST3 instrument",this,[this]{
+        if(song.tracks[track].external.binding)edit([this]{song.tracks[track].external={};});
+    });
     projectMenu->addAction("Project settings…",QKeySequence("Alt+Return"),this,[this]{signature(0);});
     projectMenu->addAction("Time signature at playhead…",this,[this]{signature(tick());});
     projectMenu->addSeparator();
@@ -163,7 +185,7 @@ void Window::buildMenus() {
     for(auto key:{Qt::Key_Space,Qt::Key_Home,Qt::Key_Escape}){
         auto s=new QShortcut(QKeySequence(key),this);
         connect(s,&QShortcut::activated,this,[this,key]{
-            if(key==Qt::Key_Escape){if(mixer->cancelGesture())return;if(roll->drag)roll->cancel();else changeView(View::Arrange);}
+            if(key==Qt::Key_Escape){if(roll->armed()){stopKeys();return;}if(mixer->cancelGesture())return;if(roll->drag)roll->cancel();else changeView(View::Arrange);}
             if(key==Qt::Key_Home)seek(0);
             if(key==Qt::Key_Space)togglePlay();
         });
@@ -244,6 +266,9 @@ void Window::buildTools(QBoxLayout* box){
     connect(snap,&QComboBox::activated,this,[this](int i){roll->step=1<<i;roll->update();});
     ghost=button(tools,G::Ghost,"Ghost notes from other tracks",[this]{roll->ghost=ghost->isChecked();roll->update();});
     ghost->setCheckable(true);ghost->setChecked(true);
+    keyButton=button(tools,G::Keyboard,"Play VST3 on typing keyboard\tCtrl+K",[this]{toggleKeys();});
+    keyButton->setObjectName("liveVstKeyboard");
+    keyButton->setCheckable(true);
     tools->addStretch(1);values=label(tools,"",dim,12,false,true);
     values->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
     tools->setStretch(tools->indexOf(values),4);values->setAlignment(Qt::AlignRight|Qt::AlignVCenter);
@@ -302,6 +327,7 @@ void Window::toggleBrowser(){
     browser->setVisible(show);browseButton->setChecked(show);
 }
 void Window::changeView(View v) {
+    if(roll->armed() && (v==View::Automation || v==View::Mixer || (v==View::Arrange && prefs.touch)))stopKeys();
     if(mode==View::Mixer)mixer->cancelGesture();
     roll->cancel();roll->activeSlide=-1;lanes->draft.reset();arrange->resizeTrack=-1;mode=v;
     browser->setVisible(browserOpen[int(v)]);browseButton->setChecked(browserOpen[int(v)]);
@@ -322,11 +348,12 @@ void Window::changeView(View v) {
     else if(prefs.touch && v==View::Piano)status->setText("Swipe keys to scroll     •     Pinch to zoom pitch     •     Drag the ruler corner to set the loop end");
     else status->setText(hints[int(v)]);
     sync();if(roll->isVisible())roll->setFocus();else setFocus();
+    if(roll->armed())keyHint();
 }
 void Window::select(int t,int s) {
     roll->cancel();track=t;slot=s;roll->activeSlide=roll->selected=-1;sync();
 }
-void Window::stop(){sound.stop();level=0;refresh();}
+void Window::stop(){if(roll->armed())stopKeys();sound.stop();level=0;refresh();}
 void Window::togglePlay() {
     if(sound.playing())sound.pause();
     else {
@@ -336,7 +363,13 @@ void Window::togglePlay() {
     refresh();
 }
 void Window::preview(int pitch,int velocity) {
-    if(prefs.audition && !sound.audition(song,track,pitch,velocity))
+    if(!prefs.audition)return;
+    if(song.tracks[track].external.binding) {
+        if(roll->armed())roll->previewKey(pitch,velocity);
+        else status->setText(keyAction->isEnabled()?"Enable the typing keyboard (Ctrl+K) to audition this VST3.":"Relink a local VST3 instrument before previewing.");
+        return;
+    }
+    if(!sound.audition(song,track,pitch,velocity))
         status->setText("No compatible 48 kHz stereo output for preview.");
 }
 void Window::refresh() {
@@ -360,6 +393,7 @@ void Window::refresh() {
     if(mixer->isVisible())mixer->sync();
 }
 void Window::sync(){
+    syncKeys();
     browser->catalog->sync();
     lanes->sync();
     syncKinu();
@@ -393,8 +427,13 @@ void Window::sync(){
     refresh();
 }
 void Window::publish(bool keepTime){
+    rebuildLive(keepTime);
+    refreshVst();
+    refreshVstFx();
+}
+void Window::rebuildLive(bool keepTime){
     int t=keepTime?tick():0;
-    auto plan=compile(song);
+    auto plan=compileLive(song);
     bool retimed=clock.bpm!=plan.clock.bpm||clock.boundaries!=plan.clock.boundaries;
     clock=plan.clock;
     sound.publish(std::move(plan));
@@ -452,6 +491,7 @@ bool Window::discard(){
     return result==QMessageBox::Discard || (result==QMessageBox::Save && save());
 }
 void Window::load(Song content,QString path){
+    if(roll->armed())stopKeys();
     for(auto& ticket:libraryTicket)++ticket;
     syncKinu(true);
     mixer->cancelGesture();

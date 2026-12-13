@@ -3,6 +3,7 @@
 #include "window.hpp"
 #include "src/devices/factory_bank.hpp"
 #include <QDialog>
+#include <QPushButton>
 #include <QFutureWatcher>
 #include <QtConcurrent/QtConcurrentRun>
 
@@ -35,6 +36,13 @@ void Window::picker(bool effects,int target,int anchor,bool replace){
     label(top,trackName[target],trackColor[target],14,true);
     auto panel=new CatalogView(*this,effects?CatalogUse::Effect:CatalogUse::Instrument,target,replace);
     layout->addWidget(panel,1);
+    if(target<3 && !replace){
+        auto* local=new QPushButton(effects?"Load VST3 effect…":"Load VST3 instrument…",d);
+        layout->addWidget(local);
+        connect(local,&QPushButton::clicked,this,[this,d,effects,target]{
+            d->accept();if(effects)chooseVstFx(target);else chooseVst(target);
+        });
+    }
     panel->choose=[this,d,anchor,replace](Entry entry,int bus){
         d->accept();install(entry,bus,anchor,replace);
     };
@@ -59,10 +67,11 @@ void Window::install(const Entry& entry,int target,int anchor,bool replace){
     const auto request=++libraryTicket[target];
     if(entry.device==Device::Kinu){
         auto& current=song.rack.instruments[target];
-        if(!current.enabled||!current.kinu){
+        if(!current.enabled||!current.kinu||song.tracks[target].external.binding){
             auto before=song;
             if(!current.kinu){current={};current.kinu.emplace();}
             current.enabled=true;
+            song.tracks[target].external={};
             if(!commit(before))return;
         }
         sound.stopPreview();mixer->inspect(target);editKinu(target);
@@ -75,15 +84,16 @@ void Window::install(const Entry& entry,int target,int anchor,bool replace){
     }
     // The chosen file may still be decoding after a project switch or
     // another edit. Never let a stale request overwrite a newer source.
-    auto finish=[this,request,target,entry,old=song.rack.instruments[target],sample=song.tracks[target].sample](SoundSource result){
+    auto finish=[this,request,target,entry,old=song.rack.instruments[target],sample=song.tracks[target].sample,ext=song.tracks[target].external](SoundSource result){
         if(request!=libraryTicket[target])return;
         auto& current=song.rack.instruments[target];
-        if(current!=old||song.tracks[target].sample!=sample){
+        if(current!=old||song.tracks[target].sample!=sample||song.tracks[target].external!=ext){
             status->setText("The instrument changed while loading. Pick the sound again.");return;
         }
         if(!result.error.isEmpty()){status->setText("Cannot load "+entry.name+": "+result.error);return;}
         auto before=song;
         auto& slot=song.tracks[target].sample;
+        song.tracks[target].external={};
         if(result.wave){
             constexpr int root[]{36,41,60};
             slot={result.wave,root[target]};current.enabled=false;
