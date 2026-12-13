@@ -21,6 +21,7 @@
 #include <QPointingDevice>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 
 #include "smoke_input.hpp"
 
@@ -32,8 +33,11 @@ int smoke(const QString& dir) {
     QImage fader(":/console/branding/fader.png");
     CHECK(fader.size()==QSize(128,192) && fader.hasAlphaChannel() && fader.pixelColor(0,0).alpha()==0);
     CHECK(fader.pixelColor(64,96).red()>200 && fader.pixelColor(64,96).blue()<210);
+    // Two full windows and the audio fixture (including their live queues)
+    // can otherwise occupy a single large frame on the Windows GUI stack.
     for(bool fp:{false,true}){
-        Sound backend(true,fp);
+        auto audioFixture=std::make_unique<Sound>(true,fp);
+        auto& backend=*audioFixture;
         auto plan=compile(demo());
         std::array<float,8192> reference{};
         render(plan,0,4096,reference.data());
@@ -72,7 +76,8 @@ int smoke(const QString& dir) {
     hit("Kick_03.WAV",36);hit("Hat_closed.wav",42);hit("Snare_dry.wav",38);
     QFile ignored(library+"/do-not-index.txt");
     CHECK(ignored.open(QIODevice::WriteOnly));ignored.close();
-    Window w(true,prefsPath,library);
+    auto sessionWindow=std::make_unique<Window>(true,prefsPath,library);
+    auto& w=*sessionWindow;
     w.resize(1440,900);w.show();w.activateWindow();QApplication::processEvents();
     auto capture=[&](QString view){QApplication::processEvents();return w.grab().save(dir+"/"+view+".png");};
     CHECK(w.mode==View::Arrange && w.arrange->isVisible() && !w.mixer->isVisible());
@@ -474,7 +479,8 @@ int smoke(const QString& dir) {
     CHECK(capture("touch-small"));
     key(w,Qt::Key_N,Qt::ControlModifier);CHECK(w.song.bpm==143);
     {
-        Window restarted(true,prefsPath,library);
+        auto reopenedWindow=std::make_unique<Window>(true,prefsPath,library);
+        auto& restarted=*reopenedWindow;
         CHECK(restarted.browser->stars.contains(library));
         CHECK(restarted.prefs==w.prefs && restarted.roll->step==2 && !restarted.roll->ghost);
         CHECK(restarted.sound.requestedBuffer()==512 && restarted.song.bpm==120);
