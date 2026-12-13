@@ -16,6 +16,11 @@ endif()
 add_executable(ayaori-vst3-worker worker.cpp "${AYAORI_VST3_SDK}/public.sdk/source/vst/hosting/${loader}")
 target_link_libraries(ayaori-vst3-worker PRIVATE ayaori_core sdk_hosting ${CMAKE_DL_LIBS})
 target_include_directories(ayaori-vst3-worker PRIVATE "${PROJECT_SOURCE_DIR}")
+if(MSVC)
+    # The SDK sets this flag in its own directory, but module_win32.cpp is
+    # built here. SMTG_CPP20 must see the actual standard for char8_t paths.
+    target_compile_options(ayaori-vst3-worker PRIVATE /Zc:__cplusplus)
+endif()
 if(WIN32)
     target_compile_definitions(ayaori-vst3-worker PRIVATE UNICODE _UNICODE NOMINMAX)
     target_link_libraries(ayaori-vst3-worker PRIVATE ole32 shell32)
