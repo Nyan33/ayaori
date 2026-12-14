@@ -43,7 +43,7 @@ int main() {
     auto& fx=s.rack.bus[1];
     CHECK(fx.count==10 && !fx.find(7)->enabled() && fx.find(8)->mix==30);
     auto dry=s; dry.rack.bus[1]={};
-    auto preMaster=s; preMaster.rack.bus[3]={}; preMaster.master=100;
+    auto preMaster=s; preMaster.rack.bus[devices::Master]={}; preMaster.master=100;
     for (auto [enc,rate,stride]:{std::tuple{Encoding::Pcm16,48000,4}, {Encoding::Pcm24,44100,6}, {Encoding::Float32,96000,8}}) {
         const auto plan=compile(s,rate);
         ExportSpec spec{enc,Bus::Bass,rate,2,0,9*PPQ};

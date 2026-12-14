@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "console.hpp"
+#include "channels.hpp"
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QWheelEvent>
@@ -14,13 +15,13 @@ ConsoleControl::ConsoleControl(Window& window,int index,bool pan):
     QSlider(pan?Qt::Horizontal:Qt::Vertical),w(window),bus(index),balance(pan),
     art(pan?":/console/ayaori-knob.png":":/console/branding/fader.png"){
     setObjectName((pan?"balance":"gain")+QString::number(index));
-    setAccessibleName(trackName[bus]+(pan?" balance":" gain"));
+    setAccessibleName(channelName(w.song,bus)+(pan?" balance":" gain"));
     setFocusPolicy(Qt::StrongFocus);setRange(0,100);setPageStep(10);
-    setCursor(pointer(Pointer::Velocity,devicePixelRatioF()));
+    setCursor(Qt::SizeVerCursor);
     if(pan){setMinimumHeight(61);setMaximumHeight(116);}
     else setMinimumHeight(136);
     setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);
-    if(!pan && bus<3)w.automationMenu(this,{Param::Gain,bus+1});
+    if(!pan && bus<devices::Master)w.automationMenu(this,{Param::Gain,bus+1});
     connect(this,&QSlider::valueChanged,this,[this](int value){
         if(automated){sync();return;}
         if(before){
@@ -30,21 +31,28 @@ ConsoleControl::ConsoleControl(Window& window,int index,bool pan):
     });
 }
 int ConsoleControl::read(const Song& song) const{
-    if(bus==3)return song.master;
+    if(bus==devices::Master)return song.master;
     return balance?song.tracks[bus].balance:song.value({Param::Gain,bus+1},w.tick());
 }
 void ConsoleControl::assign(Song& song,int value){
-    if(bus==3)song.master=value;
+    if(bus==devices::Master)song.master=value;
     else if(balance)song.tracks[bus].balance=value;
     else song.tracks[bus].gain=value;
 }
 void ConsoleControl::sync(){
     if(before)return;
-    const bool follows=!balance && bus<3 && w.song.find({Param::Gain,bus+1});
-    if(automated!=follows){automated=follows;update();}
+    const bool follows=!balance && bus<devices::Master && w.song.find({Param::Gain,bus+1});
+    const auto name=channelName(w.song,bus)+(balance?" balance":" gain");
+    const bool changed=name!=accessibleName() || automated!=follows;
+    if(changed){
+        automated=follows;
+        setAccessibleName(name);
+        setCursor(follows?Qt::ArrowCursor:Qt::SizeVerCursor);
+        update();
+    }
     QSignalBlocker b(this);
     int next=read(w.song);
-    if(next!=value() || toolTip().isEmpty()){
+    if(changed || next!=value() || toolTip().isEmpty()){
         setValue(next);
         setToolTip(accessibleName()+"    "+display()+
             (automated?"\nClick to edit automation.":"\nDrag vertically. Shift: fine. Double-click: reset."));
@@ -65,6 +73,13 @@ void ConsoleControl::moveTo(int y,bool fine){
     }
     auto norm=std::clamp((height()-m-y+offset)/double(height()-2*m),0.,1.);
     setValue(int(std::lround(100*norm*norm)));
+}
+bool ConsoleControl::event(QEvent* e){
+    keyboard.observe(e);
+    const auto kind=e->type();
+    if(before && (kind==QEvent::FocusOut || kind==QEvent::WindowDeactivate ||
+                  kind==QEvent::TouchCancel || kind==QEvent::UngrabMouse))cancel();
+    return QSlider::event(e);
 }
 void ConsoleControl::mousePressEvent(QMouseEvent* e){
     if(e->button()!=Qt::LeftButton)return;
@@ -95,7 +110,7 @@ bool ConsoleControl::cancel(){
 }
 void ConsoleControl::mouseDoubleClickEvent(QMouseEvent* e){
     if(e->button()!=Qt::LeftButton || automated)return;
-    before.reset();setValue(balance?50:bus==3?100:76);
+    before.reset();setValue(balance?50:bus==devices::Master?100:76);
 }
 void ConsoleControl::wheelEvent(QWheelEvent* e){
     if(before || automated){e->ignore();return;}
@@ -110,8 +125,8 @@ void ConsoleControl::keyPressEvent(QKeyEvent* e){
 void ConsoleControl::paintEvent(QPaintEvent*){
     QPainter p(this);p.setRenderHint(QPainter::Antialiasing);p.setRenderHint(QPainter::SmoothPixmapTransform);
     if(balance)paintDial(p);else paintRail(p);
-    if(hasFocus()&&testAttribute(Qt::WA_KeyboardFocusChange)){
-        p.setBrush(Qt::NoBrush);p.setPen(QColor(255,184,90,120));
+    if(keyboard.visible(this)){
+        p.setBrush(Qt::NoBrush);p.setPen(QPen(ink,1.4));
         p.drawRoundedRect(rect().adjusted(1,1,-2,-2),5,5);
     }
 }
@@ -133,7 +148,8 @@ void ConsoleControl::paintDial(QPainter& p){
 }
 void ConsoleControl::paintRail(QPainter& p){
     const int m=railMargin();
-    int cap=std::clamp(m*6/5,27,51);
+    // Reserve room for the dB legends even at the narrowest strip width.
+    int cap=std::clamp(std::min(m*6/5,width()-37),27,51);
     int x=width()/2+12,y=capCentre(value());
     auto rail=QRectF(x-5,m-8,10,height()-2*m+16);
     p.setBrush(QColor("#0d0f12"));p.setPen(QPen(QColor("#565b63"),1));p.drawRoundedRect(rail,5,5);
@@ -158,7 +174,7 @@ void ConsoleControl::paintRail(QPainter& p){
         p.setBrush(QColor(0,0,0,13+5*(6-i)));
         p.drawRoundedRect(target.adjusted(4-i,6-i,i-2,i),i+2,i+2);
     }
-    auto stripe=automated?amber:trackColor[bus];
+    auto stripe=automated || bus==devices::Master ? amber : trackColor[bus];
     line(p,x-cap/2-5,y,x+cap/2+5,y,stripe);
     p.drawPixmap(target,art);
 }

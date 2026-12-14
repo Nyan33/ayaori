@@ -319,11 +319,19 @@ int main(int argc,char** argv) try {
     }
     require(argc==9 || argc==7 || argc==6,"Invalid VST3 worker command");
     const auto index=plain(fs::path(argv[3]));
-    require(index.size()==1 && index[0]>='1' && index[0]<='3',"Track must be 1, 2 or 3");
-    const int track=index[0]-'1';
+    int owner=0;
+    const auto parsed=std::from_chars(index.data(),index.data()+index.size(),owner);
+    require(parsed.ec==std::errc{} && parsed.ptr==index.data()+index.size() &&
+            owner>=1 && owner<=ayaori::MaxTracks && index.front()!='0',
+            "Invalid instrument track number");
+    const int track=owner-1;
     const auto project=fs::canonical(fs::path(argv[2]));
     const auto bundle=fs::canonical(fs::path(argv[4]));
     auto song=ayaori::readSong(project);
+    // Only binding a new instrument may claim an empty slot. An effect,
+    // a stale render or a live request must never create a hidden channel.
+    if (!song.tracks[track].active)
+        require(verb=="bind" && argc==7 && song.activate(track),"Instrument track is inactive");
     const auto sha=digest(bundle);
     Component instance;
     if(verb=="live" && argc==6) {

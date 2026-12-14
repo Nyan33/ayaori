@@ -6,10 +6,10 @@
 namespace ayaori {
 int Signature::beatTicks() const noexcept{return denominator?4*PPQ/denominator:0;}
 bool Meter::valid() const noexcept {
-    if(points.empty() || points.size()>SongTicks/Step || points.front().tick!=0)return false;
+    if(points.empty() || points.size()>MaxSignatures || points.front().tick!=0)return false;
     int previous=-1;
     for(auto m:points){
-        if(m.tick<=previous || m.tick>=SongTicks || m.tick%Step ||
+        if(m.tick<=previous || m.tick>=MaxSongTicks || m.tick%Step ||
            m.numerator<1 || m.numerator>32 || m.denominator<1 || m.denominator>16 ||
            (m.denominator & (m.denominator-1)))return false;
         previous=m.tick;
@@ -24,7 +24,7 @@ static int bars(const Signature& from,const Signature& to) noexcept {
     return (to.tick-from.tick+from.barTicks()-1)/from.barTicks();
 }
 Position Meter::position(int t) const noexcept {
-    t=std::clamp(t,0,SongTicks);
+    t=std::clamp(t,0,MaxSongTicks);
     int bar=1;
     for(size_t i=0;i<points.size();++i){
         auto m=points[i];
@@ -39,7 +39,7 @@ int Meter::tick(Position p) const noexcept {
     int bar=1;
     for(size_t i=0;i<points.size();++i){
         auto m=points[i];
-        int end=SongTicks+1;
+        int end=MaxSongTicks+1;
         if(i+1<points.size()){
             int next=bar+bars(m,points[i+1]);
             if(p.bar>=next){bar=next;continue;}

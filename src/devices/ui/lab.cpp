@@ -7,6 +7,7 @@
 #include <QAudioDevice>
 #include <QAudioSink>
 #include <QCloseEvent>
+#include <QComboBox>
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
@@ -65,6 +66,7 @@ class Lab final : public QMainWindow {
     Button* playButton{};
     Button* stopButton{};
     std::array<Button*,Master+1> buses{};
+    QComboBox* busMenu{};
     QLabel* position{};
     QLabel* status{};
     QSlider* timeline{};
@@ -85,6 +87,7 @@ class Lab final : public QMainWindow {
         redo->setEnabled(history.canRedo());
     }
     void publish() {
+        timeline->setRange(0,std::max(history.song.endTick(),history.song.cycle.end)-1);
         source.transport.publish(history.song);
         refreshTitle();
     }
@@ -97,14 +100,38 @@ class Lab final : public QMainWindow {
         rack->setMeters(source.transport.meters());
         int tick=source.transport.tick();
         if (!timeline->isSliderDown()) timeline->setValue(tick);
-        position->setText(QString("%1.%2.%3").arg(tick/(PPQ*4)+1,2,10,QChar('0'))
-                          .arg((tick/PPQ)%4+1).arg(tick%PPQ,3,10,QChar('0')));
+        const auto address=history.song.meter.position(tick);
+        position->setText(QString("%1.%2.%3").arg(address.bar,2,10,QChar('0'))
+                          .arg(address.beat).arg(address.part,3,10,QChar('0')));
         rack->setPlayhead(tick);
         playButton->light(source.transport.playing());
     }
     void choose(int bus) {
+        const auto row=busMenu->findData(bus);
+        if (row<0) return;
+        busMenu->setCurrentIndex(row);
         rack->selectBus(bus);
         for (int i=0;i<=Master;++i) buses[i]->light(false,i==bus);
+    }
+    void channels(const Song& song) {
+        // Keep the four-button lab layout for the bundled studies. A larger
+        // session gets a proper selector, never seventeen compressed tabs.
+        busMenu->clear();
+        for (int i=0;i<=Master;++i) {
+            QString title=busNames[i];
+            if (i<Master) {
+                const auto& channel=song.tracks[i];
+                if (!channel.active) continue;
+                if (!channel.name.empty()) title=QString::fromStdString(channel.name);
+            }
+            busMenu->addItem(title,i);
+            buses[i]->setText(QFontMetrics(type(13,QFont::Medium)).elidedText(title,Qt::ElideRight,111));
+            buses[i]->setAccessibleName(title);
+        }
+        const bool compact=busMenu->count()>4;
+        for (int i=0;i<=Master;++i) buses[i]->setVisible(!compact && busMenu->findData(i)>=0);
+        busMenu->setVisible(compact);
+        choose(busMenu->findData(rack->selectedBus())<0?Master:rack->selectedBus());
     }
     void setAudioAvailable(bool ok) {
         available=ok;
@@ -129,6 +156,7 @@ class Lab final : public QMainWindow {
         history=History{};
         clean=history.song=std::move(next);
         current=std::move(file);
+        channels(history.song);
         rack->setSession(&history,[this]{publish();});
         publish();
     }
@@ -218,7 +246,7 @@ class Lab final : public QMainWindow {
         row->addWidget(position);
         timeline=new QSlider(Qt::Horizontal);
         timeline->setAccessibleName("Song position");
-        timeline->setRange(0,SongTicks-1);
+        timeline->setRange(0,history.song.endTick()-1);
         timeline->setPageStep(PPQ);
         timeline->setSingleStep(Step);
         connect(timeline,&QSlider::sliderMoved,this,[this](int v){source.transport.jump(v);});
@@ -240,6 +268,13 @@ class Lab final : public QMainWindow {
             busLayout->addWidget(buses[i]);
             connect(buses[i],&Button::clicked,this,[this,i]{choose(i);});
         }
+        busMenu=new QComboBox;
+        busMenu->setAccessibleName("Device channel");
+        busMenu->setMinimumHeight(36);
+        busMenu->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        busMenu->setStyleSheet("QComboBox {background:#24282e;color:#eef0f3;padding:6px;}");
+        connect(busMenu,&QComboBox::activated,this,[this](int i){choose(busMenu->itemData(i).toInt());});
+        busLayout->addWidget(busMenu,1);
         layout->addLayout(busLayout);
         layout->addWidget(rack,1);
         setCentralWidget(centre);

@@ -5,6 +5,8 @@
 #include "library.hpp"
 #include "smoke_input.hpp"
 #include <QDialog>
+#include <QInputMethodEvent>
+#include <QCheckBox>
 #include <QScrollArea>
 #include <exception>
 #include <QThreadPool>
@@ -46,7 +48,7 @@ Song copperStudy(){
         {{0,25,false},{10*PPQ,44,false},{ClipTicks,22,false},{26*PPQ,56,false},{SongTicks,24,false}}});
     s.rack.bus[2].append(devices::Delay{true,true,true,375,720,92,25,32});
     s.rack.bus[2].append(devices::Reverb{true,12,1350,58,18});
-    s.rack.bus[3].append(devices::Limiter{true,25,-25,120});
+    s.rack.bus[devices::Master].append(devices::Limiter{true,25,-25,120});
     return s;
 }
 }
@@ -61,7 +63,9 @@ int librarySmoke(const QString& dir) try {
     // Headless CI can clamp a top-level window to a 1024 px work area.
     // Use the same live, scrollable host as the F9 workflow in that case.
     QScrollArea viewport;
-    Window w(true,tmp.filePath("preferences.json"),tmp.path());
+    auto session=std::make_unique<Window>(true,tmp.filePath("preferences.json"),tmp.path());
+    auto& w=*session;
+    w.load(demo());w.select(2,0);
     w.resize(1440,900);w.show();w.activateWindow();QApplication::processEvents();
     const QSize desktop(1440,900);
     if(w.size()!=desktop||qEnvironmentVariableIsSet("AYAORI_SMOKE_VIEWPORT")){
@@ -77,6 +81,45 @@ int librarySmoke(const QString& dir) try {
         while(!condition()&&timer.elapsed()<5000)QApplication::processEvents(QEventLoop::AllEvents,20);
         return condition();
     };
+    progress("Preferences: theme preview, cancellation, audio and restart");
+    const auto originalDeck=deck,originalAccent=amber;
+    auto themeDialog=[&](bool save){
+        bool passed=false;
+        QTimer::singleShot(0,&w,[&]{
+            auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if(!dialog)return;
+            auto* tabs=dialog->findChild<QTabWidget*>("preferencesTabs");
+            auto* theme=dialog->findChild<QComboBox*>("theme");
+            auto* accent=dialog->findChild<QComboBox*>("accent");
+            auto* frames=dialog->findChild<QComboBox*>("buffer");
+            auto* buttons=dialog->findChild<QDialogButtonBox*>();
+            if(!theme||!accent||!tabs||!frames||!buttons){dialog->reject();return;}
+            frames->setCurrentIndex(frames->findData(256));
+            tabs->setCurrentWidget(theme->parentWidget());
+            theme->setCurrentIndex(int(Theme::Midnight));
+            accent->setCurrentIndex(int(Accent::Mint));
+            passed=deck!=originalDeck && amber!=originalAccent && amber==QApplication::palette().highlight().color()
+                && theme->isVisible() && dialog->grab().save(dir+"/theme-settings.png");
+            buttons->button(save?QDialogButtonBox::Ok:QDialogButtonBox::Cancel)->click();
+        });
+        w.settings();
+        w.window()->activateWindow();w.setFocus();QApplication::processEvents();
+        return passed;
+    };
+    CHECK(themeDialog(false) && deck==originalDeck && amber==originalAccent && !QFileInfo::exists(w.settingsPath));
+    CHECK(themeDialog(true) && w.prefs.theme==Theme::Midnight && w.prefs.accent==Accent::Mint);
+    CHECK(w.sound.requestedBuffer()==256 && readPreferences(w.settingsPath)==w.prefs && w.song==initial);
+    CHECK(w.grab().save(dir+"/theme-midnight.png"));
+    applyTheme(Theme::Graphite,Accent::Automatic);
+    {
+        auto restarted=std::make_unique<Window>(true,w.settingsPath,tmp.path());
+        CHECK(restarted->prefs==w.prefs && restarted->sound.requestedBuffer()==256);
+        CHECK(deck!=originalDeck && amber==themeAccent(Theme::Midnight,Accent::Mint));
+    }
+    w.applyPreferences(Preferences{});
+    CHECK(writePreferences(w.settingsPath,w.prefs));
+    CHECK(amber==originalAccent && deck==originalDeck);
+    w.window()->activateWindow();w.setFocus();QApplication::processEvents();
     auto configure=[&](int op){
         bool passed=false;
         QObject guard;
@@ -87,17 +130,21 @@ int librarySmoke(const QString& dir) try {
             if(!page||!tabs){d->reject();return;}
             tabs->setCurrentWidget(page);
             auto* lines=page->findChild<QListWidget*>("libraryRoots");
-            auto* type=page->findChild<QComboBox*>("sourceType");
+            auto* samplePage=d->findChild<QWidget*>("sampleSettings");
+            if(!samplePage){d->reject();return;}
             auto* input=page->findChild<QLineEdit*>("rootPath");
-            auto click=[&](QString id){page->findChild<QPushButton*>(id)->click();};
+            auto click=[&](QString id){d->findChild<QPushButton*>(id)->click();};
             if(op<=1){
                 input->setText(plugs);key(*input,Qt::Key_Return);
-                input->setText(plugs+"/.");click("addRoot");
                 passed=lines->count()==1;
-                type->setCurrentIndex(1);
-                input->setText(samples);click("addRoot");
-                passed=passed&&lines->count()==1;
                 if(op==1)passed=passed&&d->grab().save(dir+"/library-settings.png");
+                input->setText(plugs+"/.");click("addRoot");
+                passed=passed&&lines->count()==1;
+                tabs->setCurrentWidget(samplePage);
+                samplePage->findChild<QLineEdit*>("sampleRootPath")->setText(samples);
+                click("addSampleRoot");
+                passed=passed&&samplePage->findChild<QListWidget*>("sampleRoots")->count()==1;
+                if(op==1)passed=passed&&d->grab().save(dir+"/sample-settings.png");
             }else if(op==2){
                 click("removeRoot");passed=lines->count()==0;
             }else passed=lines->count()==1;
@@ -116,17 +163,55 @@ int librarySmoke(const QString& dir) try {
     auto* kind=w.browser->findChild<QComboBox*>("catalogFilter");
     auto* results=w.browser->findChild<QListView*>("catalogResults");
     auto* choose=w.browser->findChild<QPushButton*>("catalogApply");
-    CHECK(query&&query->isVisible()&&results&&kind&&choose&&results->model()->rowCount()==builtin+1);
+    CHECK(query&&query->isVisible()&&results&&kind&&choose&&results->model()->rowCount()==builtin-1);
+    query->setText("Track source");CHECK(!results->model()->rowCount());query->clear();
     CHECK(w.grab().save(dir+"/library-side.png"));
     progress("Library: filter, accessibility and keyboard");
     auto scope=[&](QString name){kind->setCurrentIndex(kind->findText(name));};
     scope("Unavailable");CHECK(results->model()->rowCount()==1&&!choose->isEnabled());
-    CHECK(results->currentIndex().data(Qt::ToolTipRole).toString().contains("VST3 host unavailable"));
-    CHECK(results->currentIndex().data(Qt::AccessibleTextRole).toString().contains("VST3 host unavailable"));
+    CHECK(results->currentIndex().data(Qt::ToolTipRole).toString().contains("incompatible VST3 binary"));
+    CHECK(results->currentIndex().data(Qt::AccessibleTextRole).toString().contains("incompatible VST3 binary"));
     CHECK(!w.browser->findChild<QLabel*>("catalogReason")&&results->sizeHintForRow(0)==29);
     key(*query,Qt::Key_Return);CHECK(w.song==initial);
     scope("Instruments");CHECK(results->model()->rowCount()>=2);
-    scope("Effects");CHECK(results->model()->rowCount()==int(devices::FxCatalog.size()));
+    progress("Library: selected destination vs. independent new instrument tracks");
+    auto* swap=w.browser->findChild<QPushButton*>("catalogReplace");
+    w.load(Song::blank());scope("All devices");query->setFocus();
+    CHECK(!results->selectionModel()->hasSelection());
+    key(*query,Qt::Key_Return);CHECK(!w.song.trackCount() && !w.history.canUndo());
+    query->setText("Lead");CHECK(swap&&swap->isHidden()&&choose->isEnabled());
+    results->selectionModel()->clearSelection();
+    CHECK(results->currentIndex().isValid()&&!choose->isEnabled());
+    key(*query,Qt::Key_Return);CHECK(!w.song.trackCount());
+    key(*query,Qt::Key_Down);CHECK(results->hasFocus()&&choose->isEnabled());query->setFocus();
+    QInputMethodEvent composing("未",{});
+    QApplication::sendEvent(query,&composing);key(*query,Qt::Key_Return);
+    CHECK(!w.song.trackCount());
+    QInputMethodEvent finished;QApplication::sendEvent(query,&finished);
+    QKeyEvent repeated(QEvent::KeyPress,Qt::Key_Return,Qt::NoModifier,{},true);
+    QApplication::sendEvent(query,&repeated);CHECK(!w.song.trackCount());
+    query->setCursorPosition(4);
+    QKeyEvent space(QEvent::KeyPress,Qt::Key_Space,Qt::NoModifier," ");
+    QApplication::sendEvent(query,&space);
+    CHECK(query->text()=="Lead "&&!w.sound.playing());
+    query->setCursorPosition(4);key(*query,Qt::Key_Delete);
+    CHECK(query->text()=="Lead"&&!w.history.canUndo());
+    key(*query,Qt::Key_Return);
+    CHECK(w.song.tracks[0].active&&w.song.tracks[0].generator==2&&swap->isVisible());
+    CHECK(!w.status->text().startsWith("Lead  →"));
+    query->setText("Bass");key(*query,Qt::Key_Return);
+    CHECK(w.track==1&&w.song.tracks[1].generator==1&&w.song.tracks[0].generator==2);
+    query->setText("Drums");
+    CHECK(swap->isVisible() && swap->accessibleName()=="Replace · Bass" && choose->accessibleName()=="Add track");
+    CHECK(w.grab().save(dir+"/add-or-replace.png"));
+    auto twin=std::make_unique<Song>(w.song);swap->click();
+    CHECK(w.song.trackCount()==2 && w.song.tracks[1].generator==0 && w.trackTitle(1)=="Bass");
+    CHECK(w.song.tracks[0]==twin->tracks[0]);w.undo();CHECK(w.song==*twin);
+    key(*query,Qt::Key_Return,Qt::ControlModifier);
+    CHECK(w.track==2&&w.song.tracks[2].generator==0&&w.song.tracks[1].generator==1);
+    w.undo();CHECK(!w.song.tracks[2].active&&w.song.tracks[0].generator==2);
+    w.load(initial);w.select(2,0);query->clear();
+    scope("Effects");CHECK(swap->isHidden()&&results->model()->rowCount()==int(devices::FxCatalog.size()));
     query->setText("DeLAy ping");CHECK(results->model()->rowCount()==1&&choose->isEnabled());
     key(*query,Qt::Key_Down);CHECK(results->hasFocus());
     progress("Library: add and undo FX");
@@ -151,8 +236,18 @@ int librarySmoke(const QString& dir) try {
     auto* refresh=w.browser->findChild<QToolButton*>("refreshCatalog");
     CHECK(refresh);
     progress("Library: discover local WAV and SF2");
-    refresh->click();
+    query->setText("Lead");refresh->click();
+    CHECK(w.library->scanning()&&!choose->isEnabled());
+    QKeyEvent whileScanning(QEvent::KeyPress,Qt::Key_Return,Qt::NoModifier);
+    QApplication::sendEvent(query,&whileScanning);CHECK(w.song==initial);
     CHECK(wait([&]{return !w.library->scanning();})&&w.library->rowCount()==builtin+2);
+    query->clear();
+    w.browser->browse(samples);
+    CHECK(wait([&]{return w.browser->filtered->rowCount(w.browser->view->rootIndex())==1;}));
+    w.browser->updateCount();
+    CHECK(w.browser->locations->toolTip().contains("WAV: 1"));
+    for(auto* child:w.browser->findChildren<QLabel*>())
+        CHECK(!child->text().contains("Projects:")&&!child->text().contains("•      Projects"));
     progress("Library: mixer and instrument list");
     key(w,Qt::Key_F9);CHECK(w.mode==View::Mixer);
     auto click=[&](QString id){
@@ -202,6 +297,8 @@ int librarySmoke(const QString& dir) try {
     w.install(*waveRow,1);w.load(initial);
     QThreadPool::globalInstance()->waitForDone(5000);QApplication::processEvents();
     CHECK(w.song==initial&&!w.history.canUndo());
+    if(w.mode!=View::Mixer) key(w,Qt::Key_F9);
+    CHECK(w.mode==View::Mixer);
     CHECK(click("bus1")&&click("tab_instrument"));
     // An audio file may disappear between discovery and the deliberate load.
     CHECK(sf2.remove()&&pick("Kite")&&wait([&]{return w.status->text().startsWith("Cannot load");}));
@@ -246,6 +343,9 @@ int librarySmoke(const QString& dir) try {
     const int mids[]={92,11,69,10500};
     for(int i=0;i<4;++i){
         selectParam->setCurrentIndex(i);
+        add->click();w.window()->activateWindow();w.setFocus();QApplication::processEvents();
+        const auto* curve=w.song.find({KinuTargets[i],2});
+        CHECK(w.mode==View::Arrange && curve);
         QTimer::singleShot(0,&w,[&,i]{
             auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
             if(!dialog)return;
@@ -254,8 +354,7 @@ int librarySmoke(const QString& dir) try {
             dialog->findChild<QPushButton*>("add")->click();
             dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
         });
-        add->click();w.window()->activateWindow();w.setFocus();QApplication::processEvents();
-        CHECK(w.mode==View::Automation&&w.lanes->group==2&&w.lanes->rows()==int(KinuParams.size()));
+        sendMouse(w.arrange,w.arrange->automationRect(curve->id).center(),QEvent::MouseButtonDblClick);
         CHECK(w.song.value({KinuTargets[i],2},(i+1)*4*PPQ)==mids[i]);
         if(i==3)CHECK(w.grab().save(dir+"/Kinu-automation.png"));
         w.changeView(View::Mixer);QApplication::processEvents();

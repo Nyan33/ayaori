@@ -1,15 +1,23 @@
 # Studio controls
 
+- **New project** opens the empty arrangement without instruments, a
+  song or a second editor. Click **+** above the tracks (**Ctrl+Shift+T**),
+  then double-click a pattern slot to start. **File → Open demo** loads
+  a separate example. The [playlist guide](../desktop/PLAYLIST.md) covers
+  creating and renaming tracks, the loop brace and inline automation.
+
 - **Ctrl+B**: show or hide the browser. Search in the current folder, star
-  locations, preview a WAV, drop it on a track or use the plus button.
+  locations and preview a WAV. The plus button adds a new sampler track.
   A project embeds short samples. See [format and limits](../desktop/FORMAT.md).
-- In **Edit → Preferences → Library**, add plug-in and sample folders. In
-  **Plug-ins**, search for Kinu and press Enter. The same browser is in
-  **F9 → Instrument → + Instrument** and **Add FX**. Dim external entries
+- In **Options** use **Plug-in folders** and **Sample folders**
+  to add search roots. **Theme** previews a finish and accent. In
+  the **Plug-ins** sidebar, search for Kinu and press Enter to add a track.
+  **Replace · [name]** changes a selected channel. The same browser is in
+  **F9 → Instrument → + Instrument** and **Add FX**. Unavailable entries
   are inventory only; scanning never loads native code.
 - **VST3 worker builds only:** [configure the external worker](../experiments/vst3-host/README.md)
-  and select a trusted local instrument via **Project → Attach / relink VST3
-  instrument**. Press **Ctrl+K** or the small keyboard beside Ghost in the
+  and choose a trusted local instrument via **Ctrl+Shift+T**. Use
+  **Project → VST3** to relink its binary or edit its parameters. Press **Ctrl+K** or the small keyboard beside Ghost in the
   piano roll. Play **A W S E D F T G Y H U J K** (C4 to C5), **Z/X** for
   octaves, or drag on the piano keys. **Esc** disarms, **Stop** disarms and
   rewinds. This is a dry monitor, not recording. It leaves clip playback
@@ -21,14 +29,33 @@
   `Examples/Nacre.kinu` in the test ZIP. Classic table-only projects
   still write schema 7; hybrid settings or macro lanes require 8.
   Save copies when using older versions.
-- Double-click a pattern or use **F7** for the piano roll. Choose **B** draw,
-  **V** pointer or **E** erase; drag velocity handles, Ctrl-drag copies.
-  Set the source endpoint on the roll ruler, then drag a placement's right
-  edge to repeat rather than stretch. **Ctrl+D** makes an independent copy.
-- **Project settings** changes the initial meter. Right-click the arrangement
-  ruler for a marker. **F8** opens automation, double-click for detailed
-  point values. **Ctrl+,** opens preferences.
-- **Edit → Preferences → Editing → Touch layout** keeps one editor in view,
+- Double-click a pattern or use **F7** for the piano roll. The header
+  names the track and linked passage. With **B**, click to add and hear,
+  drag to move, drag the edge for length, or right-click to erase. **V**
+  selects without adding or erasing. **E** erases. Double-click a note for
+  its properties. Drag velocity handles, Ctrl-drag notes to copy.
+  The scale selector changes the guide; pitch snap affects new pitches only
+  while enabled. **Chromatic** disables both. **↑/↓** step one scale degree
+  with snap on. A timing edit leaves an accidental intact. Click **Velocity**
+  to fold the lane; hover over a note to see its length and velocity.
+  Right-click the roll ruler to set a repeat length, then drag a placement's right
+  edge to repeat rather than stretch. **Ctrl+D** copies one pass immediately after the placement if the second source is free.
+- Hold the **middle mouse button** and drag in Arrangement or Piano Roll
+  to move in time and vertically. Escape cancels the gesture. **Ctrl+G**
+  goes to a song bar; **Ctrl+0** fits the song or open source. Piano Roll
+  supports C0–B7 (MIDI 12–107). Writing past the end of a plain phrase
+  grows it without changing the project's loop. In Arrangement
+  drag a pattern to move it, Shift+wheel to pan, Ctrl+wheel to zoom under
+  the pointer. Right-click a pattern to move or repeat it by bar number.
+  Populated patterns and automation determine the end of new songs; the
+  loop range and source lengths remain independent. See
+  [arranging a longer song](../desktop/PLAYLIST.md#arrange-a-longer-song).
+- **Project settings** changes the minimum duration and initial meter. Right-click the arrangement
+  ruler for a marker. Drag the ruler to select the playback loop; drag
+  its edges to trim, or double-click the ruler to reset. **F8** returns
+  to the arrangement and locates automation. Double-click a curve there
+  for detailed point values.
+- **Options → Editing → Larger controls for touch** keeps one editor in view,
   gives toolbar icons and file rows 44 logical pixels, and folds the menus
   into **⋯** on a narrow screen. Double-tap a clip to edit; swipe the piano
   keys to scroll or pinch in the grid to change the pitch range. A second
@@ -40,17 +67,37 @@
   name to inspect its instrument and inserts. The spectrum icon switches
   to the live analyzer. Use the mixer icon to get back. At compact widths
   the back arrow returns to the channel strips.
-- **Add FX** appends an independent stereo effect on the selected channel
-  or Master. Repeat up to 16 times. Expand **FX**, drag a row to reorder,
-  click its power button to bypass it or drag its Mix knob to blend that
-  processor alone. Open the **…** menu to insert, replace, duplicate
-  or remove. The [rack guide](../src/devices/README.md#effect-slots) describes
-  the six effects, the instrument and playback limits.
+- **Add FX** on a channel or the next numbered slot on Master appends an
+  independent stereo effect. Enter on the focused free slot opens the FX
+  picker. Click the **effect name** or press **Enter** on an occupied
+  slot to open its editor in a separate window. Click the name again
+  to bring that instance to the front. Open several to compare settings.
+  Drag a row to reorder, click its power button to bypass it or drag its
+  Mix knob to blend that processor alone. Open **…** to insert, replace,
+  duplicate or remove. The [rack guide](../src/devices/README.md#effect-slots)
+  describes the seven built-in effects and the 16-slot limit per bus.
 - **File → Export audio or MIDI** (**Ctrl+Shift+R**) renders an arrangement,
-  a placement's time span, or an inclusive range of bars. See
+  a placement's time span, a selected loop, or an inclusive range of bars. See
   [interchange and stem routing](../desktop/EXPORT.md).
 
 ## Reproduce the screenshots
+
+`--smoke DIR` checks the empty start, real picker, creation up through
+track 16, deletion and reuse, inline editing, loop and save/reopen.
+`--smoke-session DIR` starts a four-track project and verifies mixer routing.
+`--smoke-timeline DIR` creates a 136-bar song and opens it again. It checks
+a distant linked phrase, gain lane, 44.1/48 kHz wraps, range and full-song
+WAV/MIDI. In the generated `Long.ayaori`, jump to bar 129 to hear the B
+part. This is a navigation fixture; the long gap before B is deliberate.
+`--smoke-phrase DIR` checks a seven-press pencil edit, linked passes, safe
+selection, an automated second Lead with Delay, project recall, and two loop
+wraps against 44.1/48 kHz WAV exports. On Linux, run `desktop_playlist_drop`
+through CTest with the Qt minimal platform plug-in for actual drag-and-drop.
+`--smoke-icons DIR` covers focus, native cursor shapes, touch and keyboard
+at 100%, 125%, 150%, 175% and 200% in separate CTest processes.
+`--smoke-scale DIR` verifies scale guidance and snapping, including slides
+and Undo. `--smoke-chrome DIR` exercises the compact transport, master
+meter and independent insert controls.
 
 The headless Qt test uses the real Studio executable and temporary settings;
 it drives editor widgets and renders to memory/files, not a physical audio
@@ -62,5 +109,9 @@ Use `--smoke-kinu DIR` to test both oscillator drops, start/loop and
 matrix edits, instrument effects, portable preset recall after removing
 the two original WAVs, and Play versus WAV export of the hybrid song.
 These checks pull from the playback byte stream, not physical speakers.
-Android and vendor editor windows are not part of this desktop experiment. See [interaction references](../desktop/INTERACTION.md) and
+These checks do not exercise Android or VST3 vendor windows. The [native AyPlug editor check](../desktop/AYPLUG.md) is separate. See [interaction references](../desktop/INTERACTION.md) and
 [the original app icon](../branding/README.md).
+
+### Audio usage
+
+**Options → Audio settings** (**Ctrl+,**) selects the output. **Ctrl+B** or the folder key in the right editor group toggles the left browser for the current editor. **DSP** measures the time Studio spends feeding each requested buffer relative to its playback duration. The readout smooths recent work; hover for the peak and count of buffers over their time budget since the last idle interval. An overrun is not a confirmed dropout. A dash means no fresh audio work, not 0% system CPU.

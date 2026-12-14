@@ -4,6 +4,8 @@
 #include "../studies.hpp"
 #include "../tests/check.hpp"
 #include <QApplication>
+#include <QAbstractButton>
+#include <QPainter>
 #include <QComboBox>
 #include <QDir>
 #include <QDoubleSpinBox>
@@ -50,6 +52,39 @@ static void click(QWidget& parent, QString name) {
     QTest::mouseClick(control(parent,name),Qt::LeftButton);
     pump();
 }
+// Render the pressed control and independently project the baked image
+// onto the same (fixed) socket. A resized copy of the idle asset fails.
+static void pressTravel(QWidget& rack,QString name,QString path) {
+    auto* button=qobject_cast<QAbstractButton*>(control(rack,name));
+    CHECK(button && button->cursor().shape()==Qt::ArrowCursor);
+    const auto size=button->size();
+    auto idle=button->grab().toImage();
+    QTest::mousePress(button,Qt::LeftButton);
+    pump();
+    const auto down=button->grab().toImage();
+    CHECK(button->isDown() && down!=idle && size==button->size());
+    QImage expected(down.size(),QImage::Format_ARGB32_Premultiplied);
+    expected.setDevicePixelRatio(down.devicePixelRatio());
+    expected.fill(Qt::transparent);
+    QPainter p(&expected);
+    p.setRenderHint(QPainter::SmoothPixmapTransform);
+    p.drawPixmap(button->rect(),QPixmap(":/ayaori/devices/"+path+"-down.png"));
+    p.end();
+    int opaque=0,matches=0;
+    for(int y=4;y<down.height()-4;++y)for(int x=4;x<down.width()-4;++x){
+        const auto color=expected.pixelColor(x,y);
+        if(color.alpha()!=255)continue;
+        ++opaque;
+        const auto actual=down.pixelColor(x,y);
+        if(std::abs(color.red()-actual.red())<3 && std::abs(color.green()-actual.green())<3 &&
+           std::abs(color.blue()-actual.blue())<3)++matches;
+    }
+    CHECK(opaque>100 && matches*100>opaque*95);
+    // Releasing off the cap cancels, including with an enabled effect.
+    QTest::mouseRelease(button,Qt::LeftButton,Qt::NoModifier,QPoint(-5,-5));
+    pump();
+    CHECK(!button->isDown() && size==button->size());
+}
 static void drag(QWidget* w,QPoint from,QPoint to) {
     QTest::mousePress(w,Qt::LeftButton,Qt::NoModifier,from);
     for (int i=1; i<=12; ++i) QTest::mouseMove(w,from+(to-from)*i/12);
@@ -91,7 +126,8 @@ int main(int argc, char** argv) {
         CHECK(shot.width() >= 320 && shot.height() >= 480 && shot.save(file));
         std::cout << file.toStdString() << " " << rack.width() << "x" << rack.height() << "\n";
     };
-    for (auto asset : {"power-on","power-off","sync-on","sync-off","dial"}) {
+    for (auto asset : {"power-on","power-off","sync-on","sync-off","dial","key-up","key-latched","key-down",
+                      "power-on-down","power-off-down","sync-on-down","sync-off-down"}) {
         QPixmap p(QString(":/ayaori/devices/")+asset+".png");
         CHECK(!p.isNull() && p.hasAlphaChannel());
     }
@@ -124,7 +160,10 @@ int main(int argc, char** argv) {
     CHECK(history.undo() && history.song == initial);
     CHECK(history.redo()); rack.refresh();
     capture("Delay");
+    pressTravel(rack,"delaySync","sync-on");
+    CHECK(history.song.rack.bus[2].firstOf<Delay>().sync);
     click(rack,"delaySync");
+    pressTravel(rack,"delaySync","sync-off");
     CHECK(!history.song.rack.bus[2].firstOf<Delay>().sync);
     auto* freeTime = control(rack,"delayTime");
     QTest::keyClick(freeTime,Qt::Key_Up);
@@ -133,7 +172,10 @@ int main(int argc, char** argv) {
     click(rack,"pingPong");
     CHECK(!history.song.rack.bus[2].firstOf<Delay>().pingPong);
     click(rack,"pingPong");
+    pressTravel(rack,"devicePower","power-on");
+    CHECK(history.song.rack.bus[2].firstOf<Delay>().enabled);
     click(rack,"devicePower");
+    pressTravel(rack,"devicePower","power-off");
     CHECK(!history.song.rack.bus[2].firstOf<Delay>().enabled);
     click(rack,"devicePower");
     rack.showDevice(Page::Room); pump(); capture("Room");

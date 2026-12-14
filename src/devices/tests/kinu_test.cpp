@@ -105,7 +105,7 @@ void format(){
         s.rack.instruments[0].kinu=item.patch;
         s.tracks[0].clips[0].notes[0].slides.push_back({Step,Step,-1,-50,20,110});
         s.rack.bus[0].append(Fx::Delay);
-        s.rack.bus[3].append(Fx::Limiter);
+        s.rack.bus[Master].append(Fx::Limiter);
         s.rack.instruments[1].kinu=KinuPresets[3].patch;
         s.rack.instruments[2].kinu=KinuPresets[4].patch;
         s.tracks[1].balance=54;

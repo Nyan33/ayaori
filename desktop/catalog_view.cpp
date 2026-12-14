@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "catalog_view.hpp"
 #include "window.hpp"
+#include "ay_host.hpp"
+#include "channels.hpp"
+#include "vst_identity.hpp"
 #include <QDialog>
 #include <QKeyEvent>
 #include <QLineEdit>
+#include <QInputMethodEvent>
 #include <QListView>
 #include <QPushButton>
 #include <QScroller>
@@ -29,7 +33,7 @@ public:
         const bool selected=opt.state&QStyle::State_Selected;
         const QColor c=!e->available()?low:e->role==Role::Effect?sea:e->role==Role::Sample?blue:violet;
         if(selected){
-            p.fillRect(r,QColor("#42372b"));p.fillRect(r.left(),r.top(),3,r.height(),amber);
+            p.fillRect(r,floorInk);p.fillRect(r,QColor(amber.red(),amber.green(),amber.blue(),35));p.fillRect(r.left(),r.top(),3,r.height(),amber);
         }else if(opt.state&QStyle::State_MouseOver)p.fillRect(r,slab);
         const auto mark=e->role==Role::Instrument?G::Piano:e->role==Role::Effect?G::Mixer:
                         e->role==Role::Sample?G::Sound:G::More;
@@ -38,7 +42,9 @@ public:
         auto available=e->available();
         // One text row, even in a narrow side panel. Metadata and failure
         // details are in the tooltip and accessible text, not subtitles.
-        const QRect label=r.adjusted(31,0,-8,0);
+        const bool vst=e->device==Device::Vst3;
+        if(vst)text(p,r.adjusted(0,0,-8,0),"VST3",selected?amber:dim,10,false,Qt::AlignVCenter|Qt::AlignRight);
+        const QRect label=r.adjusted(31,0,vst?-48:-8,0);
         const auto font=type(13,selected);
         text(p,label,QFontMetrics(font).elidedText(e->name,Qt::ElideMiddle,label.width()),
              !available?low:selected?amber:ink,13,selected);
@@ -48,22 +54,33 @@ public:
 }
 class CatalogView::Filter final : public QSortFilterProxyModel {
     CatalogUse use;
+    bool external,restore,vst=false;
+    QString expectedClass;
     Tab tab=Tab::All;
     QStringList terms;
 public:
-    Filter(CatalogView* panel,CatalogUse use):QSortFilterProxyModel(panel),use(use){}
-    void set(Tab scope,QString search){
-        tab=scope;
+    Filter(CatalogView* panel,CatalogUse use,bool external,bool restore)
+        :QSortFilterProxyModel(panel),use(use),external(external),restore(restore){}
+    void set(Tab scope,QString search,bool vstOnly,const QString& id){
+        tab=scope;vst=vstOnly;expectedClass=id;
         terms=search.simplified().split(' ',Qt::SkipEmptyParts);
         invalidateFilter();
     }
     bool filterAcceptsRow(int row,const QModelIndex&) const override {
         const auto* e=static_cast<Library*>(sourceModel())->entry(row);
         if(!e)return false;
+        if(e->device==Device::Vst3 && !external)return false;
+        if(e->key=="native"&&!restore)return false;
+        if(vst && e->device!=Device::Vst3)return false;
+        if(!expectedClass.isEmpty()&&!e->vstClass.isEmpty()&&e->vstClass!=expectedClass)return false;
+        if(!e->available() && tab!=Tab::Unavailable)return false;
         if(use==CatalogUse::Effect&&e->role!=Role::Effect&&e->role!=Role::Unknown)return false;
         if(use==CatalogUse::Instrument&&e->role==Role::Effect)return false;
-        if(tab==Tab::Instruments&&e->role!=Role::Instrument)return false;
-        if(tab==Tab::Effects&&e->role!=Role::Effect)return false;
+        // Old bundles may not ship moduleinfo.json. The contextual choice
+        // selects the worker probe; never load them just to infer their role.
+        const bool unknown=e->device==Device::Vst3&&e->role==Role::Unknown;
+        if(tab==Tab::Instruments&&e->role!=Role::Instrument&&!unknown)return false;
+        if(tab==Tab::Effects&&e->role!=Role::Effect&&!unknown)return false;
         if(tab==Tab::Samples&&e->role!=Role::Sample)return false;
         if(tab==Tab::Unavailable&&e->available())return false;
         for(const auto& term:terms)
@@ -72,7 +89,7 @@ public:
         return true;
     }
 };
-CatalogView::CatalogView(Window& window,CatalogUse purpose,int channel,bool replacement)
+CatalogView::CatalogView(Window& window,CatalogUse purpose,int channel,bool replacement,bool allowExternal)
     :w(window),use(purpose),fixedBus(channel),replace(replacement){
     setObjectName("catalogView");
     auto layout=column(this,7,5);
@@ -88,10 +105,27 @@ CatalogView::CatalogView(Window& window,CatalogUse purpose,int channel,bool repl
     if(use!=CatalogUse::Effect)filter->addItem("Samples",int(Tab::Samples));
     filter->addItem("Unavailable",int(Tab::Unavailable));
     top->addWidget(filter,1);
-    refresh=button(top,G::Loop,"Rescan library",[this]{w.library->scan(w.prefs.folders);},30);
+    if(allowExternal){
+        vstFilter=new QToolButton;vstFilter->setObjectName("vstFilter");
+        vstFilter->setCheckable(true);vstFilter->setText("VST3");
+        vstFilter->setAccessibleName("Show VST3 plug-ins");
+        vstFilter->setToolTip("Show installed VST3 plug-ins");
+        vstFilter->setStyleSheet("QToolButton{background:palette(button);color:#c1c8d1;border:1px solid palette(shadow);"
+                                 "border-radius:3px;padding:4px;font-size:11px;}"
+                                 "QToolButton:checked{color:palette(highlight);border-color:palette(highlight);}"
+                                 "QToolButton:hover, QToolButton:focus{border-color:palette(highlight);}");
+        connect(vstFilter,&QToolButton::clicked,this,[this]{focusSearch();});
+        top->addWidget(vstFilter);
+    }
+    refresh=button(top,G::Rescan,"Rescan library",[this]{w.library->scan(w.prefs.folders);},30);
     refresh->setObjectName("refreshCatalog");
-    button(top,G::Settings,"Manage search folders",[this]{w.settings(true);},30)->setObjectName("editCatalog");
-    proxy=new Filter(this,use);proxy->setSourceModel(w.library);
+    button(top,G::Settings,"Manage plug-in and sample folders",[this]{
+        w.settings(Tab(filter->currentData().toInt())==Tab::Samples?SettingsPage::Samples:SettingsPage::Plugins);
+    },30)->setObjectName("editCatalog");
+    // "Track source" is a restore action, not an instrument to create.
+    // Keep it only in the picker for an existing channel.
+    proxy=new Filter(this,use,allowExternal,channel>=0&&channelVisible(w.song,channel));
+    proxy->setSourceModel(w.library);
     results=new QListView;results->setObjectName("catalogResults");results->setAccessibleName("Device results");
     results->setModel(proxy);results->setItemDelegate(new Item(results,w));results->setMouseTracking(true);
     results->setUniformItemSizes(true);results->setFrameShape(QFrame::NoFrame);
@@ -106,17 +140,49 @@ CatalogView::CatalogView(Window& window,CatalogUse purpose,int channel,bool repl
     empty->setStyleSheet("color:#aab1bb;");empty->setWordWrap(true);
     empty->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Ignored);
     layout->addWidget(empty,1);
+    if(use==CatalogUse::Sidebar){
+        recover=new QPushButton;recover->setObjectName("relinkVst");
+        recover->setAutoDefault(false);layout->addWidget(recover);
+        connect(recover,&QPushButton::clicked,this,[this]{
+            const int t=bus();
+            if(t<0||t>=devices::Master)return;
+            const auto& track=w.song.tracks[t];
+            if(w.ay->missing(t))w.ay->relink(t);
+            else if(track.external.binding&&!w.trustedVst.contains(approvalKey(*track.external.binding)))
+                w.chooseVst(t);
+            else if(track.externalFx.source.binding&&!w.trustedVst.contains(approvalKey(*track.externalFx.source.binding)))
+                w.chooseVstFx(t);
+        });
+    }
     action=new QPushButton;action->setObjectName("catalogApply");action->setAutoDefault(false);
-    action->setStyleSheet("QPushButton:enabled{color:#191c20;background:#ffb85a;font-weight:600}"
-                          "QPushButton:hover:enabled{background:#ffcb88}");
-    layout->addWidget(action);
+    if(use==CatalogUse::Sidebar){
+        auto actions=new QHBoxLayout;actions->setSpacing(4);layout->addLayout(actions);
+        action->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
+        actions->addWidget(action,2);
+        replaceTrack=new QPushButton;
+        replaceTrack->setObjectName("catalogReplace");
+        replaceTrack->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
+        replaceTrack->setAutoDefault(false);
+        actions->addWidget(replaceTrack,3);
+        connect(replaceTrack,&QPushButton::clicked,this,[this]{activate(true);});
+    }else layout->addWidget(action);
     auto apply=[this]{
-        proxy->set(Tab(filter->currentData().toInt()),search->text());resetList();
+        const auto scope=Tab(filter->currentData().toInt());
+        proxy->set(scope,search->text(),vstFilter&&vstFilter->isChecked(),relinkClass);resetList();
     };
     connect(search,&QLineEdit::textChanged,this,apply);
-    connect(filter,&QComboBox::currentIndexChanged,this,apply);
+    connect(filter,&QComboBox::currentIndexChanged,this,[this,apply]{
+        if(vstFilter&&Tab(filter->currentData().toInt())==Tab::Samples&&relinkClass.isEmpty())
+            vstFilter->setChecked(false);
+        apply();
+    });
+    if(vstFilter)connect(vstFilter,&QToolButton::toggled,this,[this,apply](bool on){
+        if(on&&Tab(filter->currentData().toInt())==Tab::Samples)filter->setCurrentIndex(0);
+        apply();
+    });
     connect(proxy,&QAbstractItemModel::modelReset,this,&CatalogView::resetList);
     connect(results->selectionModel(),&QItemSelectionModel::currentChanged,this,[this]{sync();});
+    connect(results->selectionModel(),&QItemSelectionModel::selectionChanged,this,[this]{sync();});
     connect(results,&QListView::activated,this,[this](const QModelIndex&){activate();});
     connect(action,&QPushButton::clicked,this,[this]{activate();});
     setFocusProxy(search);applyDensity();apply();
@@ -125,16 +191,52 @@ void CatalogView::applyDensity(){
     bool touch=w.prefs.touch;
     for(QWidget* control:{static_cast<QWidget*>(search),static_cast<QWidget*>(filter),static_cast<QWidget*>(action)})
         control->setMinimumHeight(touch?44:32);
+    if(recover)recover->setMinimumHeight(touch?44:32);
+    if(replaceTrack)replaceTrack->setMinimumHeight(touch?44:32);
+    if(vstFilter)vstFilter->setFixedSize(touch?48:42,touch?44:32);
     if(touch)QScroller::grabGesture(results->viewport(),QScroller::TouchGesture);
     else QScroller::ungrabGesture(results->viewport());
     results->setUniformItemSizes(false);results->setUniformItemSizes(true);results->doItemsLayout();
 }
+void CatalogView::showVst3(QString expectedClass){
+    if(!vstFilter)return;
+    relinkClass=std::move(expectedClass);
+    if(!relinkClass.isEmpty()){
+        // Relinking must not accidentally convert a saved patch into a
+        // different native sound, even if the scope control is changed.
+        vstFilter->setEnabled(false);
+        filter->removeItem(filter->findData(int(Tab::Samples)));
+    }
+    vstFilter->setChecked(true);
+}
 void CatalogView::focusSearch(){search->setFocus();search->selectAll();}
 bool CatalogView::eventFilter(QObject* obj,QEvent* ev){
+    if(obj==search){
+        if(ev->type()==QEvent::InputMethod){
+            composing=!static_cast<QInputMethodEvent*>(ev)->preeditString().isEmpty();
+            sync();
+        }
+        if(ev->type()==QEvent::FocusOut && composing){composing=false;sync();}
+        if(ev->type()==QEvent::ShortcutOverride){
+            const auto k=static_cast<QKeyEvent*>(ev)->key();
+            if(k==Qt::Key_Delete || k==Qt::Key_Space || k==Qt::Key_Home || k==Qt::Key_End){
+                ev->accept();return true;
+            }
+        }
+        if(composing)return QWidget::eventFilter(obj,ev);
+    }
     if(ev->type()==QEvent::KeyPress){
-        const auto key=static_cast<QKeyEvent*>(ev)->key();
-        if(key==Qt::Key_Return||key==Qt::Key_Enter){activate();return true;}
-        if(key==Qt::Key_Down&&obj==search){results->setFocus();return true;}
+        auto* press=static_cast<QKeyEvent*>(ev);
+        const auto key=press->key();
+        if(key==Qt::Key_Return||key==Qt::Key_Enter){
+            // Enter never replaces an existing source in the general browser.
+            if(!press->isAutoRepeat())activate();
+            return true;
+        }
+        if(key==Qt::Key_Down&&obj==search){
+            if(proxy->rowCount() && !selected())results->setCurrentIndex(proxy->index(0,0));
+            results->setFocus();return true;
+        }
         if(key==Qt::Key_Up&&obj==results&&results->currentIndex().row()<=0){focusSearch();return true;}
     }
     return QWidget::eventFilter(obj,ev);
@@ -143,33 +245,108 @@ int CatalogView::bus() const {
     return fixedBus>=0?fixedBus:w.mode==View::Mixer?w.mixer->selectedBus():w.track;
 }
 const Entry* CatalogView::selected() const {
+    if(!results->selectionModel()->isSelected(results->currentIndex()))return nullptr;
     auto src=proxy->mapToSource(results->currentIndex());
     return src.isValid()?w.library->entry(src.row()):nullptr;
+}
+bool CatalogView::asEffect(const Entry& e) const {
+    return use==CatalogUse::Effect||e.role==Role::Effect
+        ||(e.role==Role::Unknown&&Tab(filter->currentData().toInt())==Tab::Effects);
+}
+void CatalogView::previewDrop(bool active){
+    // During a drag, only the hovered playlist lane is the destination. Do
+    // not show a second "Replace" address belonging to the sidebar selection.
+    if(!replaceTrack || dragging==active)return;
+    dragging=active;
+    for(auto* b:{action,replaceTrack}){
+        auto policy=b->sizePolicy();
+        policy.setRetainSizeWhenHidden(active && !b->isHidden());
+        b->setSizePolicy(policy);
+    }
+    sync();
 }
 void CatalogView::sync(){
     const auto* e=selected();
     int target=bus();
-    bool effect=e&&e->role==Role::Effect;
+    const bool effect=e&&asEffect(*e);
+    if(recover){
+        bool missingInstrument=false,missingFx=false;
+        if(target>=0&&target<devices::Master){
+            const auto& track=w.song.tracks[target];
+            missingInstrument=track.external.binding&&!w.trustedVst.contains(approvalKey(*track.external.binding));
+            missingFx=track.externalFx.source.binding&&!w.trustedVst.contains(approvalKey(*track.externalFx.source.binding));
+        }
+        const bool missingNative=w.ay->missing(target);
+        recover->setVisible(missingNative || missingInstrument || missingFx);
+        if(missingNative){recover->setText("Relink AYPLUG instrument…");recover->setToolTip("Recover the saved preset without replacing it");}
+        else if(missingInstrument||missingFx){
+            recover->setText(missingInstrument?"Relink VST3 instrument…":"Relink VST3 effect…");
+            recover->setToolTip("Recover the saved patch without replacing it");
+        }
+    }
+    const bool add=use==CatalogUse::Sidebar && !effect;
+    const bool offer=add && e && e->available() && target>=0 && target<devices::Master &&
+                     channelVisible(w.song,target) && e->key!="native";
+    if(replaceTrack){
+        replaceTrack->setVisible(offer && !dragging);
+        replaceTrack->setEnabled(offer && !composing && !w.library->scanning());
+        if(offer){
+            const auto dest=channelName(w.song,target);
+            const auto label="Replace · "+dest;
+            replaceTrack->setAccessibleName(label);
+            replaceTrack->setToolTip(("Replace the instrument on "+dest+". Keep its notes and effects.").toHtmlEscaped());
+            const int available=std::max(80,(width()-18)*3/5-18);
+            replaceTrack->setText(replaceTrack->fontMetrics().elidedText(label,Qt::ElideRight,available));
+        }
+    }
+    if(add)target=w.freeTrack();
     QString issue;
-    if(!e)issue=w.library->scanning()?"Scanning folders…":"No matches. Change the filter or add a folder.";
+    if(w.library->scanning())issue="Scanning folders…";
+    else if(composing)issue="Finish typing to choose a sound.";
+    else if(!e)issue="Choose a sound or effect.";
+    else if(add && target<0)issue="All 16 tracks are in use.";
     else if(!e->available())issue=e->reason;
-    else if(!effect&&target==3)issue="Choose a track to add an instrument.";
-    else if(effect&&!replace&&w.song.rack.bus[target].full())issue="All 16 FX slots are in use.";
+    else if(target<0 || target>devices::Master)issue="Choose a track first.";
+    else if(!effect&&target==devices::Master)issue="Choose a track to add an instrument.";
+    else if(effect&&!channelVisible(w.song,target))issue="Add an instrument track first.";
+    else if(e->device==Device::Vst3 && target==devices::Master)issue="External inserts are available on instrument tracks only.";
+    else if(e->device==Device::Insert&&!replace&&w.song.rack.bus[target].full())issue="All 16 FX slots are in use.";
     action->setToolTip(issue.toHtmlEscaped());action->setAccessibleDescription(issue);
     action->setEnabled(issue.isEmpty());
-    action->setText(!issue.isEmpty()?"Unavailable":QString(replace?"Replace on %1":effect?"Add FX to %1":"Load on %1").arg(trackName[target]));
+    const bool fresh=!effect&&!channelVisible(w.song,target);
+    const auto caption=!issue.isEmpty()?(add && target<0?QString("Full"):QString("Unavailable")):
+        fresh?(add?QString("Add track"):QString("Add instrument track")):
+        QString(!relinkClass.isEmpty()?"Relink · %1":replace||!effect?"Replace · %1":
+                "Add FX to %1").arg(channelName(w.song,target));
+    action->setAccessibleName(caption);
+    const int available=offer?std::max(65,(width()-18)*2/5-14):std::max(72,width()-40);
+    action->setText(action->fontMetrics().elidedText(caption,Qt::ElideRight,available));
+    action->setVisible(e && !dragging);
 }
 void CatalogView::resetList(){
     auto n=proxy->rowCount();auto& warnings=w.library->warnings();
     refresh->setToolTip(warnings.isEmpty()?"Rescan library":warnings.join("\n").toHtmlEscaped());
     refresh->setAccessibleDescription(warnings.join("\n"));
     results->setVisible(n!=0);empty->setVisible(!n);
-    empty->setText(w.library->scanning()?"Scanning folders…":"No matches");
-    results->setCurrentIndex(proxy->index(0,0));results->scrollToTop();sync();
+    const bool vst=vstFilter&&vstFilter->isChecked();
+    empty->setText(w.library->scanning()?"Scanning folders…":
+        !search->text().isEmpty()?"No matches":vst?"No VST3 plug-ins found.\nUse the gear to add a folder.":"No matches");
+    const bool initial=use==CatalogUse::Sidebar && search->text().isEmpty() &&
+                       Tab(filter->currentData().toInt())==Tab::All && !vst;
+    results->setCurrentIndex(initial?QModelIndex{}:proxy->index(0,0));results->scrollToTop();sync();
 }
-void CatalogView::activate(){
+void CatalogView::activate(bool explicitReplacement){
     sync();
     auto* entry=selected();
-    if(choose&&entry&&action->isEnabled())choose(*entry,bus());
+    if(dragging||!choose||!entry||!entry->available()||composing||w.library->scanning())return;
+    if(explicitReplacement){
+        if(!replaceTrack || !replaceTrack->isVisible() || !replaceTrack->isEnabled())return;
+    }else if(!action->isEnabled())return;
+    const auto target=use==CatalogUse::Sidebar && !asEffect(*entry) && !explicitReplacement?w.freeTrack():bus();
+    if(target<0)return;
+    auto chosen=*entry;
+    if(chosen.device==Device::Vst3&&chosen.role==Role::Unknown)
+        chosen.role=asEffect(chosen)?Role::Effect:Role::Instrument;
+    choose(std::move(chosen),target);
 }
 } // namespace ui

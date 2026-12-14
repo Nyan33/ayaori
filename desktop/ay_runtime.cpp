@@ -1,0 +1,228 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "ay_runtime.hpp"
+#include <QCryptographicHash>
+#include <QDir>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QRegularExpression>
+#include <QTemporaryDir>
+#include <cmath>
+#include <cstring>
+#include <stdexcept>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
+namespace ui::native {
+namespace {
+void require(bool ok,const char* message){if(!ok)throw std::runtime_error(message);}
+std::filesystem::path filePath(const QString& path){
+#ifdef _WIN32
+    return std::filesystem::path(path.toStdWString());
+#else
+    return std::filesystem::path(path.toStdString());
+#endif
+}
+// No links, escaping names, UNC substitutions or symlinked parents. Require
+// exactly the canonical path that appears in the consent dialog.
+void exactPath(const QString& path,bool directory=false){
+    QFileInfo f(path);
+    require(!path.startsWith("//") && f.isAbsolute() && !f.isSymbolicLink() &&
+            !f.isJunction() && f.canonicalFilePath()==path &&
+            (directory?f.isDir():f.isFile()),"Missing, relocated or linked AYPLUG file");
+    for(auto here=f.absolutePath();;){
+        QFileInfo parent(here);
+        require(!parent.isSymbolicLink() && !parent.isJunction(),"Linked AYPLUG parent");
+        if(parent.isRoot())break;
+        const auto up=parent.absolutePath();
+        require(!up.isEmpty() && up!=here,"Invalid AYPLUG parent");
+        here=up;
+    }
+}
+QByteArray read(const QString& path,int limit){
+    exactPath(path);QFile f(path);
+    require(f.open(QIODevice::ReadOnly) && f.size()>0 && f.size()<=limit,"Unreadable or oversized AYPLUG file");
+    auto bytes=f.read(limit+1);
+    require(!bytes.isEmpty() && bytes.size()<=limit && bytes.size()==f.size() && f.atEnd() &&
+            f.error()==QFileDevice::NoError,"Could not read complete AYPLUG file");
+    return bytes;
+}
+void companion(Package& p){
+    const QDir root(p.path);
+    auto src=read(root.filePath("editor.json"),4096);
+    auto obj=QJsonDocument::fromJson(src).object();
+    const QString file=obj["module"].toString(),art=obj["asset"].toString();
+    const QString pin=obj["sha256"].toString(),artPin=obj["assetSha256"].toString();
+    static const QRegularExpression module(R"(^[A-Za-z0-9_-]+\.(dll|so)\z)");
+    static const QRegularExpression asset(R"(^resources/([A-Za-z0-9_-]+/){0,5}[A-Za-z0-9_-]+\.glb\z)");
+    require(obj.size()==9 && obj["format"]=="ayeditor" && obj["abi"].toInt()==1 &&
+            obj["id"]==p.id && obj["backend"]=="qt6-widgets" && obj["processorSha256"]==p.pin &&
+            file!=p.module && module.match(file).hasMatch() && file.endsWith(".dll")==p.module.endsWith(".dll") &&
+            asset.match(art).hasMatch(),"Unsupported editor metadata");
+    verifiedFile(root.filePath(file),pin);verifiedFile(root.filePath(art),artPin);
+    p.editor=file;p.editorPin=pin;p.asset=art;p.assetPin=artPin;
+}
+} // namespace
+QByteArray verifiedFile(const QString& name,const QString& pin){
+    auto bytes=read(name,32*1024*1024);
+    require(pin.size()==64 && QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex()==pin.toLatin1(),
+            "AYPLUG SHA-256 mismatch; rescan and verify the source");
+    return bytes;
+}
+Package inspect(const QString& path,const QString& id,const QString& expected){
+    exactPath(path,true);
+    auto result=sdk::inspect(filePath(path));const auto& m=result.meta;
+    require(result.status==sdk::Status::ok && m.role=="instrument" && m.midi,
+            "Missing or incompatible ABI2 MIDI instrument");
+    require(m.id==id.toStdString() && m.sha256==expected.toStdString(),"AYPLUG identity changed; rescan first");
+    Package p;p.path=path;p.id=id;p.pin=expected;p.module=QString::fromStdString(m.module);
+    p.name=QString::fromStdString(m.name);
+    verifiedFile(QDir(path).filePath(p.module),p.pin);
+    // An optional missing or invalid companion never confers execution rights.
+    if(QFileInfo::exists(QDir(path).filePath("editor.json"))){
+        try{companion(p);}catch(const std::runtime_error&){/* parameter editor only */}
+    }
+    return p;
+}
+struct Image {
+    QString package;
+#ifdef _WIN32
+    // Do not write a DLL into %TEMP% or the system drive. Deny writers and
+    // deletion while verifying/opening an explicitly approved local file.
+    HANDLE handle=INVALID_HANDLE_VALUE;
+    explicit Image(const Package& p):package(p.path){
+        auto path=QDir(p.path).filePath(p.module).toStdWString();
+        handle=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,
+                           FILE_ATTRIBUTE_NORMAL|FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+        require(handle!=INVALID_HANDLE_VALUE,"Cannot lock the approved AYPLUG binary for reading");
+    }
+    ~Image(){if(handle!=INVALID_HANDLE_VALUE)CloseHandle(handle);}
+#else
+    // Pin exactly the bytes to be loaded in a private directory. Never resolve
+    // a second version of the same .so from a writable package between checks.
+    QTemporaryDir directory;
+    explicit Image(const Package& p){
+        require(directory.isValid(),"Cannot stage AYPLUG in a private directory");
+        package=directory.filePath(QFileInfo(p.path).fileName());
+        require(QDir().mkdir(package),"Could not stage AYPLUG");
+        auto put=[&](const QString& name,const QByteArray& data){
+            QFile f(QDir(package).filePath(name));
+            require(f.open(QIODevice::WriteOnly|QIODevice::NewOnly) && f.write(data)==data.size() && f.flush(),
+                    "Could not stage approved AYPLUG file");
+        };
+        put("manifest.json",read(QDir(p.path).filePath("manifest.json"),4096));
+        put(p.module,verifiedFile(QDir(p.path).filePath(p.module),p.pin));
+    }
+#endif
+};
+void Program::checkInstallation() const{
+    const Package actual=inspect(pkg.path,pkg.id,pkg.pin);
+    require(pkg.module==actual.module && pkg.name==actual.name &&
+            (pkg.editor.isEmpty() || actual==pkg),"AYPLUG changed while approval was pending");
+}
+Program::Program(const Package& approved):pkg(approved){
+    checkInstallation();
+    image=std::make_shared<Image>(pkg);
+    module=std::make_shared<sdk::Module>(sdk::TrustedBuild{filePath(image->package),pkg.pin.toStdString()});
+    const auto& api=module->api();
+    require(module->metadata().id==pkg.id.toStdString() && api.role==AY_INSTRUMENT_V2 &&
+            (api.flags&AY_MIDI_V2) && !(api.flags&AY_MEDIA_V2),"Unsupported AYPLUG instrument or media bank");
+}
+AyBinding Program::binding(const sdk::State& state) const{
+    AyBinding b;b.id=module->metadata().id;b.binarySha=module->metadata().sha256;b.state=state;
+    b.glide=(module->api().flags&AY_GLIDE_V2)!=0;
+    if(const auto* k=module->keys()){b.firstKey=int(k->first);b.lastKey=int(k->last);}
+    require(b.valid(),"Invalid AYPLUG instrument state");return b;
+}
+void Program::verify(const AyBinding& b) const{
+    require(binding(b.state)==b,"AYPLUG identity or note capabilities do not match this track");
+}
+uint32_t Result::read(int frame,uint8_t* out,uint32_t cap) const noexcept{
+    auto it=std::upper_bound(meters.begin(),meters.end(),frame,
+            [](int f,const Snapshot& m){return f<m.lastFrame;});
+    if(it==meters.begin() || !out)return 0;
+    --it;if(cap<it->count || it->count>it->bytes.size())return 0;
+    std::memcpy(out,it->bytes.data(),it->count);return it->count;
+}
+Events sequence(const Song& song,int track,const ClockMap& clock){
+    Events events;uint32_t serial=0;
+    auto add=[&](int at,uint32_t kind,int pitch,float velocity=0,int duration=0){
+        require(events.size()<1024*1024,"AYPLUG sequence exceeds the event budget");
+        events.push_back({uint32_t(at),kind,0,serial,uint32_t(duration),float(pitch),velocity,0});
+    };
+    forEachPlacedNote(song,track,[&](const Note& n,int tick,int length){
+        ++serial; // source id may repeat; an ABI voice always belongs to a placement
+        const int start=clock.frame(tick),end=clock.frame(tick+length);
+        add(start,AY_ON,n.pitch,n.velocity/127.f);
+        for(const auto& g:n.slides)if(g.offset<length && g.pitch>=0){
+            const int from=clock.frame(tick+g.offset);
+            const int to=clock.frame(tick+std::min(length,g.offset+g.length));
+            if(to>from)add(from,AY_GLIDE,g.pitch,0,to-from);
+        }
+        add(end,AY_OFF,n.pitch);
+    });
+    const auto& source=song.tracks[track].ay;
+    auto order=[&](const AyEvent& e){
+        if(e.kind==AY_OFF)return 0;
+        if(e.kind==AY_GLIDE)return 3;
+        return source.command(int(e.value))?1:2;
+    };
+    std::stable_sort(events.begin(),events.end(),[&](const AyEvent& a,const AyEvent& b){
+        if(a.frame!=b.frame)return a.frame<b.frame;
+        const int x=order(a),y=order(b);
+        if(x!=y)return x<y;
+        return x==1 && a.value<b.value;
+    });
+    return events;
+}
+Result synthesize(const Program& program,const AyBinding& binding,int rate,int frames,Events events,
+                  bool meters,const Stop& stop){
+    program.verify(binding);
+    sdk::Instance synth(*program.module,uint32_t(rate));
+    require(synth.load(binding.state),"AYPLUG rejected saved state");synth.reset();
+    Result result;auto stem=std::make_shared<AyStem>();stem->rate=rate;stem->frames=frames;
+    static_assert(AY_MAX_BLOCK==AyStem::Block);
+    size_t cursor=0;
+    // Keep at most ~90 Hz of complete end-of-block telemetry, independent of
+    // sample rate. Quality of sample-accurate sound never depends on the UI.
+    const bool capture=meters && program.module->telemetry();
+    // Distribute the bounded UI cache across the whole arrangement,
+    // including distant notes after a very long rest.
+    const int stride=std::max({1,rate/90,frames/65535+1});
+    int nextSnapshot=0;
+    for(int pos=0;pos<frames;pos+=AyStem::Block){
+        if(stop && stop->load(std::memory_order_relaxed))throw std::runtime_error("AYPLUG render cancelled");
+        const int count=std::min(frames-pos,AyStem::Block);
+        const size_t start=cursor;
+        while(cursor<events.size() && events[cursor].frame<uint32_t(pos+count)){
+            events[cursor].frame-=uint32_t(pos);++cursor;
+        }
+        require(cursor-start<=AY_MAX_EVENTS,"Too many AYPLUG events in one block");
+        AyStem::Chunk chunk{pos/AyStem::Block,{}};
+        AyBlockV2 block{sizeof(AyBlockV2),uint32_t(count),uint64_t(pos),nullptr,chunk.pcm.data(),
+                        cursor>start?&events[start]:nullptr,uint32_t(cursor-start),0};
+        require(synth.process(block)==AY_OK,"AYPLUG could not render this block");
+        if(capture && pos+count>=nextSnapshot && result.meters.size()<65536){
+            Snapshot s;s.lastFrame=pos+count;s.count=synth.capture(s.bytes);
+            if(s.count)result.meters.push_back(s);
+            nextSnapshot=pos+count+stride;
+        }
+        if(std::any_of(chunk.pcm.begin(),chunk.pcm.end(),[](float v){return v!=0.f;})){
+            require(stem->chunks.size()<65536,"AYPLUG track exceeds the 128 MiB audio cache; shorten it or print to WAV");
+            stem->chunks.push_back(chunk);
+        }
+    }
+    result.stem=std::move(stem);return result;
+}
+Result render(const Program& program,const Song& song,int track,int rate,int minimumTicks,bool meters,const Stop& stop){
+    require(track>=0 && track<MaxTracks && song.tracks[track].ay.binding && song.valid() &&
+            rate>=8000 && rate<=192000 && minimumTicks>=0 && minimumTicks<=MaxSongTicks,"Invalid AYPLUG render request");
+    const int end=std::max(minimumTicks,song.endTick());
+    const auto clock=timeline(song,rate,end);
+    return synthesize(program,*song.tracks[track].ay.binding,rate,clock.frame(end),sequence(song,track,clock),meters,stop);
+}
+} // namespace ui::native

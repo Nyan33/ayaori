@@ -15,6 +15,8 @@ class ConsoleControl final:public QSlider {
     std::optional<Song> before;
     int initial=0,origin=0,offset=0;
     bool automated=false;
+    KeyFocus keyboard;
+    bool event(QEvent*) override;
     int read(const Song&) const;
     void assign(Song&,int value);
     int railMargin() const;

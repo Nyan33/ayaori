@@ -3,17 +3,19 @@
 #include "automation.hpp"
 #include "samples.hpp"
 #include "meter.hpp"
-#include "vst_binding.hpp"
+#include "ay_instrument.hpp"
 #include "src/devices/state.hpp"
+#include <algorithm>
 #include <memory>
 #include <optional>
 #include <array>
 #include <cstdint>
+#include <span>
+#include <string>
 #include <vector>
 
 namespace ayaori {
-constexpr int PPQ = 960, Step = PPQ / 4, ClipTicks = 16 * PPQ, SongTicks = 2 * ClipTicks;
-constexpr int Rate = 48000, MaxNotes = 256;
+constexpr int Rate = 48000, LegacyMaxNotes=256, MaxNotes=4096, MaxSlides=64;
 #define AYAORI_HAS_NOTE_SLIDES 1
 #define AYAORI_HAS_SLIDE_EXPRESSION 1
 struct SlideCapabilities {
@@ -50,10 +52,13 @@ struct SampleSlot {
 struct Placement {
     int source=ClipTicks; // source loop end in clip-local ticks
     int length=ClipTicks; // duration on the arrangement
+    int first=-1; // absolute onset; -1 retains the original A/B origin
+    int start(int slot) const noexcept { return first<0 ? slot*ClipTicks : first; }
     bool operator==(const Placement&) const=default;
     bool valid(int slot) const {
-        return source>=Step && source<=ClipTicks && source%Step==0 &&
-               length>=Step && length<=SongTicks-slot*ClipTicks && length%Step==0;
+        return slot>=0 && slot<2 && (first==-1 || (first>=0 && first%Step==0 && first<MaxSongTicks)) &&
+               source>=Step && source<=MaxSongTicks && source%Step==0 &&
+               length>=Step && length<=MaxSongTicks-start(slot) && length%Step==0;
     }
 };
 struct Track {
@@ -61,13 +66,38 @@ struct Track {
     bool mute = false;
     std::array<Clip, 2> clips;
     std::array<Placement,2> placements{};
-    int visibleStart(int slot) const{return slot==0?0:std::max(ClipTicks,placements[0].length);}
-    int end(int slot) const{return slot*ClipTicks+placements[slot].length;}
+    int start(int slot) const noexcept { return placements[slot].start(slot); }
+    int end(int slot) const noexcept { return start(slot)+placements[slot].length; }
+    bool originalLayout() const noexcept { return start(0)==0 && start(1)==ClipTicks; }
+    int visibleStart(int slot) const noexcept {
+        return slot==1 && originalLayout() ? std::max(start(1),end(0)) : start(slot);
+    }
+    bool validPlacements() const noexcept {
+        if(!placements[0].valid(0) || !placements[1].valid(1))return false;
+        // A may cover B in the original layout without changing B's phase.
+        // Empty source slots are editor affordances, not occupied time.
+        return originalLayout() || clips[0].notes.empty() || clips[1].notes.empty() ||
+               end(0)<=start(1) || end(1)<=start(0);
+    }
     SampleSlot sample;
     int balance=50; // 0 hard left, 50 unchanged, 100 hard right
+    AySource ay;
     ExternalInstrument external;
     VstInsert externalFx;
+    // Wire versions 1–9 always had every bus in use. New desktop sessions
+    // reserve the storage but do not expose a track until a source is chosen.
+    bool active=false;
+    int generator=-1; // auto, or 0: Drums / 1: Bass / 2: Lead
+    int source(int index) const noexcept { return generator>=0 ? generator : std::min(index,2); }
+    std::string name; // Optional UTF-8 track label, never a plug-in file path.
     bool operator==(const Track&) const = default;
+};
+struct Cycle {
+    int first=0, end=0; // 0,0 is the automatic whole-arrangement loop, not an explicit span.
+    bool valid() const {
+        return first>=0 && first<end && end<=MaxSongTicks && first%Step==0 && end%Step==0;
+    }
+    bool operator==(const Cycle&) const=default;
 };
 // The first schema has fixed track IDs, instruments and placements: drums, bass,
 // lead. Each of the two clip slots is an independent four-bar placement.
@@ -76,32 +106,65 @@ struct Song {
     Meter meter;
     devices::State rack;
     int master=100;
-    std::array<Track, 3> tracks;
+    std::array<Track, devices::Master> tracks;
+    int minimumTicks=SongTicks; // 0 follows content; never truncate a placement or automation.
+    Cycle cycle;
+    int contentTicks() const noexcept;
+    int endTick() const noexcept;
+    Cycle loopRange() const noexcept { return cycle==Cycle{} ? Cycle{0,endTick()} : cycle; }
+    int scaleRoot=0,scaleMode=0;
+    bool scaleSnap=false;
     std::vector<Automation> automation;
     const Automation* find(Target) const;
+    const Automation* clipById(int id) const;
+    std::optional<Automation> envelope(Target) const;
+    int baseValue(Target) const;
     int value(Target,int tick) const;
     bool create(Target);
+    int place(Target,int first,int end,int lane);
+    bool accepts(const Automation& proposal) const;
+    int freeTrack() const noexcept;
+    int trackCount() const noexcept {
+        return int(std::count_if(tracks.begin(),tracks.end(),[](const Track& t){return t.active;}));
+    }
+    bool activate(int target);
+    bool removeTrack(int target);
+    static Song blank(int bpm=120);
     Song();
     void duplicate(int track, int from);
+    bool withinRenderBudget() const noexcept;
     bool valid() const;
     bool operator==(const Song&) const = default;
 };
 // A owns its visible overlap with B. Neither B's data nor its clock move;
 // shortening A reveals the unmodified B again. Preserve source IDs on every
 // repeat. Only the immutable render plan expands events, never the Song.
-template<class Visitor> void forEachClipNote(const Track& track,int slot,Visitor&& visit){
+// A viewport filters intersecting attacks/sustains, without moving or cutting
+// their actual bounds. Every note ends by its own source-repeat boundary.
+template<class Visitor> void forEachClipNote(const Track& track,int slot,Visitor&& visit,
+                                              int from=0,int to=MaxSongTicks){
     const auto& p=track.placements[slot];
+    if(track.clips[slot].notes.empty() || !p.valid(slot))return;
     const int first=track.visibleStart(slot),end=track.end(slot);
-    for(int origin=slot*ClipTicks;origin<end;origin+=p.source){
+    const int lo=std::max(first,from),hi=std::min(end,to);
+    if(lo>=hi)return;
+    const int start=track.start(slot);
+    for(int origin=start+(lo-start)/p.source*p.source;origin<hi;origin+=p.source){
         int limit=std::min(end,origin+p.source);
         for(const auto& note:track.clips[slot].notes){
             int tick=origin+note.tick;
-            if(tick>=first && tick<limit)visit(note,tick,std::min(note.length,limit-tick));
+            if(tick<first || tick>=limit || tick>=hi)continue;
+            const int length=std::min(note.length,limit-tick);
+            if(tick+length>lo)visit(note,tick,length);
         }
     }
 }
-template<class Visitor> void forEachPlacedNote(const Song& s,int track,Visitor&& visit){
-    for(int slot=0;slot<2;++slot)forEachClipNote(s.tracks[track],slot,visit);
+template<class Visitor> void forEachPlacedNote(const Song& s,int track,Visitor&& visit,
+                                               int from=0,int to=MaxSongTicks){
+    const auto& row=s.tracks[track];
+    const int earlier=row.start(1)<row.start(0);
+    forEachClipNote(row,earlier,visit,from,to);
+    forEachClipNote(row,1-earlier,visit,from,to);
 }
 SlideCapabilities slideCapabilities(const Song&,int track) noexcept;
 bool supportsSlides(const Song&,int track) noexcept;
@@ -148,33 +211,64 @@ struct Tone {
     int velocity = 127;
     std::shared_ptr<const PitchCurve> glide{};
 };
+using AyAudio=std::array<std::shared_ptr<const AyStem>,MaxTracks>;
 struct Plan {
     int rate, frames;
+    int endTick=SongTicks; // non-loop playback and whole-song export endpoint
+    int cycleFirst=0, cycleEnd=0; // absolute sample frames; zero end = whole song
+    struct Range {
+        int first,end;
+        int wrap(int64_t position) const noexcept {
+            if (position<first || end<=first) return first;
+            return first+int((position-first)%(end-first));
+        }
+    };
+    Range range(bool loop) const noexcept {
+        if (loop && cycleFirst>=0 && cycleEnd>cycleFirst && cycleEnd<=clock.frame(clock.endTick))
+            return {cycleFirst,cycleEnd};
+        return {0,frames};
+    }
     std::vector<Event> events;
+    devices::MidiSchedule midi;
     std::vector<Tone> tones;
+    // Keep source summation order (notes need not be sorted within a pattern).
+    // Only the occupied groups of long tracks need a frame index.
+    struct TrackIndex {
+        static constexpr std::size_t Width=32;
+        struct Limits { int first,end; };
+        std::size_t offset=0,count=0;
+        std::vector<Limits> groups;
+    };
+    std::array<TrackIndex,MaxTracks> index;
+    void indexTones(); // control thread, after finalizing the grouped tone list
+    std::span<const Tone> voices(int track,int first,int end) const noexcept;
     ClockMap clock;
-    std::array<GainMap,3> gains;
-    std::array<KinuControls,3> controls;
-    std::array<SampleSlot,3> samples;
+    std::array<bool,MaxTracks> active{};
+    std::array<int,MaxTracks> generator{};
+    std::array<GainMap,MaxTracks> gains;
+    std::array<KinuControls,MaxTracks> controls;
+    std::array<SampleSlot,MaxTracks> samples;
     devices::State rack;
-    std::array<int,3> balance{50,50,50};
+    std::array<int,MaxTracks> balance{};
     int master=100;
-    std::array<bool,3> usesVst{};
-    std::array<int,3> vstGain{};
-    std::array<SamplePtr,3> vstAudio{};
-    std::array<SamplePtr,3> vstWet{};
-    std::array<int,3> vstMix{};
+    std::array<bool,MaxTracks> usesAy{};
+    AyAudio ayAudio{};
+    std::array<bool,MaxTracks> usesVst{};
+    std::array<int,MaxTracks> vstGain{};
+    std::array<SamplePtr,MaxTracks> vstAudio{};
+    std::array<SamplePtr,MaxTracks> vstWet{};
+    std::array<int,MaxTracks> vstMix{};
 };
-using ExternalAudio=std::array<SamplePtr,3>;
+using ExternalAudio=std::array<SamplePtr,MaxTracks>;
 int frameAt(int tick, int bpm, int rate);
-Plan compile(const Song&, int rate = Rate);
+Plan compile(const Song&, int rate = Rate, int minimumTicks=0);
 // Independent absolute-position rendering; no residual voices after seek/stop.
 // The caller supplies 2 * frames interleaved floats, and owns the immutable plan.
 void render(const Plan&, int position, int frames, float* stereo, bool loop = false) noexcept;
 // Optional caller-owned stereo bus buffers expose the exact samples summed
 // for playback. No second synth pass; null taps cost no buffer space.
 #define AYAORI_HAS_RENDER_BUSES 1
-void renderBuses(const Plan&,int position,int frames,float* stereo,std::array<float*,3> taps,bool loop=false) noexcept;
+void renderBuses(const Plan&,int position,int frames,float* stereo,std::array<float*,MaxTracks> taps,bool loop=false) noexcept;
 // Stateless instrument feeds only. Use devices::Player for post-FX audio.
 void renderTrack(const Plan&, int track, int position, int frames, float* stereo,
                  float* drySum=nullptr) noexcept;

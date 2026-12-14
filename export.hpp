@@ -7,13 +7,16 @@
 
 namespace ayaori {
 enum class Encoding { Pcm16, Pcm24, Float32, Midi1 };
-enum class Bus { Mix=-1, Drums=0, Bass=1, Lead=2, Stems=3 };
+// Values 0..MaxTracks-1 select a single stable track index. Never use an
+// instrument index as the special "all stems" selector.
+enum class Bus { Mix=-1, Drums=0, Bass=1, Lead=2, Stems=MaxTracks };
 struct ExportSpec {
     Encoding encoding=Encoding::Pcm24;
     Bus source=Bus::Mix;
     int rate=Rate;
     int channels=2;
-    int first=0, end=SongTicks; // half-open, in arrangement ticks
+    int first=0, end=0; // half-open ticks; zero end resolves to song.endTick(), never loop end
+    bool needsRf64(int frames) const noexcept; // per output file, including header and pad
 };
 struct ExportCancelled:std::runtime_error{
     ExportCancelled():std::runtime_error("Export cancelled"){}
@@ -26,8 +29,10 @@ struct ExportMonitor {
         permille.store(value,std::memory_order_relaxed);
     }
 };
-inline constexpr const char* stemName[]={"01 Drums.wav","02 Bass.wav","03 Lead.wav"};
+// UTF-8. The stem label includes the stable track number, never a path.
+std::string exportTrackName(const Song&,int track);
+std::string stemLabel(const Song&,int track);
 // Control/worker thread only; no file operations in render() or Device::pull().
 // A stem destination is exclusively a NEW directory, not an existing file.
-void exportSong(const Song&,const std::filesystem::path&,ExportSpec,ExportMonitor* monitor=nullptr,const ExternalAudio& external={},const ExternalAudio& wet={});
+void exportSong(const Song&,const std::filesystem::path&,ExportSpec,ExportMonitor* monitor=nullptr,const ExternalAudio& external={},const ExternalAudio& wet={},const AyAudio& ay={});
 }

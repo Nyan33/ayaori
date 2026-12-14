@@ -51,16 +51,26 @@ int main() {
         if (descriptor.type==Fx::Eq) b.get<Equalizer>(key).bands[3].gainDb10=65;
         if (descriptor.type==Fx::Delay) b.get<Delay>(key).ticks=120;
         if (descriptor.type==Fx::Limiter) b.get<Limiter>(key).inputDb10=75;
+        auto reference=input;
+        if(descriptor.type==Fx::Neptunia){
+            const auto start=2*descriptor.latencyFrames;
+            std::fill_n(reference.begin(),start,0.f);
+            std::copy(input.begin(),input.end()-start,reference.begin()+start);
+            // Real-time Run() inspects the insert before host compensation.
+            // Neutral settings must be an exact but delayed through signal.
+            CHECK(run(b,input)==reference);
+            b.get<Neptunia>(key).transposeCents=700;
+        }
         auto complete=run(b,input);
         CHECK(complete!=input);
         b.find(key)->mix=0;
-        CHECK(run(b,input)==input);
+        CHECK(run(b,input)==reference);
         b.find(key)->mix=30;
         auto parallel=run(b,input);
         for (size_t j=0;j<input.size();++j)
-            CHECK(std::abs(parallel[j]-(.7*input[j]+.3*complete[j]))<1e-6);
+            CHECK(std::abs(parallel[j]-(.7*reference[j]+.3*complete[j]))<1e-6);
         b.find(key)->power(false);
         CHECK(run(b,input)==input);
     }
-    std::cout << "Six distinct nontrivial sends: all 30% blends verified at every sample\n";
+    std::cout << "Seven distinct sends: all 30% blends verified at every sample\n";
 }

@@ -5,8 +5,10 @@
 #include <QFile>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QMimeData>
 #include <QSet>
 #include "library.hpp"
+#include "../third_party/ayplug/catalog.hpp"
 #include "../src/devices/fx.hpp"
 #include <cstdio>
 
@@ -46,6 +48,8 @@ int persistenceTest(){
     REQUIRE(replace(R"({"version":1,"touch":true,"bufferFrames":256,"velocity":101,"outputId":"YWJj"})"));
     auto p=readPreferences(path);
     REQUIRE(p.folders==Folders() && p.outputId=="abc" && p.velocity==101 && p.touch && p.bufferFrames==256);
+    REQUIRE(p.theme==Theme::Graphite && p.accent==Accent::Automatic && p.folders.systemVst3);
+    p.theme=Theme::Midnight;p.accent=Accent::Lilac;p.folders.systemVst3=false;
     REQUIRE(p.folders.add(Source::Plugins,dir.filePath("音源"))==FolderResult::Added);
     REQUIRE(p.folders.add(Source::Samples,dir.filePath("DRUMS /06"))==FolderResult::Added);
     REQUIRE(writePreferences(path,p) && readPreferences(path)==p);
@@ -53,6 +57,14 @@ int persistenceTest(){
     REQUIRE(writePreferences(path,p) && readPreferences(path)==p);
     REQUIRE(replace(R"({"version":2,"plugins":[null,7,"relative",""],"samples":"ignored","touch":true})"));
     REQUIRE(readPreferences(path).folders==Folders() && readPreferences(path).touch);
+    REQUIRE(replace(R"({"version":2,"bufferFrames":128,"plugins":["/legacy"]})"));
+    auto migrated=readPreferences(path);
+    REQUIRE(migrated.bufferFrames==128 && migrated.folders.systemVst3 && migrated.theme==Theme::Graphite);
+#ifndef Q_OS_WIN
+    REQUIRE(migrated.folders.paths(Source::Plugins)==QStringList{"/legacy"});
+#endif
+    REQUIRE(replace(R"({"version":3,"theme":999,"accent":-1,"systemVst3":"wrong"})"));
+    REQUIRE(readPreferences(path)==Preferences{});
     for(const auto& damaged:{QByteArray("garbage"),QByteArray("{\"version\":99}"),QByteArray(550000,'A')}){
         REQUIRE(replace(damaged) && readPreferences(path)==Preferences() && !writePreferences(path,p));
         REQUIRE(file.open(QIODevice::ReadOnly) && file.readAll()==damaged);file.close();
@@ -74,6 +86,10 @@ int discoveryTest(){
     REQUIRE(put(d.filePath("Lost.ayplug/manifest.json"),QByteArray(manifest).replace("Reed","Lost")));
     REQUIRE(put(d.filePath("Oversized.ayplug/manifest.json"),QByteArray(4097,'!')));
     REQUIRE(put(d.filePath("Piano.vst3/ignored.dll"),"internal"));
+    REQUIRE(root.mkpath("Reed.ayplug.data/org.ayaori.reed/Files"));
+    REQUIRE(put(d.filePath("Reed.ayplug.data/org.ayaori.reed/Files/NotAPlugin.dll"),"private data"));
+    REQUIRE(root.mkpath("Ayaori.data/Plugins/org.ayaori.kinu/Presets"));
+    REQUIRE(put(d.filePath("Ayaori.data/Plugins/org.ayaori.kinu/Presets/DoNotIndex.clap"),"private data"));
     REQUIRE(put(d.filePath("other.CLAP"),"not a module"));
     REQUIRE(put(d.filePath("nested/Empty.dll"),{}));
     REQUIRE(put(d.filePath("kit/Bad.WAV"),"irrelevant"));
@@ -88,6 +104,7 @@ int discoveryTest(){
     roots.add(Source::Plugins,d.path());
     roots.add(Source::Samples,d.filePath("kit"));
     roots.add(Source::Plugins,d.filePath("nested"));
+    roots.add(Source::Plugins,d.filePath("Reed.ayplug.data"));
     roots.add(Source::Samples,d.path());
     roots.add(Source::Samples,d.filePath("offline"));
     const auto flag=std::make_shared<std::atomic_bool>();
@@ -95,7 +112,10 @@ int discoveryTest(){
     REQUIRE(scan.entries.size()==9 && scan.warnings.size()==1 && !scan.truncated);
     int voices=0,samples=0,bad=0;
     for(const auto& e:scan.entries){
-        REQUIRE(!e.available() && !e.reason.isEmpty());
+        // The metadata path must not execute (or even hash) a matching module.
+        if(e.name=="Reed" && ayaori::sdk::platform()=="linux-x86_64"){
+            REQUIRE(e.available() && e.device==Device::Ayplug && e.ayId=="org.ayaori.reed" && e.ayPin.size()==64);
+        }else REQUIRE(!e.available() && !e.reason.isEmpty());
         if(e.name=="Reed")REQUIRE(e.role==Role::Instrument && e.detail.contains("linux"));
         if(e.name=="Lost")REQUIRE(e.reason.contains("Missing"));
         if(e.role==Role::Instrument)voices++;
@@ -105,6 +125,70 @@ int discoveryTest(){
     REQUIRE(voices==3 && samples==2 && bad==3);
     flag->store(true);
     REQUIRE(discover(roots,flag).entries.isEmpty());
+    return 0;
+}
+int vstCatalogTest(){
+    QTemporaryDir d;REQUIRE(d.isValid());
+    QDir root(d.path());
+#ifdef Q_OS_WIN
+    #if defined(_M_ARM64) || defined(__aarch64__)
+    const QString arch="arm64-win";
+    #else
+    const QString arch="x86_64-win";
+    #endif
+    const QString extension=".vst3";
+    const auto header=QByteArray("MZ");
+#else
+    #ifdef __aarch64__
+    const QString arch="aarch64-linux";
+    #else
+    const QString arch="x86_64-linux";
+    #endif
+    const QString extension=".so";
+    const auto header=QByteArray::fromHex("7f454c4602");
+#endif
+    // Deliberately non-loadable: the inventory must never run the binary.
+    const QString bundle=d.filePath("Acme/Keys.vst3");
+    const auto resources=bundle+"/Contents/Resources";
+    const auto platform=bundle+"/Contents/"+arch;
+    REQUIRE(root.mkpath(platform)&&root.mkpath(resources));
+    const auto binary=platform+"/Keys"+extension;
+    REQUIRE(put(binary,header+QByteArray(128,0)));
+    const auto info=resources+"/moduleinfo.json";
+    REQUIRE(put(info,R"({
+      // SDK-style metadata with comments and trailing commas
+      "Classes":[
+        {"CID":"abcdef0123456789abcdef0123456789","Category":"Audio Module Class",
+         "Name":"Écho","Vendor":"Acme // works","Sub Categories":["Instrument","Synth",],},
+        {"CID":"0123456789abcdef0123456789abcdef","Category":"Audio Module Class",
+         "Name":"Late","Sub Categories":["Fx","Delay",],},
+        {"CID":"ffffffffffffffffffffffffffffffff","Category":"Component Controller Class",
+         "Name":"Controller","Sub Categories":["Instrument"],}
+      ],})"));
+    Folders roots;
+    roots.add(Source::Plugins,d.path());
+    roots.add(Source::Plugins,bundle);
+    auto stop=std::make_shared<std::atomic_bool>(false);
+    auto scan=discover(roots,stop,{true,false});
+    REQUIRE(scan.entries.size()==2 && scan.warnings.isEmpty());
+    auto fx=scan.entries.at(0),synth=scan.entries.at(1);
+    REQUIRE(fx.name=="Late" && fx.role==Role::Effect && fx.available());
+    REQUIRE(synth.name=="Écho" && synth.role==Role::Instrument && synth.available());
+    REQUIRE(synth.detail.contains("Acme // works"));
+    REQUIRE(synth.device==Device::Vst3 && synth.location==QFileInfo(bundle).canonicalFilePath());
+    REQUIRE(synth.key!=fx.key && synth.vstClass.size()==32);
+    REQUIRE(!discover(roots,stop).entries.front().available());
+    REQUIRE(put(info,QByteArray(129*1024,'x')));
+    scan=discover(roots,stop,{true,false});
+    REQUIRE(scan.entries.size()==1 && scan.entries.front().role==Role::Unknown &&
+            scan.entries.front().available() && scan.entries.front().vstClass.isEmpty());
+    REQUIRE(QFile::remove(info)&&QFile::remove(binary));
+    REQUIRE(!discover(roots,stop,{true,false}).entries.front().available());
+#ifndef Q_OS_WIN
+    REQUIRE(put(d.filePath("outside.so"),header+QByteArray(128,0)));
+    REQUIRE(QFile::link(d.filePath("outside.so"),binary));
+    REQUIRE(!discover(roots,stop,{true,false}).entries.front().available());
+#endif
     return 0;
 }
 int asyncTest(){
@@ -126,6 +210,9 @@ int asyncTest(){
     };
     REQUIRE(wait() && resets==61 && model.revision()==60 && model.warnings().isEmpty());
     REQUIRE(model.rowCount()==initial+1 && model.entry(initial)->name=="Meter");
+    const auto unavailable=model.index(initial);
+    REQUIRE(!model.flags(unavailable).testFlag(Qt::ItemIsDragEnabled));
+    REQUIRE(!model.mimeData({unavailable}));
     REQUIRE(QFile::remove(temp.filePath("Meter.vst3")));
     model.scan(b);
     REQUIRE(wait() && model.rowCount()==initial && model.revision()==61);
@@ -141,12 +228,22 @@ int registryTest(){
         auto e=model.entry(i);
         REQUIRE(e && e->available() && !e->detail.isEmpty() && !keys.contains(e->key));
         keys.insert(e->key);
-        if(e->role==Role::Effect){
+        const auto row=model.index(i);
+        std::unique_ptr<QMimeData> drag(model.mimeData({row}));
+        if(e->key=="native"){
+            REQUIRE(!model.flags(row).testFlag(Qt::ItemIsDragEnabled)&&!drag);
+        }else if(e->role==Role::Effect){
+            REQUIRE(!model.flags(row).testFlag(Qt::ItemIsDragEnabled)&&!drag);
             const auto* def=ayaori::devices::describeFx(e->key.toStdString());
-            REQUIRE(def && def->latencyFrames==0);
+            REQUIRE(def && def->latencyFrames==(e->key=="neptunia"?1152:0));
             ++fx;
-        }else if(e->role==Role::Instrument)++instruments;
+        }else if(e->role==Role::Instrument){
+            ++instruments;
+            REQUIRE(model.flags(row).testFlag(Qt::ItemIsDragEnabled)&&drag);
+            REQUIRE(!drag->hasUrls()&&drag->data("application/x-ayaori-catalog")==e->key.toUtf8());
+        }
     }
+    REQUIRE(keys.contains("midi-out") && keys.contains("neptunia"));
     REQUIRE(fx==int(ayaori::devices::FxCatalog.size()) && instruments>=2 && keys.contains("factory"));
     return 0;
 }
@@ -156,6 +253,7 @@ int main(int argc,char** argv){
     if(test=="paths")return foldersTest();
     if(test=="storage")return persistenceTest();
     if(test=="discover")return discoveryTest();
+    if(test=="vst3")return vstCatalogTest();
     if(test=="async")return asyncTest();
     if(test=="registry")return registryTest();
     return 2;

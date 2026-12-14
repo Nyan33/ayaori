@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "browser.hpp"
+#include "channels.hpp"
 #include "catalog_view.hpp"
 #include <QStackedWidget>
 #include <QTabBar>
 #include "window.hpp"
 #include <QFileDialog>
+#include <QEvent>
 #include <QDrag>
 #include <QMimeData>
 #include <QSettings>
@@ -61,6 +63,17 @@ public:
             && QSortFilterProxyModel::filterAcceptsRow(row,parent);
     }
 };
+class Locations final : public QComboBox {
+    Browser& panel;
+public:
+    explicit Locations(Browser& browser):panel(browser){}
+    bool event(QEvent* e) override {
+        // Count only on demand. A large sample directory can arrive in
+        // hundreds of batches and should not be recounted after each one.
+        if(e->type()==QEvent::ToolTip)panel.updateCount();
+        return QComboBox::event(e);
+    }
+};
 class FileView final : public QTreeView {
     Browser& b;
 public:
@@ -85,7 +98,7 @@ public:
         auto r=o.rect;bool selected=o.state&QStyle::State_Selected;
         bool folder=panel.fs->isDir(panel.filtered->mapToSource(index));
         auto name=index.data().toString();bool song=name.endsWith(".ayaori",Qt::CaseInsensitive);
-        if(selected){p.fillRect(r,QColor("#42372b"));p.fillRect(r.left(),r.y(),2,r.height(),amber);}
+        if(selected){p.fillRect(r,floorInk);p.fillRect(r,QColor(amber.red(),amber.green(),amber.blue(),35));p.fillRect(r.left(),r.y(),2,r.height(),amber);}
         else if(o.state&QStyle::State_MouseOver)p.fillRect(r,slab);
         auto c=selected?amber:folder?dim:song?violet:low;
         int x=r.x()+11,y=r.center().y()+1;
@@ -124,14 +137,10 @@ void Browser::applyDensity(){
 }
 Browser::Browser(Window& owner,const QString& path):w(owner) {
     setObjectName("browser");setAccessibleName("Files and plug-ins");setMinimumWidth(192);setMaximumWidth(440);
-    setStyleSheet("#browser{background:#1f2227;}");
     auto outer=column(this);
     auto tabs=new QTabBar;
     tabs->setObjectName("browserPages");tabs->setAccessibleName("Browse library");
     tabs->setDrawBase(false);tabs->setFixedHeight(32);tabs->setExpanding(true);
-    tabs->setStyleSheet("QTabBar::tab{color:#aab1bb;background:#191c20;padding:7px 8px;border-bottom:2px solid #191c20;}"
-                        "QTabBar::tab:selected{color:#eef0f3;border-color:#ffb85a;background:#1f2227;}"
-                        "QTabBar::tab:hover{color:#ffcb88;}");
     tabs->addTab("Files");tabs->addTab("Plug-ins");outer->addWidget(tabs);
     auto stack=new QStackedWidget;outer->addWidget(stack,1);
     auto files=new QWidget;stack->addWidget(files);
@@ -164,7 +173,7 @@ Browser::Browser(Window& owner,const QString& path):w(owner) {
     search->setPlaceholderText("Search this folder");search->setClearButtonEnabled(true);
     f->addWidget(search);
     auto places=row(bar(box,40),4);
-    locations=new QComboBox;locations->setAccessibleName("Location and favorites");locations->setObjectName("places");
+    locations=new Locations(*this);locations->setAccessibleName("Location and favorites");locations->setObjectName("places");
     locations->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);places->addWidget(locations,1);
     favorite=button(places,G::Star,"Pin or unpin this folder",[this]{setFavorite();},30);
     favorite->setCheckable(true);
@@ -183,8 +192,6 @@ Browser::Browser(Window& owner,const QString& path):w(owner) {
     for(int col=1;col<4;++col)view->setColumnHidden(col,true);
     view->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     box->addWidget(view,1);
-    count=label(box,"",low,11);count->setFixedHeight(25);count->setIndent(11);
-    count->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
     audition=new QWidget;
     auto preview=column(audition,10,5);
     auto title=row(bar(preview,32));
@@ -199,7 +206,7 @@ Browser::Browser(Window& owner,const QString& path):w(owner) {
     listen=button(bottom,G::Play,"Preview / stop",[this]{play();},30);
     listen->setObjectName("preview");
     info=label(bottom,"",dim,11,false,true);info->setWordWrap(true);bottom->addStretch();
-    assign=button(bottom,G::Add,"Load sample into selected track • Double-click WAV",[this]{attach(w.track);},28);
+    assign=button(bottom,G::Add,"Add sample on a new track • Double-click WAV",[this]{addSample();},28);
     assign->setObjectName("assignSample");
     audition->hide();box->addWidget(audition);
     connect(view->selectionModel(),&QItemSelectionModel::currentChanged,this,
@@ -210,12 +217,9 @@ Browser::Browser(Window& owner,const QString& path):w(owner) {
     });
     refresh->start();
     connect(search,&QLineEdit::textChanged,this,[this](const QString& q){
-        filtered->setFilterFixedString(q.trimmed());updateCount();
+        filtered->setFilterFixedString(q.trimmed());
     });
     connect(view,&QTreeView::activated,this,[this](const QModelIndex& idx){activate(idx);});
-    connect(filtered,&QAbstractItemModel::rowsInserted,this,[this]{updateCount();});
-    connect(filtered,&QAbstractItemModel::rowsRemoved,this,[this]{updateCount();});
-    connect(fs,&QFileSystemModel::directoryLoaded,this,[this](const QString& dir){if(current==dir)updateCount();});
     if(!w.settingsPath.isEmpty()){
         QSettings local(w.settingsPath+".browser",QSettings::IniFormat);
         stars=local.value("places").toStringList().mid(0,24);
@@ -229,8 +233,9 @@ void Browser::updateCount(){
         if(fs->isDir(filtered->mapToSource(index)))continue;
         if(index.data().toString().endsWith(".wav",Qt::CaseInsensitive))++samples;else ++projects;
     }
-    count->setText(samples+projects?QString("WAV   %1      •      Projects   %2").arg(samples).arg(projects):
-        search->text().isEmpty()?"No WAV or project files here":"No matching files here");
+    const auto summary=samples+projects?QString("WAV: %1   ·   Projects: %2").arg(samples).arg(projects):
+        search->text().isEmpty()?QString("No WAV or project files here"):QString("No matching files here");
+    locations->setToolTip(QDir::toNativeSeparators(current).toHtmlEscaped()+"\n"+summary);
 }
 void Browser::setFavorite(){
     if(stars.contains(current))stars.removeAll(current);
@@ -245,7 +250,7 @@ void Browser::refreshLocations(){
     auto add=[&](QString dir){
         QString name=QFileInfo(dir).fileName();
         locations->addItem(name.isEmpty()?QDir::toNativeSeparators(dir):name,dir);
-        locations->setItemData(locations->count()-1,QDir::toNativeSeparators(dir),Qt::ToolTipRole);
+        locations->setItemData(locations->count()-1,QDir::toNativeSeparators(dir).toHtmlEscaped(),Qt::ToolTipRole);
     };
     add(current);
     for(auto& dir:stars)if(dir!=current)add(dir);
@@ -254,7 +259,7 @@ void Browser::refreshLocations(){
         auto dir=QStandardPaths::writableLocation(type);
         if(QFileInfo(dir).isDir()&&locations->findData(dir)<0)add(dir);
     }
-    locations->setToolTip(QDir::toNativeSeparators(current));
+    locations->setToolTip(QDir::toNativeSeparators(current).toHtmlEscaped());
     favorite->setChecked(stars.contains(current));
     back->setEnabled(!recent.isEmpty());up->setEnabled(!QDir(current).isRoot());
 }
@@ -271,7 +276,7 @@ void Browser::browse(QString path,bool remember) {
     choose({});search->clear();view->clearSelection();current=info.absoluteFilePath();
     auto idx=fs->setRootPath(current);
     view->setRootIndex(filtered->mapFromSource(idx));
-    refreshLocations();updateCount();
+    refreshLocations();
 }
 QString Browser::fileAt(const QModelIndex& idx)const{return fs->filePath(filtered->mapToSource(idx));}
 void Browser::hideEvent(QHideEvent*){w.sound.stopPreview();}
@@ -317,25 +322,32 @@ void Browser::choose(const QModelIndex& idx){
     }));
 }
 void Browser::attach(int track){
-    if(!sample || track<0 || track>=3)return;
+    if(!sample || track<0 || track>=devices::Master)return;
     // The Studio sampler uses the same per-note position curve as Kinu
     // and SF2. Let History validate the edit instead of rejecting slides.
     ++w.libraryTicket[track];
     w.sound.stopPreview();
-    constexpr int roots[]={36,41,60};
-    w.edit([&]{
-        w.song.tracks[track].sample={sample,roots[track]};
-        w.song.rack.instruments[track].enabled=false;
-    });
+    const int root=sampleRoot(w.song.tracks[track],track);
+    const auto before=w.song;
+    w.song.tracks[track].sample={sample,root};
+    w.song.tracks[track].external={};w.song.tracks[track].ay={};
+    auto& prior=w.song.rack.instruments[track];
+    if(prior.midiPort)prior={};
+    prior.enabled=false;
+    w.activateTrack(track,QFileInfo(selection).completeBaseName());
+    if(w.song!=before&&!w.commit(before))return;
     w.select(track,w.slot);
-    w.status->setText(QFileInfo(selection).fileName()+"  →  "+trackName[track]+
-        "     •     Root "+noteName(roots[track])+"     •     Project menu: change root or restore instrument");
+}
+void Browser::addSample(){
+    const int target=w.freeTrack();
+    if(target<0)w.status->setText("All 16 tracks are in use. Drop the sample onto a track to replace its source.");
+    else attach(target);
 }
 void Browser::activate(QModelIndex idx){
     if(!idx.isValid())return;
     auto path=fileAt(idx);
     if(fs->isDir(filtered->mapToSource(idx)))browse(path);
     else if(path.endsWith(".ayaori",Qt::CaseInsensitive))w.openFile(path);
-    else if(path==selection && sample)attach(w.track);
+    else if(path==selection && sample)addSample();
 }
 }

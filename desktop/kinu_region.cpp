@@ -87,7 +87,7 @@ void KinuRegion::moveTo(int pixel){
 void KinuRegion::mousePressEvent(QMouseEvent* e){
     if(e->button()!=Qt::LeftButton)return;
     drag=markerAt(e->pos());
-    if(drag>=0){before=current;begin();e->accept();}
+    if(drag>=0){setCursor(Qt::SizeHorCursor);before=current;begin();e->accept();}
 }
 void KinuRegion::mouseMoveEvent(QMouseEvent* e){
     if(drag>=0){moveTo(e->pos().x());return;}
@@ -95,17 +95,37 @@ void KinuRegion::mouseMoveEvent(QMouseEvent* e){
 }
 void KinuRegion::mouseReleaseEvent(QMouseEvent* e){
     if(drag<0||e->button()!=Qt::LeftButton)return;
-    moveTo(e->pos().x());drag=-1;before={};finish(true);
+    moveTo(e->pos().x());drag=-1;before={};
+    if(!rect().contains(e->pos()) || markerAt(e->pos())<0)unsetCursor();
+    finish(true);
 }
 bool KinuRegion::cancelDrag(){
     if(drag<0)return false;
-    drag=-1;current=before;before={};finish(false);return true;
+    drag=-1;unsetCursor();current=before;before={};finish(false);return true;
 }
 void KinuRegion::keyPressEvent(QKeyEvent* e){
     if(e->key()==Qt::Key_Escape&&cancelDrag()){e->accept();return;}
     QWidget::keyPressEvent(e);
 }
-void KinuRegion::hideEvent(QHideEvent* e){cancelDrag();QWidget::hideEvent(e);}
+bool KinuRegion::event(QEvent* e){
+    const auto kind=e->type();
+    if(kind==QEvent::FocusOut || kind==QEvent::WindowDeactivate || kind==QEvent::Hide ||
+       kind==QEvent::TouchCancel || kind==QEvent::UngrabMouse){
+        cancelDrag();unsetCursor();
+    }else if(drag<0){
+        if(kind==QEvent::Leave)unsetCursor();
+        if(kind==QEvent::Enter)
+            setCursor(markerAt(static_cast<QEnterEvent*>(e)->position().toPoint())<0
+                      ?Qt::ArrowCursor:Qt::SizeHorCursor);
+#if QT_VERSION >= QT_VERSION_CHECK(6,6,0)
+        if(kind==QEvent::DevicePixelRatioChange){
+            if(underMouse() && markerAt(mapFromGlobal(QCursor::pos()))>=0)setCursor(Qt::SizeHorCursor);
+            else unsetCursor();
+        }
+#endif
+    }
+    return QWidget::event(e);
+}
 void KinuRegion::updatePeaks(){
     int n=plot().width();
     if(!current.audio||n<=0)return;

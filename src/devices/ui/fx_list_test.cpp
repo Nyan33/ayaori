@@ -196,7 +196,7 @@ int main(int argc,char** argv) {
     for (int i=12;i<16;++i) {click(control(rack,"addFx")); action("add_comp");}
     CHECK(fx.count==16 && !rack.findChild<QWidget*>("addFx")->isEnabled());
     rack.selectBus(Master); pump();
-    click(control(rack,"addFx")); action("add_limiter");
+    click(control(rack,"nextInsert")); action("add_limiter");
     CHECK(h.song.rack.bus[Master].count==4 && fx.count==16);
     // A blank project must expose the same real catalog on Master, with
     // no stale inspector after deleting or undoing its last instance.
@@ -205,7 +205,9 @@ int main(int argc,char** argv) {
     rack.setSession(&h,[&]{++edits;});
     rack.resize(480,480); pump();
     CHECK(rack.selectedPage()==Page::Empty);
-    click(control(rack,"empty_comp"));
+    CHECK(control(rack,"nextInsert")->accessibleName().endsWith("01"));
+    click(control(rack,"nextInsert")); action("add_comp");
+    CHECK(control(rack,"nextInsert")->accessibleName().endsWith("02"));
     CHECK(rack.selectedPage()==Page::Dynamics && rack.selectedInsert()==1);
     auto& main=h.song.rack.bus[Master];
     click(list,point(1,InsertList::Name));
@@ -232,7 +234,7 @@ int main(int argc,char** argv) {
         action("add_"+QString::fromUtf8(info.key.data(),qsizetype(info.key.size())));
         CHECK(rack.selectedPage()==Page(int(info.type)));
     }
-    CHECK(h.song.rack.bus[0].count==6 && main.count==0);
+    CHECK(h.song.rack.bus[0].count==int(FxCatalog.size()) && main.count==0);
     std::cout << "Empty Master, keyboard, implicit focus, undo last slot, 480px all catalog editors verified" << std::endl;
     std::cout << "UI: duplicate, numeric Mix, replace, insert before, move down, delete, undo, "
                  "capacity and independent Master add verified" << std::endl;

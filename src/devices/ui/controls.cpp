@@ -2,6 +2,7 @@
 #include "controls.hpp"
 #include <QDoubleSpinBox>
 #include <QFocusEvent>
+#include <QGuiApplication>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainterPath>
@@ -12,6 +13,14 @@
 
 namespace ayaori::devices::ui {
 
+QColor rackAccent() {
+    const auto colors=QGuiApplication::palette();
+    return colors.window().color().lightness()<120 ? colors.highlight().color() : amber;
+}
+QColor rackBase() {
+    const auto colors=QGuiApplication::palette();
+    return colors.window().color().lightness()<120 ? colors.base().color() : QColor("#20242a");
+}
 QFont type(int px, QFont::Weight weight, bool mono) {
     QFont f;
     if (mono) f.setFamilies({"Cascadia Mono","Consolas","DejaVu Sans Mono","monospace"});
@@ -44,7 +53,7 @@ void well(QPainter& p, QRectF bounds) {
 void focusOutline(QPainter& p, QWidget* widget) {
     if (!widget->hasFocus() || !widget->window()->testAttribute(Qt::WA_KeyboardFocusChange)) return;
     p.setBrush(Qt::NoBrush);
-    p.setPen(QPen(amber,1,Qt::DashLine));
+    p.setPen(QPen(rackAccent(),1,Qt::DashLine));
     p.drawRoundedRect(widget->rect().adjusted(2,2,-3,-3),2,2);
 }
 double db(double amplitude) { return 20*std::log10(std::max(.000001,amplitude)); }
@@ -59,15 +68,17 @@ Button::Button(QString title, Style kind, QWidget* parent) : QAbstractButton(par
     setText(title);
     setAccessibleName(title);
     setToolTip(title);
-    setCursor(Qt::PointingHandCursor);
+    setCursor(Qt::ArrowCursor);
     setFocusPolicy(Qt::StrongFocus);
     setAttribute(Qt::WA_Hover);
-    setSizePolicy(style == Tab || style == Key ? QSizePolicy::Expanding : QSizePolicy::Fixed,
+    setSizePolicy(style == Tab || style == Key || style == Available ? QSizePolicy::Expanding : QSizePolicy::Fixed,
                   QSizePolicy::Fixed);
     if (style == Power || style == Switch) {
         const QString file = style == Power ? "power" : "sync";
         onArt.load(":/ayaori/devices/" + file + "-on.png");
         offArt.load(":/ayaori/devices/" + file + "-off.png");
+        onDownArt.load(":/ayaori/devices/" + file + "-on-down.png");
+        offDownArt.load(":/ayaori/devices/" + file + "-off-down.png");
     }
 }
 void Button::light(bool on, bool current) {
@@ -78,32 +89,45 @@ void Button::light(bool on, bool current) {
 }
 QSize Button::sizeHint() const {
     if (style == Tab) return {68,40};
+    if (style == Available) return {220,42};
     if (style == Power) return {46,46};
     if (style == Switch) return {69,42};
     if (style == Key) return {44,36};
     return {38,38};
 }
 void Button::paintEvent(QPaintEvent*) {
+    const auto accent=rackAccent();
     QPainter p(this);
     p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
-    if (!isEnabled()) p.setOpacity(.4);
+    if (!isEnabled() && style!=Tab) p.setOpacity(.4);
     if (style == Power || style == Switch) {
-        QRect r = rect();
-        if (isDown()) r.adjust(1,1,-1,-1);
-        p.drawPixmap(r, enabledLight ? onArt : offArt);
+        // The socket stays fixed while the rendered membrane or latch travels.
+        p.drawPixmap(rect(), isDown() ? (enabledLight ? onDownArt : offDownArt)
+                                     : (enabledLight ? onArt : offArt));
+    } else if (style == Available) {
+        const auto color=isDown() || underMouse() || hasFocus() ? accent : muted;
+        p.fillRect(rect(),isDown()?recess:underMouse()?steel:rackBase());
+        p.fillRect(0,height()-1,width(),1,shadow);
+        label(p,QRect(20,0,24,height()),text(),color,12,Qt::AlignCenter,QFont::Medium,true);
+        const QPoint centre(63,height()/2);
+        p.setPen(QPen(color,1.8,Qt::SolidLine,Qt::RoundCap));
+        p.drawLine(centre-QPoint(6,0),centre+QPoint(6,0));
+        p.drawLine(centre-QPoint(0,6),centre+QPoint(0,6));
+        label(p,QRect(88,0,width()-94,height()),"Add effect…",color,14,
+              Qt::AlignVCenter|Qt::AlignLeft,QFont::DemiBold);
     } else if (style == Tab) {
         p.fillRect(rect(), selected ? panel : underMouse() ? steel : recess);
-        if (selected) p.fillRect(0,height()-2,width(),2,amber);
+        if (selected) p.fillRect(0,height()-2,width(),2,accent);
         const int px = width() < 83 ? 12 : 13;
         const int extra = type(px).pixelSize();
         const int tw = QFontMetrics(type(px,QFont::DemiBold)).horizontalAdvance(text());
-        const int dot = width() >= tw + extra + 8 ? extra : 0;
+        const int dot = isEnabled() && width() >= tw + extra + 8 ? extra : 0;
         if (dot) {
             p.setPen(Qt::NoPen);
-            p.setBrush(enabledLight ? amber : line);
+            p.setBrush(enabledLight ? accent : line);
             p.drawEllipse(QPointF(width()*.5-tw*.5-5,height()*.5),2.6,2.6);
         }
-        label(p,QRectF(rect()).translated(dot*.5,0),text(),selected ? amber : muted,px,Qt::AlignCenter,
+        label(p,QRectF(rect()).translated(dot*.5,0),text(),selected ? accent : muted,px,Qt::AlignCenter,
               selected ? QFont::DemiBold : QFont::Medium);
     } else {
         const QRectF box = QRectF(rect()).adjusted(1.5,1.5,-1.5,-1.5);
@@ -115,10 +139,10 @@ void Button::paintEvent(QPaintEvent*) {
             p.setPen(shadow);
             p.drawRoundedRect(box,3,3);
             p.setBrush(Qt::NoBrush);
-            p.setPen(selected ? amber : QColor("#4e555e"));
+            p.setPen(selected ? accent : QColor("#4e555e"));
             p.drawLine(box.topLeft()+QPointF(3,1),box.topRight()+QPointF(-3,1));
         }
-        const QColor c = selected ? amber : enabledLight ? teal : ui::text;
+        const QColor c = selected ? accent : enabledLight ? teal : ui::text;
         if (style == Key) label(p,box,text(),c,13,Qt::AlignCenter,QFont::Medium);
         else {
             p.translate(width()*.5,height()*.5+(isDown()?1:0));
@@ -166,6 +190,7 @@ int Dial::raw(double k) const {
 }
 
 void Dial::paintEvent(QPaintEvent*) {
+    const auto accent=rackAccent();
     QPainter p(this);
     p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
     if (!isEnabled()) p.setOpacity(.37);
@@ -180,7 +205,7 @@ void Dial::paintEvent(QPaintEvent*) {
     const int ticks = d > 72 ? 24 : 12;
     for (int i=0; i<=ticks; ++i) {
         const double k = double(i)/ticks;
-        p.setPen(QPen(k <= t && isEnabled() ? amber : QColor("#77818c"),
+        p.setPen(QPen(k <= t && isEnabled() ? accent : QColor("#77818c"),
                       i%(ticks/6)==0 ? 1.65 : 1.0,Qt::SolidLine,Qt::RoundCap));
         p.drawLine(ringPoint(k,d*.478),ringPoint(k,d*.478 + (i%(ticks/6)==0 ? 4.5 : 2)));
     }
@@ -195,7 +220,7 @@ void Dial::paintEvent(QPaintEvent*) {
     const double w = std::min<double>(width()-6,std::max(64,d+4));
     QRectF box(center.x()-.5*w,center.y()+.5*d+1,w,21);
     well(p,box);
-    label(p,box,valueText,hot ? amber : text,width() < 103 ? 11 : 12,Qt::AlignCenter,QFont::Medium,true);
+    label(p,box,valueText,hot ? accent : text,width() < 103 ? 11 : 12,Qt::AlignCenter,QFont::Medium,true);
     focusOutline(p,this);
 }
 

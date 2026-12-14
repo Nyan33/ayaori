@@ -13,8 +13,8 @@ void KinuPlayer::prepare(const Plan& plan,int track){
     signal.prepare(patch,rate);
     const double level=.50*std::pow(10.,inst.levelDb10/200.);
     std::vector<Voice> notes;
-    for(const auto& n:plan.tones){
-        if(n.track!=track||n.level<=0)continue;
+    for(const auto& n:plan.voices(track,0,plan.frames)){
+        if(n.level<=0)continue;
         int end=n.end+signal.releaseFrames();
         notes.push_back({n.first,n.end,end,end,n.radians/(2*std::numbers::pi),n.level*level,n.glide,n.velocity/127.,n.pitch/127.});
         for(int i=0;i<KinuMacros;++i){
@@ -22,9 +22,7 @@ void KinuPlayer::prepare(const Plan& plan,int track){
             auto& initial=notes.back().onset[i];
             initial=patch.macro[i];
             if(lane.empty())continue;
-            auto at=std::upper_bound(lane.begin(),lane.end(),n.first,
-                [](int first,const ControlTick& tick){return first<tick.first;})-1;
-            initial=at->value+at->slope*(n.first-at->first);
+            initial=ControlCursor(lane,plan.clock).at(n.first);
         }
     }
     std::stable_sort(notes.begin(),notes.end(),[](auto& a,auto& b){return a.first<b.first;});
@@ -44,23 +42,18 @@ void KinuPlayer::prepare(const Plan& plan,int track){
         }
     }
 }
-void KinuPlayer::mix(const Voice& v,const GainMap& gains,const KinuControls& lanes,int pos,int count,float* out) const noexcept {
+void KinuPlayer::mix(const Voice& v,const GainMap& gains,const KinuControls& lanes,const ClockMap& clock,int pos,int count,float* out) const noexcept {
     const auto first=std::max(pos,v.first),last=std::min(pos+count,v.end);
     if(first>=last)return;
-    auto volume=gains.empty()?nullptr:&*(std::upper_bound(gains.begin(),gains.end(),first,
-                                  [](int frame,const auto& tick){return frame<tick.first;})-1);
+    GainCursor volume(gains,clock);
     const int gate=v.off-v.first;
     KinuFrame controls(patch);
     controls.velocity=v.velocity;controls.key=v.key;controls.onset=v.onset;
     double* fields[]={&controls.morphA,&controls.morphB,&controls.blend,&controls.cutoff,
                       &controls.macro[0],&controls.macro[1],&controls.macro[2],&controls.macro[3]};
     static_assert(std::size(fields)==KinuParams.size());
-    std::array<const ControlTick*,KinuParams.size()> segments{};
-    for(size_t k=0;k<lanes.size();++k)if(!lanes[k].empty()){
-        auto it=std::upper_bound(lanes[k].begin(),lanes[k].end(),first,
-            [](int frame,const auto& tick){return frame<tick.first;});
-        segments[k]=&*(it-1);
-    }
+    std::array<ControlCursor,KinuParams.size()> segments{};
+    for(size_t k=0;k<lanes.size();++k)segments[k]={lanes[k],clock};
     PitchCurve::Position cursor{};
     if(v.expression)cursor=v.expression->position(first-v.first);
     for(int i=first;i<last;++i){
@@ -72,14 +65,9 @@ void KinuPlayer::mix(const Voice& v,const GainMap& gains,const KinuControls& lan
             cursor=v.expression->position(age+1);
             hz*=cursor.phase-phase;
         }
-        if(volume){
-            if(i>=volume[1].first)++volume;
-            level*=volume->gain+(i-volume->first)*volume->slope;
-        }
-        for(size_t k=0;k<segments.size();++k)if(auto& segment=segments[k]){
-            if(i>=segment[1].first)++segment;
-            *fields[k]=segment->value+segment->slope*(i-segment->first);
-        }
+        if(volume)level*=volume.at(i);
+        for(size_t k=0;k<segments.size();++k)
+            if(segments[k])*fields[k]=segments[k].at(i);
         if(i>v.silence)level*=double(v.end-i)/(v.end-v.silence);
         auto pair=signal.at(phase*v.hz/rate,hz,age,gate,controls);
         if(v.expression)expr.apply(pair.left,pair.right);
@@ -87,11 +75,11 @@ void KinuPlayer::mix(const Voice& v,const GainMap& gains,const KinuControls& lan
         out[(i-pos)*2+1]+=float(pair.right*level);
     }
 }
-void KinuPlayer::render(const GainMap& gains,const KinuControls& automation,int first,int frames,float* out) const noexcept {
+void KinuPlayer::render(const GainMap& gains,const KinuControls& automation,const ClockMap& clock,int first,int frames,float* out) const noexcept {
     std::fill_n(out,size_t(frames)*2,0.f);
     for(const auto& lane:lanes){
         auto it=std::lower_bound(lane.begin(),lane.end(),first,[](auto& v,int f){return v.end<=f;});
-        while(it!=lane.end()&&it->first<first+frames)mix(*it++,gains,automation,first,frames,out);
+        while(it!=lane.end()&&it->first<first+frames)mix(*it++,gains,automation,clock,first,frames,out);
     }
 }
 } // namespace ayaori::devices

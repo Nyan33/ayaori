@@ -9,8 +9,10 @@ import bpy
 from mathutils import Vector
 
 OUT = Path(__file__).resolve().parent
-MODE = sys.argv[sys.argv.index("--") + 1] if "--" in sys.argv else "all"
-if MODE not in ("all", "hero", "check", "atlas", "model"):
+# The device rack imports this lighting rig via runpy. Its own output
+# directory is not an encoder command, and importing must never write files.
+MODE = (sys.argv[sys.argv.index("--") + 1] if "--" in sys.argv else "all") if __name__ == "__main__" else None
+if MODE not in (None, "all", "hero", "check", "atlas", "model"):
     raise ValueError("Choose all, hero, check, model or atlas")
 bpy.ops.wm.read_factory_settings(use_empty=True)
 sc = bpy.context.scene

@@ -2,15 +2,17 @@
 
 ## First sound
 
-Open **Examples/Kinu-Hybrid.ayaori** from the Windows test folder, press
-Play and open **F9 → Lead → Instrument → Edit Kinu**. The project already
-contains both oscillator recordings. For a table-only example use
-**Examples/Kinu-Studio.ayaori**. To start from an empty track:
+Studio starts with an empty playlist. Press **Ctrl+Shift+T** or click
+**+** to add an instrument track. No notes or tracks are created just
+by opening the picker. Choose Drums, Bass, Lead, Kinu, a SoundFont, a
+short WAV or a compatible VST3. Select **Kinu** for this walkthrough:
 
-1. Select the track in the arrangement, press **Ctrl+B** if the browser is
-   hidden and select **Plug-ins**. Search for **Kinu**, then press Enter.
-   The orange button names the destination. In the mixer (**F9**) use
-   the channel name, then **Instrument → + Instrument**.
+1. Type `Kinu` and press **Enter**. To replace a sound on an *existing*
+   track, select the track and use **Plug-ins** in the left browser
+   (**Ctrl+B** toggles the browser). Click the named **Replace** button,
+   not **Enter**. **F9** opens the mixer, where **Instrument** edits that channel.
+   To hear a completed example instead, use **File → Open** and choose
+   **Examples/Kinu-Hybrid.ayaori** or **Examples/Kinu-Studio.ayaori**.
 2. Choose a preset with the arrows or pull-down. Try *Copper bass* and
    *Paper bells* on different tracks. Click or slide across the keyboard
    to preview a note. With the keys focused, use ←/→ and Space.
@@ -21,14 +23,30 @@ contains both oscillator recordings. For a table-only example use
    Dragging is a single edit; right-click for a number, Ctrl for fine
    adjustment and Alt to reset a dial. Undo and Redo follow the song.
 4. Choose **Morph A**, **Morph B**, **Blend**, **Cutoff** or a macro in the top
-   automation selector, then click the curve icon. Enter key points in
-   **F8**. An automated parameter belongs to its clip; its manual control
+   automation selector, then click the curve icon. The automation clip
+   appears on the playlist. Double-click it to fine-tune its points.
+   An automated parameter belongs to its clip; its manual control
    stays disabled. Return via **F9 → Instrument → Edit Kinu**. Use **−**
    on the chosen parameter to remove its clip. Bypassing Kinu keeps its
    patch and automation. Remove those clips before replacing the synth.
 5. Save a copy and reopen it in this build. **File → Export audio or MIDI**
    renders a stereo WAV using the same instrument and inserts. MIDI exports
    note information, not the synth sound or the patch.
+
+## Save a reusable Kinu sound
+
+In **Edit Kinu**, the save icon writes a new `.kinu` sound with its
+audio. The default is `Ayaori.data/Plugins/org.ayaori.kinu/Presets/` next
+to the Studio executable, not your song or current working directory.
+Check **Save in**, enter a name and click **Save new**. Existing sounds
+are never replaced. On C: or a read-only installation, choose **Choose
+another data folder** and select a writable local folder on another
+drive. This choice lasts for this editor session only.
+
+The folder icon opens both new and older `.kinu` files in place. Opening
+a sound does not copy it or change the save destination. For a portable
+installation, move `Ayaori.data` with Studio. **File → Save** still saves
+the song itself, including its current instrument state.
 
 ## Turn a WAV into an instrument
 
@@ -59,8 +77,8 @@ On **Matrix**, set the first row to **Macro 1 → Start A**, depth +50%.
 Turn the first macro and play a fresh note. Start is sampled at note-on,
 so holding one key does not scrub the audio. Assign **Macro 1 → Pan B**
 in another row to hear an immediate change as well. Choose **Macro 1**
-in the automation selector, click the curve icon and draw points in
-**F8**. An automated macro reads the clip instead of its manual dial.
+in the automation selector, click the curve icon and double-click the
+new clip in the playlist. The macro reads the clip instead of its dial.
 
 Eight rows can map four macros, LFO, Amplitude, Velocity and Key. Depth
 is signed. Start accepts only macro, velocity and key. Destinations
@@ -87,33 +105,84 @@ This is a built-in instrument, not an external plug-in host.
 
 ## Find sounds on disk
 
-Use **Edit → Preferences → Library** (**Ctrl+,**) or the gear next to the
-search filter. Select **Plug-in folders** or **Sample folders**. Use
-**Browse…** or paste an absolute path and press **Add**. Choose **Apply
-and rescan**. Remove only forgets that folder; it never deletes files.
-Cancel discards edits. The circular arrow in the browser repeats discovery.
+Open **Options → Plug-in folders** or **Options → Sample folders**, or click the gear in the picker.
+Choose **Plug-ins** or **Samples**, press **Add folder…**, or paste an
+absolute directory path and press **Add**. Choose **Apply and rescan**.
+The circular arrow in the browser repeats discovery. **Remove** forgets
+a folder without deleting any files. **Cancel** discards your edits.
 
-- **Files** is the file tree with WAV preview and your sample locations.
-  **Plug-ins** combines built-ins, discovered sounds and inventory.
-  Search terms match name, category and details, ignoring case. Press ↓
-  from search or ↑ from the first row to switch focus. Confirm a selection
-  with Enter, double-click or the action button.
-- **Add FX** uses this same list and appends an independent effect. Each
-  mixer bus accepts up to 16. The slot menu also supports Insert and Replace.
-  The Master can receive effects, not instruments.
+- **Files** provides a tree, WAV preview and your sample locations.
+  **Plug-ins** uses the same searchable list as the pickers. Search
+  matches the name, category and details, ignoring case. Press ↓ from
+  search and ↑ from the first row to go back. In the sidebar **Enter**,
+  **Ctrl+Enter**, double-click and **Add track** all create a new instrument
+  track for a selected sound. They never replace a track just because it
+  is selected in the arrangement. Use **Replace · [track name]** explicitly
+  or drop onto the intended track and confirm. In **Files**, double-click
+  a decoded WAV or press **+** to add it on a new sampler track. Right-click
+  the empty pattern for **Place WAV at original pitch**. To control a vocal
+  from a second track, see [MIDI Out and Neptunia](NEPTUNIA.md).
+- In a picker opened from a specific channel or FX slot, **Enter** uses
+  that named destination. Check the destination before confirming. Space
+  and Delete edit search text; Enter while scanning or without a selected
+  result does not load a sound.
 - Load an SF2 bank, the built-in **Thread Studies** bank, or a supported
   short WAV. SF2 is indexed in either source type, WAV only in sample
-  folders. Decoding takes place only after explicit selection or file
-  preview. A failed load does not replace your sound. **Track source**
-  restores the track’s native generator. Undo can reverse these edits.
-- **Unavailable** shows unsupported formats and inventory. Hover for the
-  explanation. VST3, CLAP, LV2, AU, VST, AAX and DLL entries are detected
-  by name, not validated or launched during scanning. In a
-  [worker-enabled build](../experiments/vst3-host/README.md), use the
-  explicit VST3 attach command to load a trusted local module.
-  AYPLUG package names and roles may
-  be read from a bounded descriptor, never by running its code. A listed
-  file is neither authorized nor guaranteed to work.
+  folders. Decoding starts only after selection or explicit file preview.
+  A failed load does not replace your sound. In the mixer instrument
+  picker, **Track source** restores that channel’s default generator. Undo reverses a sound change.
+- **Add FX** appends an independent effect. Each audio mixer bus, including
+  Master, accepts up to 16 native inserts. Insert and Replace operate
+  within that chain. Click a filled slot’s name (or press **Enter** on it)
+  to open or focus its own editor. Other instances can stay open. Drag
+  the name to reorder; power and Mix work without opening a window.
+  The external VST3 slot described below is separate: its host controls
+  do not open a vendor GUI.
+
+### Load a VST3
+
+1. **Preferences → Plug-ins → Scan standard VST3 folders** includes the
+   usual user and system locations; hover over it to see the paths. Add
+   a custom location if needed. Choose the containing folder, not a DLL
+   inside the bundle.
+2. Choose **+** for a new track, **Replace instrument** on a track header,
+   or **Add FX** on a mixer channel. The
+   **VST3** button limits the results to that format without replacing
+   the category filter. Check the name and destination, then press
+   **Enter**. A legacy bundle with no role metadata is checked as an
+   instrument or effect according to the picker. In the sidebar, select
+   **Effects** before loading such an insert.
+3. Review the local path in the confirmation. Only load a plug-in you
+   trust. A [separate worker](../experiments/vst3-host/README.md) runs
+   native code; it is **not a sandbox**. Cancelling leaves the project
+   untouched. A new instrument track is committed only after the worker
+   binds and renders it.
+4. Approval is local to this session. On a new launch, select the track
+   and use **Relink VST3 instrument** or **Relink VST3 effect** in the
+   left **Plug-ins** browser. **Project → VST3 → Attach / relink** also works.
+   Confirm the same plug-in to recover its saved state. Selecting a
+   different sound through the normal picker replaces the patch instead.
+
+The current worker supports plain MIDI notes, arrangements up to 30 seconds
+and one stereo VST3 insert per instrument track, before its native chain.
+There is no master VST3 slot. Use the mixer's **VST3** menu for Mix and
+Bypass. A non-worker build can show installed plug-ins but not load them.
+
+**Unavailable** lists incompatible or inventory-only entries. Hover over
+a row for the reason. Scans examine VST3 bundle headers and bounded class
+metadata without executing plug-in code. CLAP, LV2, AU, VST, AAX and DLL
+entries are inventory only. Compatible [ABI 2 MIDI instruments](AYPLUG.md)
+use a bounded descriptor, a separate local trust decision and optional
+editor approval. A listed plug-in is not guaranteed to work.
+
+### Other preferences
+
+**Audio** selects the stereo output, requested buffer and note preview.
+The playback engine runs at 48 kHz; the duration shown is a buffer request,
+not measured device latency. **Editing** sets new-project tempo, snap,
+velocity, ghost notes and touch sizing. **Theme** previews Graphite,
+Midnight or Olive with a separate accent. **Cancel** restores the prior
+colors. **Reset page** resets only the page currently open.
 
 Folders are local preferences, not song data. The scanner follows
 subfolders, skipping linked children, junctions and package contents.

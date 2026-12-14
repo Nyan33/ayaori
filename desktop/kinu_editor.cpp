@@ -7,7 +7,7 @@
 #include "src/devices/codec.hpp"
 #include <QFileDialog>
 #include <QFutureWatcher>
-#include <QSaveFile>
+#include "../portable/dialog.hpp"
 #include <QStandardItemModel>
 #include <QStackedWidget>
 #include <QTabBar>
@@ -217,7 +217,8 @@ class KinuEditor final : public QDialog {
     KinuFxPanel* fx=nullptr;
     QLabel* notice=nullptr;
     QTimer clearNotice;
-    QString patchDir;
+    ayaori::portable::Location patchHome=ayaori::portable::Location::builtin(
+        pathOf(QCoreApplication::applicationDirPath()),"org.ayaori.kinu");
     void message(const QString& words,bool error=false){
         notice->setStyleSheet(error?"color:#f98680":"color:#aab1bb");
         notice->setText(QFontMetrics(notice->font()).elidedText(words,Qt::ElideMiddle,
@@ -279,41 +280,36 @@ class KinuEditor final : public QDialog {
     }
     void patchFile(bool save){
         if(!source().kinu||editing)return;
-        QFileDialog dialog(this,save?"Save Kinu sound":"Load Kinu sound",
-                           patchDir.isEmpty()?w.browser->current:patchDir,"Kinu patch (*.kinu)");
-        if(w.testing)dialog.setOption(QFileDialog::DontUseNativeDialog);
-        dialog.setObjectName("kinuFile");
-        dialog.setFileMode(save?QFileDialog::AnyFile:QFileDialog::ExistingFile);
-        dialog.setAcceptMode(save?QFileDialog::AcceptSave:QFileDialog::AcceptOpen);
-        dialog.setDefaultSuffix("kinu");
-        if(dialog.exec()!=QDialog::Accepted||dialog.selectedFiles().isEmpty())return;
-        const QString path=dialog.selectedFiles().first();
-        const QFileInfo f(path);
-        if(f.suffix().compare("kinu",Qt::CaseInsensitive)!=0||f.isSymLink()){
-            message("Choose a .kinu file, not a link.",true);return;
-        }
         try {
-            auto open=[&]{
-                QFile file(path);
-                if(!f.isFile()||f.size()<=0||f.size()>qint64(devices::MaxPatchBytes)||!file.open(QIODevice::ReadOnly))
-                    throw std::runtime_error("Bad patch");
-                const auto bytes=file.read(qint64(devices::MaxPatchBytes)+1);
-                if(bytes.size()!=f.size())throw std::runtime_error("Incomplete patch");
-                return devices::decodePatch({bytes.constData(),size_t(bytes.size())});
-            };
             if(save){
-                if(f.exists())(void)open(); // Never overwrite unknown or newer formats.
                 auto blob=devices::encodePatch(source());
-                QSaveFile file(path);
-                if(!file.open(QIODevice::WriteOnly)||file.write(blob.data(),qint64(blob.size()))!=qint64(blob.size())||
-                   !file.commit())throw std::runtime_error("Could not save");
-            }else{
-                auto loaded=open();
-                ++layers[0].ticket;++layers[1].ticket;
-                w.edit([&]{source()=std::move(loaded);});
+                const auto path=ayaori::portable::saveDialog(this,patchHome,"Save Kinu sound","kinu",
+                    {reinterpret_cast<const unsigned char*>(blob.data()),blob.size()});
+                if(!path.isEmpty())message("Saved  "+path);
+                return;
             }
-            patchDir=f.absolutePath();message((save?"Saved  ":"Loaded  ")+f.fileName());
-        }catch(...){message(save?"Could not save. Check the destination or try a new name.":"Cannot open this Kinu patch.",true);}
+            QFileDialog dialog(this,"Load Kinu sound",ayaori::portable::initialFolder(patchHome),
+                               "Kinu patch (*.kinu)");
+            if(w.testing)dialog.setOption(QFileDialog::DontUseNativeDialog);
+            dialog.setObjectName("kinuFile");
+            dialog.setFileMode(QFileDialog::ExistingFile);
+            dialog.setAcceptMode(QFileDialog::AcceptOpen);
+            if(dialog.exec()!=QDialog::Accepted||dialog.selectedFiles().isEmpty())return;
+            const auto path=dialog.selectedFiles().first();
+            const QFileInfo f(path);
+            if(f.suffix().compare("kinu",Qt::CaseInsensitive)!=0||f.isSymLink()){
+                message("Choose a .kinu file, not a link.",true);return;
+            }
+            QFile file(path);
+            if(!f.isFile()||f.size()<=0||f.size()>qint64(devices::MaxPatchBytes)||!file.open(QIODevice::ReadOnly))
+                throw std::runtime_error("Bad patch");
+            const auto bytes=file.read(qint64(devices::MaxPatchBytes)+1);
+            if(bytes.size()!=f.size())throw std::runtime_error("Incomplete patch");
+            auto loaded=devices::decodePatch({bytes.constData(),size_t(bytes.size())});
+            ++layers[0].ticket;++layers[1].ticket;
+            w.edit([&]{source()=std::move(loaded);});
+            message("Loaded  "+QDir::toNativeSeparators(path));
+        }catch(...){message(save?"Could not encode this Kinu sound.":"Cannot open this Kinu patch.",true);}
     }
     void syncLayer(int n){
         auto& layer=layers[n];auto& src=patch.osc[n];
@@ -430,7 +426,7 @@ class KinuEditor final : public QDialog {
             if(!available&&parameter->currentIndex()==i)parameter->setCurrentIndex(2);
         }
         const bool active=w.song.find(target());
-        automate->setToolTip(active?"Edit automation clip":"Create automation clip");
+        automate->setToolTip(active?"Show automation clip":"Create automation clip");
         automate->setChecked(active);removeLane->setEnabled(active);
         const std::array<QString,8> names{"kinuMorphA","kinuMorphB","kinuBlend","kinuCutoff",
                                           "kinuMacro1","kinuMacro2","kinuMacro3","kinuMacro4"};
@@ -439,7 +435,7 @@ class KinuEditor final : public QDialog {
             auto* knob=findChild<QWidget*>(names[i]);
             if(i<2&&patch.osc[i].sample){knob->setEnabled(false);continue;}
             knob->setEnabled(!controlled);
-            knob->setToolTip(controlled?"Driven by a Kinu automation clip in F8":
+            knob->setToolTip(controlled?"Driven by a Kinu automation clip in the arrangement":
                              "Drag or scroll • Ctrl: fine • Alt: reset • Right-click: type");
         }
     }
@@ -511,13 +507,13 @@ class KinuEditor final : public QDialog {
 public:
     explicit KinuEditor(Window& owner,int target):QDialog(&owner),w(owner),bus(target),
             patch(*source().kinu),level(source().levelDb10){
-        setObjectName("kinuEditor");setWindowTitle("Kinu  ·  "+trackName[bus]);
+        setObjectName("kinuEditor");setWindowTitle("Kinu  ·  "+w.trackTitle(bus));
         setStyleSheet("#kinuEditor{background:#171a1e;}");
         setWindowFlag(Qt::WindowMinMaxButtonsHint);
         auto box=column(this,7,5);
         auto head=row(bar(box,47),5,7);
         label(head,"Kinu",ink,22,true);gap(head,3);
-        label(head,trackName[bus],trackColor[bus],13,true);
+        label(head,w.trackTitle(bus),trackColor[bus],13,true);
         power=button(head,G::Sound,"Enable or bypass Kinu",[this]{
             auto old=w.song;source().enabled=!source().enabled;
             if(!w.commit(old))redraw();
@@ -542,12 +538,14 @@ public:
         automate=button(head,G::Automation,"Create automation clip",[this]{
             const auto param=this->target();
             hide();w.automation(param);
-            if(w.mode!=View::Automation){refresh();show();activateWindow();}
+            if(!w.song.find(param)){refresh();show();activateWindow();}
         });
         automate->setObjectName("kinuAutomate");automate->setCheckable(true);
         removeLane=button(head,G::Minus,"Remove automation clip",[this]{
             const auto param=this->target();
-            w.edit([&]{std::erase_if(w.song.automation,[&](auto& a){return a.target==param;});});
+            if(auto* selected=w.song.clipById(w.arrange->selectedId);selected && selected->target==param)
+                w.removeAutomation(selected->id);
+            else if(auto* first=w.song.find(param))w.removeAutomation(first->id);
         });
         removeLane->setObjectName("kinuRemoveLane");
         connect(parameter,&QComboBox::currentIndexChanged,this,[this]{syncAutomation();});
@@ -626,7 +624,7 @@ public:
     }
 };
 void Window::editKinu(int target){
-    if(target<0||target>=3||!song.rack.instruments[target].kinu)return;
+    if(target<0||target>=devices::Master||!song.rack.instruments[target].kinu)return;
     if(instrumentEditor&&instrumentEditor->channel()!=target)syncKinu(true);
     if(!instrumentEditor)instrumentEditor=new KinuEditor(*this,target);
     instrumentEditor->refresh();instrumentEditor->show();

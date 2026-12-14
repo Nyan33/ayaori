@@ -3,3 +3,7 @@
 /ayaori-knob.blend*
 /ayaori-knob-preview.png
 /frames/
+
+# Local user presets and auxiliary data
+Ayaori.data/
+*.ayplug.data/

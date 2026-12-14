@@ -27,8 +27,10 @@ void Window::keyHint() {
         status->setText("Live VST3 • Track or master is muted.");
         return;
     }
-    status->setText(QString("Live VST3   %1–%2     •     A W S E D F T G Y H U J K     •     Z / X   Octave     •     Esc   Stop     •     Dry monitor")
-                    .arg(noteName(roll->keys.base),noteName(roll->keys.base+12)));
+    const int first=roll->keys.base,last=std::min(first+12,HighestKey);
+    const auto layout=last-first==12?"A W S E D F T G Y H U J K":"A W S E D F T G Y H U J";
+    status->setText(QString("Live VST3   %1–%2     •     %3     •     Z / X   Octave     •     Esc   Stop     •     Dry monitor")
+                    .arg(noteName(first),noteName(last),layout));
 }
 
 void Window::toggleKeys() {
@@ -109,7 +111,7 @@ void Roll::showKeyRange() {
     if(rows<13)rows=13;
     auto& low=bases[w.track];
     low=std::clamp(low,keys.base+13-rows,keys.base);
-    low=std::clamp(low,24,96-rows);
+    low=std::clamp(low,LowestKey,HighestKey+1-rows);
     w.keyHint();
     update();
 }
@@ -168,10 +170,10 @@ bool Roll::typing(QKeyEvent* e,bool pressed) {
     if(index>=13) {
         if(pressed) {
             releaseKeys();
-            keys.base=std::clamp(keys.base+(index==13?-12:12),24,72);
+            keys.base=std::clamp(keys.base+(index==13?-12:12),LowestKey,HighestKey-11);
             showKeyRange();
         }
-    } else keySource(keys.typed[index],pressed?keys.base+index:0,Typing,velocity);
+    } else if(keys.base+index<=HighestKey)keySource(keys.typed[index],pressed?keys.base+index:0,Typing,velocity);
     return true;
 }
 

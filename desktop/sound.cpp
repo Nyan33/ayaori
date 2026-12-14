@@ -14,14 +14,14 @@ bool Sound::configure(QByteArray device,int frames){
     if(device==outputId && frames==bufferFrames)return false;
     liveKeys.stop();pause();stopPreview();wantedHit.store(0);
     if(sink){sink->stop();sink.reset();}
-    pendingBytes=0;
+    pendingBytes=0;load.idle();
     outputId=std::move(device);bufferFrames=frames;return true;
 }
 bool Sound::openOutput(){
     if(testing)return true;
     if(sink && sink->state()!=QAudio::StoppedState)return true;
     if(sink){sink->stop();sink.reset();}
-    pendingBytes=0;
+    pendingBytes=0;load.idle();
     auto device=QMediaDevices::defaultAudioOutput();
     if(!outputId.isEmpty()){
         device=QAudioDevice{};
@@ -46,13 +46,16 @@ bool Sound::openOutput(){
 }
 bool Sound::start(){if(!openOutput())return false;running.store(true);return true;}
 bool Sound::audition(const Song& song,int track,int pitch,int velocity){
-    if(track<0 || track>=3 || song.tracks[track].external.binding || !openOutput())return false;
+    if(track<0 || track>=devices::Master || !song.tracks[track].active || song.tracks[track].external.binding || song.tracks[track].ay.binding)return false;
+    if(song.rack.instruments[track].midiPort){stopAudition();return true;} // no preview voice, even when bypassed
+    if(!openOutput())return false;
     if(++nextHit==0)++nextHit;
     hits.publish({devices::Cue(song,track,pitch,velocity),nextHit});
     wantedHit.store(nextHit);return true;
 }
 bool Sound::previewSample(SamplePtr sample) {
     if(!sample || !sample->valid() || !openOutput())return false;
+    previewEpoch.fetch_add(1,std::memory_order_relaxed);
     previews.publish({std::move(sample),++nextSerial});
     previewFrame.store(0);previewOn.store(true);
     return true;
@@ -65,33 +68,56 @@ void Sound::pull(float* out,int frames) noexcept {
         if(old && seek<0)next.player.continueFrom(old->player,pos);
     });
     if(now && seek>=0)now->player.reset();
-    if(now && running.load()){
-        bool looping=repeat.load();
+    processing=now && running.load();
+    if(processing){
+        const auto& plan=now->plan;
+        const bool looping=repeat.load();
         const int focus=monitor.focus.load(std::memory_order_relaxed);
-        if(focus>=0){
-            float stems[3][Monitor::Block*2];
-            std::array<float*,3> taps{stems[0],stems[1],stems[2]};
-            for(int offset=0;offset<frames;offset+=Monitor::Block){
-                int n=std::min(Monitor::Block,frames-offset);
-                // The analyzer and the mixer see the very same wet samples
-                // destined for the sink. Never run a second effects chain.
-                now->player.render(now->plan,pos+offset,n,out+offset*2,looping,taps);
+        const auto bounds=plan.range(looping);
+        const int first=bounds.first,limit=bounds.end;
+        if(looping && (pos<first || pos>=limit))pos=first;
+        // Submit only contiguous song spans, even if a tempo ramp places a
+        // cycle edge in the middle of a sink buffer. The same segmentation
+        // feeds the monitor and the speakers, so they cannot drift apart.
+        // Prime only as much as this request can afford. Silence does not
+        // advance the visible song clock; priming after a seek is bounded.
+        int offset=now->player.prime(plan,pos,frames,looping);
+        std::fill_n(out,2*offset,0.f);
+        while(offset<frames && pos<limit){
+            int n=std::min(frames-offset,limit-pos);
+            auto* audio=out+offset*2;
+            if(focus>=0){
+                n=std::min(n,Monitor::Block);
+                std::array<float*,devices::Master> taps{};
+                std::array<const float*,Monitor::Buses> meters{};
+                for(int t=0;t<devices::Master;++t){
+                    taps[t]=(*stems)[t].data();
+                    meters[t]=taps[t];
+                }
+                meters[devices::Master]=audio;
+                now->player.render(plan,pos,n,audio,looping,taps);
                 levels->post(now->player.meters());
-                monitor.push(focus,{stems[0],stems[1],stems[2],out+offset*2},n);
+                monitor.push(focus,meters,n);
+            }else{
+                now->player.render(plan,pos,n,audio,looping);
+                if(editorMetersWanted.load(std::memory_order_relaxed))levels->post(now->player.meters());
             }
-        }else now->player.render(now->plan,pos,frames,out,looping);
-        const auto end=int64_t(pos)+frames;
-        if(!looping && end>=now->plan.frames){pos=now->plan.frames;running.store(false);}
-        else pos=int(end%now->plan.frames);
+            offset+=n;pos+=n;
+            if(looping && pos==limit)pos=first;
+        }
+        if(!looping && pos>=limit){pos=limit;running.store(false);}
+        if(offset<frames)std::fill_n(out+offset*2,(frames-offset)*2,0.f);
     }else std::fill_n(out,2*frames,0.f);
     cursor.store(pos);
     auto* hit=hits.acquire([this](Hit*,Hit&) noexcept {age=0;});
     if(hit && hit->id==wantedHit.load() && age<Rate/5){
+        processing=true;
         hit->cue.add(age,frames,out);
         age+=std::min(frames,Rate/5-age);
     }
     auto preview=previews.acquire();
     if(preview && previewOn.load()){
+        processing=true;
         if(currentSerial!=preview->serial){currentSerial=preview->serial;previewAge=0;}
         auto& sample=*preview->sample;
         for(int i=0;i<frames;++i){
@@ -102,7 +128,7 @@ void Sound::pull(float* out,int frames) noexcept {
         }
         if(previewOn.load())previewFrame.store(previewAge);
     }
-    liveKeys.mix(out,frames,now?&now->plan:nullptr);
+    if(liveKeys.mix(out,frames,now?&now->plan:nullptr)>0)processing=true;
     float top=0.f;
     for(int i=0;i<frames*2;++i)top=std::max(top,std::abs(out[i]));
     int value=int(std::min(top,2.f)*10000);
@@ -115,6 +141,11 @@ qint64 Sound::readData(char* bytes,qint64 count) {
     int width=floating ? 8 : 4;
     if(count<=0)return 0;
     const auto requested=count;
+    // The device request is the deadline. Account for all 512-frame
+    // chunks, sample conversion and copies once, not as separate calls.
+    const auto started=AudioLoad::now();
+    bool active=false;
+    int rendered=0;
     // QIODevice requests bytes; not every backend read ends on a stereo
     // frame. Retain the last partial frame instead of dropping or replaying it.
     if(pendingBytes){
@@ -126,6 +157,7 @@ qint64 Sound::readData(char* bytes,qint64 count) {
         int bytesNow=int(std::min<qint64>(count,block*width));
         int n=(bytesNow+width-1)/width;
         pull(stereo,n);
+        rendered+=n;active|=processing;
         const char* data;
         if(floating){
             for(int i=0;i<n*2;++i)stereo[i]=std::clamp(stereo[i],-1.f,1.f);
@@ -138,6 +170,11 @@ qint64 Sound::readData(char* bytes,qint64 count) {
         pendingBytes=n*width-bytesNow;
         if(pendingBytes)std::memcpy(fragment.data()+width-pendingBytes,data+bytesNow,pendingBytes);
         count-=bytesNow;bytes+=bytesNow;
+    }
+    // A read satisfied solely from the pending fragment did no DSP.
+    if(rendered){
+        if(active)load.submit(started,AudioLoad::now(),rendered,Rate);
+        else load.idle();
     }
     return requested;
 }

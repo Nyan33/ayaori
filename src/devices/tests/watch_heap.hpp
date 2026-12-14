@@ -10,9 +10,10 @@
 
 namespace {
 thread_local bool watching = false;
+thread_local size_t allocatedBytes = 0;
 thread_local long allocations = 0, frees = 0;
 void* allocate(size_t n, size_t align = 0) {
-    if (watching) ++allocations;
+    if (watching) { ++allocations; allocatedBytes += n; }
     n = std::max<size_t>(1,n);
     void* p;
     if (!align) p = std::malloc(n);

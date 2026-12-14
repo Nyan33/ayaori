@@ -103,6 +103,12 @@ does not modify the project or install a device in the main editor.
    every channel and the sample bank, not a playing cursor. Opening a preset
    labels the cartridge **User patch**. A failed load preserves the edit;
    undo/redo holds up to 64 transactions and one drag is one transaction.
+   **Save new** writes a named `.aypreset` beside the loaded package, e.g.
+   `Nessie.ayplug.data/org.ayaori.nessie/Presets/`. Move this folder with
+   the package. For a read-only parent or C:, explicitly choose another
+   writable local data folder on a non-C: drive; it applies to this editor
+   session only. Opening older files does not relocate them. See the
+   [storage contract](../portable/README.md).
 5. For the demo above, File → Open preset → `split.aypreset`, then
    File → Preview multichannel MIDI or Render MIDI to WAV → `split.mid`.
    File → Render riff also works without a sound card. Playback starts

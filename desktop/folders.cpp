@@ -3,6 +3,22 @@
 #include <QDir>
 
 namespace ui {
+QStringList Folders::vst3Locations(){
+    // Steinberg's native-bitness roots only, never VST2 or an entire drive.
+    QStringList paths;
+#ifdef Q_OS_WIN
+    const auto local=qEnvironmentVariable("LOCALAPPDATA");
+    const auto common=qEnvironmentVariable("CommonProgramFiles");
+    if(!local.isEmpty())paths.append(normalized(local+"/Programs/Common/VST3"));
+    if(!common.isEmpty())paths.append(normalized(common+"/VST3"));
+#elif defined(Q_OS_LINUX)
+    paths={QDir::homePath()+"/.vst3","/usr/lib64/vst3","/usr/lib/vst3",
+           "/usr/local/lib64/vst3","/usr/local/lib/vst3"};
+#endif
+    paths.removeAll(QString());
+    return paths;
+}
+
 // Lexical normalization only. Never stat network/removable volumes while
 // restoring settings or typing in the picker. The worker resolves aliases.
 QString Folders::normalized(QString path) {

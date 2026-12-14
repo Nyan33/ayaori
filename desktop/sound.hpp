@@ -3,6 +3,7 @@
 #include "engine.hpp"
 #include "samples.hpp"
 #include "monitor.hpp"
+#include "audio_load.hpp"
 #include "live_monitor.hpp"
 #include "src/devices/meter_queue.hpp"
 #include <QIODevice>
@@ -45,6 +46,9 @@ class Sound final : public QIODevice {
         explicit Live(ayaori::Plan p):plan(std::move(p)),player(plan){}
     };
     Mailbox<Live> plans;
+    // Do not grow the audio thread stack with every newly supported bus.
+    using Stems=std::array<std::array<float,Monitor::Block*2>,ayaori::devices::Master>;
+    std::unique_ptr<Stems> stems=std::make_unique<Stems>();
     std::unique_ptr<ayaori::devices::MeterQueue> levels=std::make_unique<ayaori::devices::MeterQueue>();
     struct Hit {ayaori::devices::Cue cue; unsigned id;};
     Mailbox<Hit> hits;
@@ -56,6 +60,7 @@ class Sound final : public QIODevice {
     int previewAge=0;
     std::atomic<int> previewFrame{-1};
     std::atomic<bool> previewOn{};
+    std::atomic<unsigned> previewEpoch{};
     std::unique_ptr<QAudioSink> sink;
     bool testing=false, floating=false;
     std::array<char,8> fragment{};
@@ -65,10 +70,13 @@ class Sound final : public QIODevice {
     std::atomic<int> seekTo{-1},cursor{0},peak{0};
     std::atomic<bool> running{},repeat{true};
     int age=0;
+    AudioLoad load;
+    bool processing=false; // audio thread only
     qint64 readData(char*,qint64) override;
     qint64 writeData(const char*,qint64) override{return -1;}
 public:
     Monitor monitor;
+    std::atomic<bool> editorMetersWanted{};
     LiveMonitor liveKeys;
     explicit Sound(bool test,bool testFloat=false);
     ~Sound() override;
@@ -85,15 +93,21 @@ public:
     int getPeak(){return peak.exchange(0);}
     bool start();
     bool previewSample(ayaori::SamplePtr sample);
-    void stopPreview(){previewOn.store(false);previewFrame.store(-1);}
+    unsigned previewGeneration() const{return previewEpoch.load(std::memory_order_relaxed);}
+    void stopPreview(){previewEpoch.fetch_add(1,std::memory_order_relaxed);previewOn.store(false);previewFrame.store(-1);}
     bool previewing() const{return previewOn.load();}
     int previewPosition() const{return previewFrame.load();}
     void pause(){running.store(false);}
-    void stop(){liveKeys.stop();pause();stopPreview();seek(0);wantedHit.store(0);}
+    void stopAudition(){wantedHit.store(0);}
+    void stop(){liveKeys.stop();pause();stopPreview();seek(0);stopAudition();}
     bool audition(const ayaori::Song&,int track,int pitch,int velocity);
     bool openOutput();
     bool configure(QByteArray device,int frames);
     int requestedBuffer() const{return bufferFrames;}
+    AudioLoad::Reading audioLoad() const {
+        if(!testing && (!sink || sink->state()!=QAudio::ActiveState))return {};
+        return load.read();
+    }
     void pull(float* stereo,int frames) noexcept;
 };
 }

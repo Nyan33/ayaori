@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "graphs.hpp"
+#include <QApplication>
 #include <QKeyEvent>
 #include <QMenu>
 #include <QMouseEvent>
@@ -115,7 +116,7 @@ void Plot::eq(QPainter& p) {
     p.setClipRect(r);
     p.strokePath(individual,QPen(blue,1.3,Qt::DashLine));
     p.restore();
-    drawCurve(p,total,r,r.center().y(),active ? amber : muted);
+    drawCurve(p,total,r,r.center().y(),active ? rackAccent() : muted);
     for (int i=0; i<=7; ++i) {
         if (i == view.band) continue;
         const int k = i == 7 ? view.band : i;
@@ -128,8 +129,8 @@ void Plot::eq(QPainter& p) {
             p.drawEllipse(at,15,15);
         }
         const bool off = config.bands[k].type == Filter::Off;
-        p.setPen(QPen(selected ? amber : off ? line : muted,1.2));
-        p.setBrush(selected ? amber : recess);
+        p.setPen(QPen(selected ? rackAccent() : off ? line : muted,1.2));
+        p.setBrush(selected ? rackAccent() : recess);
         p.drawEllipse(at,size,size);
         label(p,{at.x()-10,at.y()-10,20,20},QString::number(k+1),selected ? shadow : off ? muted : text,
               12,Qt::AlignCenter,QFont::Bold);
@@ -145,7 +146,7 @@ void Plot::delay(QPainter& p) {
     const double step = r.width()/n;
     label(p,{14,6,double(width()-28),24},d.sync ? division(d.ticks)+"  /  "+QString::number(bpm)+" BPM"
                                                 : "Free time",muted,13,leftAlign,QFont::Medium);
-    label(p,{14,6,double(width()-28),24},QString::number(ms,'f',1)+" ms",amber,15,
+    label(p,{14,6,double(width()-28),24},QString::number(ms,'f',1)+" ms",rackAccent(),15,
           rightAlign,QFont::DemiBold,true);
     label(p,{6,r.top(),23,r.height()/2},"L",blue,12);
     label(p,{6,center,23,r.height()/2},"R",teal,12);
@@ -166,7 +167,7 @@ void Plot::delay(QPainter& p) {
             const double de = 1.+db(gain)/60.;
             if (de <= 0) continue;
             const double y = center+side*(r.height()*.48)*de;
-            const auto ink = !i ? amber : side < 0 ? blue : teal;
+            const auto ink = !i ? rackAccent() : side < 0 ? blue : teal;
             p.setPen(QPen(ink,3.8,Qt::SolidLine,Qt::RoundCap));
             p.drawLine(QPointF(x,center),QPointF(x,y));
             p.setBrush(ink);
@@ -282,7 +283,7 @@ void Plot::dynamics(QPainter& p) {
         const double y = r.top()-(f-comp.curveDb(f)+.1*c.makeupDb10)*r.height()/60.;
         if (i) path.lineTo(r.left()+i,y); else path.moveTo(r.left(),y);
     }
-    drawCurve(p,path,r,r.bottom(),c.enabled ? amber : muted);
+    drawCurve(p,path,r,r.bottom(),c.enabled ? rackAccent() : muted);
     const double threshold = r.right()+c.thresholdDb10*r.width()/600.;
     p.setPen(QPen(teal,1.2,Qt::DashLine));
     p.drawLine(QPointF(threshold,r.bottom()),QPointF(threshold,r.top()));
@@ -294,7 +295,7 @@ void Plot::dynamics(QPainter& p) {
     }
     label(p,{x+27,r.top()-7,34,18},"GR",muted,11);
     label(p,{x+27,r.bottom()-23,34,18},"24",muted,11);
-    label(p,{x-15,r.bottom(),86,22},QString::number(bus.reductionDb,'f',1)+" dB",amber,12,
+    label(p,{x-15,r.bottom(),86,22},QString::number(bus.reductionDb,'f',1)+" dB",rackAccent(),12,
           Qt::AlignCenter,QFont::DemiBold,true);
 }
 
@@ -347,9 +348,9 @@ void Plot::meter(QPainter& p) {
     }
     if (master) {
         const int ceiling = song.rack.bus[view.bus].get<Limiter>(view.slotId).ceilingDb10;
-        label(p,{x0,r.top()-9,span,21},"Ceiling  "+signedDb(ceiling),amber,11,rightAlign);
+        label(p,{x0,r.top()-9,span,21},"Ceiling  "+signedDb(ceiling),rackAccent(),11,rightAlign);
         const double y = history.top()-ceiling*history.height()/600.;
-        p.setPen(QPen(amber,1,Qt::DashLine));
+        p.setPen(QPen(rackAccent(),1,Qt::DashLine));
         p.drawLine(QPointF(x0,y),QPointF(right,y));
     }
 }
@@ -394,16 +395,14 @@ void Plot::mousePressEvent(QMouseEvent* e) {
             drag = k;
             origin = e->position();
             start = node(k);
-            setCursor(Qt::ClosedHandCursor);
+            unsetCursor();
         }
     }
 }
 void Plot::mouseMoveEvent(QMouseEvent* e) {
-    if (page != Page::Eq) return;
-    if (drag < 0) {
-        setCursor(nearest(e->position()) >= 0 ? Qt::OpenHandCursor : Qt::ArrowCursor);
-        return;
-    }
+    if (page != Page::Eq || drag < 0) return;
+    if ((e->position()-origin).manhattanLength()>=QApplication::startDragDistance())
+        setCursor(Qt::ClosedHandCursor);
     const auto r = grid();
     const QPointF target = start + (e->position()-origin)*((e->modifiers()&Qt::ControlModifier) ? .1 : 1.);
     auto& b = song.rack.bus[view.bus].get<Equalizer>(view.slotId).bands[drag];
@@ -415,17 +414,19 @@ void Plot::mouseMoveEvent(QMouseEvent* e) {
 void Plot::mouseReleaseEvent(QMouseEvent* e) {
     if (drag < 0 || e->button() != Qt::LeftButton) return;
     drag = -1;
-    setCursor(Qt::OpenHandCursor);
+    unsetCursor();
     edit.commit();
 }
-void Plot::focusOutEvent(QFocusEvent* e) {
-    if (drag >= 0) { drag = -1; edit.commit(); }
-    QWidget::focusOutEvent(e);
+bool Plot::event(QEvent* e) {
+    const auto kind=e->type();
+    if (kind==QEvent::FocusOut || kind==QEvent::WindowDeactivate || kind==QEvent::Hide ||
+        kind==QEvent::TouchCancel || kind==QEvent::UngrabMouse) cancelGesture();
+    return QWidget::event(e);
 }
 bool Plot::cancelGesture() {
     if (drag < 0) return false;
     drag=-1;
-    setCursor(Qt::OpenHandCursor);
+    unsetCursor();
     edit.cancel();
     return true;
 }

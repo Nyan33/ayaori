@@ -1,9 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "window.hpp"
+#include "browser.hpp"
+#include "library.hpp"
+#include <QCheckBox>
+#include <QMessageBox>
+#include <QTabBar>
+#include <QTabWidget>
+#include <QKeyEvent>
 #include "export.hpp"
 #include <QApplication>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QFile>
+#include <QComboBox>
 #include <QThread>
 #include <QTemporaryDir>
 #include <QDialog>
@@ -17,6 +26,198 @@
 #include <iostream>
 
 namespace ui {
+namespace {
+template<class Ready>
+void waitFor(Ready ready,const char* failure,int timeout=22000){
+    QElapsedTimer clock;clock.start();
+    while(!ready()&&clock.elapsed()<timeout){
+        QApplication::processEvents();QThread::msleep(8);
+    }
+    if(!ready())throw std::runtime_error(failure);
+}
+QDialog* activePicker(bool effects=false){
+    QApplication::processEvents();
+    auto* picker=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+    if(!picker||picker->objectName()!=(effects?"fxCatalog":"instrumentCatalog"))
+        throw std::runtime_error("Expected a shared device picker, not a path dialog");
+    return picker;
+}
+void configureSources(Window& w,QDialog& picker,const QString& module,const QString& effect){
+    bool configured=false;
+    QObject guard;
+    QTimer::singleShot(0,&guard,[&]{
+        auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if(!dialog)return;
+        auto* tabs=dialog->findChild<QTabWidget*>("preferencesTabs");
+        auto* input=dialog->findChild<QLineEdit*>("rootPath");
+        auto* add=dialog->findChild<QPushButton*>("addRoot");
+        auto* apply=dialog->findChild<QPushButton*>("scanRoots");
+        auto* system=dialog->findChild<QCheckBox*>("systemVst3");
+        if(!tabs||!input||!add||!apply||!system||tabs->currentWidget()->objectName()!="librarySettings"){
+            dialog->reject();return;
+        }
+        system->setChecked(false);
+        for(const auto& file:{module,effect})if(!file.isEmpty()){
+            input->setText(QFileInfo(file).absoluteDir().canonicalPath());
+            add->click();
+        }
+        configured=true;apply->click();
+    });
+    auto* gear=picker.findChild<QToolButton*>("editCatalog");
+    if(!gear)throw std::runtime_error("No folder settings from the instrument picker");
+    gear->click();
+    waitFor([&]{return !w.library->scanning();},"VST3 folder scan did not finish");
+    if(!configured || w.prefs.folders.systemVst3 || w.prefs!=readPreferences(w.settingsPath)
+       || !w.trustedVst.isEmpty() || !picker.isVisible() || w.history.canUndo())
+        throw std::runtime_error("Scanning modified the song, granted trust or lost the picker");
+}
+void selectVst(QWidget& owner,const QString& module,bool load,const QString& screenshot={}){
+    auto* tab=owner.findChild<QToolButton*>("vstFilter");
+    auto* query=owner.findChild<QLineEdit*>("catalogSearch");
+    auto* list=owner.findChild<QListView*>("catalogResults");
+    auto* apply=owner.findChild<QPushButton*>("catalogApply");
+    if(!tab||!query||!list||!apply||!tab->isVisible())throw std::runtime_error("No VST3 filter");
+    if(!tab->isChecked())tab->click();
+    auto* scope=owner.findChild<QComboBox*>("catalogFilter");
+    if(!scope||scope->currentText()=="VST3"||!tab->isChecked())
+        throw std::runtime_error("Category and VST3 format filters must be independent");
+    const auto path=QFileInfo(module).canonicalFilePath();
+    const auto key="file:"+Folders::identity(path);
+    query->setText(QFileInfo(module).completeBaseName());
+    QModelIndex matching;
+    for(int row=0;row<list->model()->rowCount();++row){
+        auto index=list->model()->index(row,0);
+        const auto candidate=index.data(Qt::UserRole).toString();
+        if(candidate==key||candidate.startsWith(key+":")){matching=index;break;}
+    }
+    if(!matching.isValid())throw std::runtime_error("Fixture missing in the VST3 list");
+    list->setCurrentIndex(matching);list->setFocus();
+    QApplication::processEvents();
+    if(!apply->isEnabled() || !list->isVisible())throw std::runtime_error("VST3 shown as inventory only");
+    if(!screenshot.isEmpty()&&!owner.grab().save(screenshot))throw std::runtime_error("Could not capture VST picker");
+    bool prompted=false;
+    QObject guard;
+    QTimer::singleShot(0,&guard,[&]{
+        auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if(!dialog)return;
+        auto* prompt=qobject_cast<QMessageBox*>(dialog);
+        if(!prompt||prompt->objectName()!="vstTrust"||!prompt->informativeText().contains(QDir::toNativeSeparators(path))
+           ||prompt->defaultButton()!=prompt->button(QMessageBox::Cancel)){dialog->reject();return;}
+        prompted=true;
+        prompt->button(load?QMessageBox::Yes:QMessageBox::Cancel)->click();
+    });
+    QKeyEvent keyPress(QEvent::KeyPress,Qt::Key_Return,Qt::NoModifier);
+    if(auto* swap=owner.findChild<QPushButton*>("catalogReplace");swap && swap->isVisible())swap->click();
+    else QApplication::sendEvent(list,&keyPress);
+    QApplication::processEvents();
+    if(!prompted||QApplication::activeModalWidget())
+        throw std::runtime_error("Expected one explicit, cancel-by-default VST3 confirmation");
+}
+void pickerWorkflow(Window& w,const QDir& out,const QString& module,const QString& effect){
+    w.resize(1240,740);w.show();w.activateWindow();w.load(Song::blank());
+    QApplication::processEvents();
+    if(!w.addInstrument())throw std::runtime_error("New instrument track not available");
+    auto* picker=activePicker();
+    configureSources(w,*picker,module,effect);
+    selectVst(*picker,module,false,out.filePath("add-instrument-vst3.png"));
+    if(w.song!=Song::blank()||w.history.canUndo()||!w.trustedVst.isEmpty())
+        throw std::runtime_error("Cancelled plug-in left a phantom track or approval");
+    if(!w.addInstrument())throw std::runtime_error("No available slot after Cancel");
+    selectVst(*activePicker(),module,true);
+    waitFor([&]{return bool(w.vstSnapshot()[0]);},"Could not bind from Add Instrument");
+    if(!w.song.tracks[0].active || !w.song.tracks[0].external.binding || w.song.tracks[0].name.empty())
+        throw std::runtime_error("VST3 did not activate and name the first track");
+    w.undo();
+    if(w.song!=Song::blank())throw std::runtime_error("One undo did not remove the entire new track");
+    w.undo(true);
+    waitFor([&]{return bool(w.vstSnapshot()[0]);},"Redo lost the approved instrument");
+    std::cout<<"Preferences → Add Instrument → VST3: cancel, approve, create, undo and redo verified\n";
+}
+void restartWorkflow(const Window& previous,const QDir& out,const QString& project,
+                     const QString& module,const QString& effect){
+    QFile file(project);
+    if(!file.open(QIODevice::ReadOnly)||file.readAll().contains(QFileInfo(module).canonicalFilePath().toUtf8()))
+        throw std::runtime_error("Project must never act as a plug-in path registry");
+    auto next=std::make_unique<Window>(true,previous.settingsPath,out.path());
+    auto& w=*next;
+    w.show();w.activateWindow();w.openFile(project);
+    waitFor([&]{return !w.library->scanning();},"Saved plugin folders failed to rescan");
+    if(w.song!=previous.song || !w.trustedVst.isEmpty() || !w.vstSlots[2].selectedBundle.isEmpty()
+        || w.vstSnapshot()[2] || w.vstWetSnapshot()[2] || w.vstSlots[2].rendering)
+        throw std::runtime_error("Restart changed the song or granted silent trust");
+    if(!w.browser->isVisible())w.toggleBrowser();
+    auto* tabs=w.browser->findChild<QTabBar*>("browserPages");
+    auto* recover=w.browser->findChild<QPushButton*>("relinkVst");
+    if(!tabs||!recover)throw std::runtime_error("No recovery control in the sidebar");
+    tabs->setCurrentIndex(1);
+    if(w.track!=0 || recover->isVisible())throw std::runtime_error("Restart displayed a different track's missing instrument");
+    w.select(2,0);
+    if(!recover->isVisible())throw std::runtime_error("Unlinked instrument has no recovery control");
+    recover->click();
+    auto* picker=activePicker();
+    auto* vst=picker->findChild<QToolButton*>("vstFilter");
+    if(!vst || !vst->isChecked() || vst->isEnabled())throw std::runtime_error("Relink is not restricted to VST3");
+    selectVst(*picker,module,true);
+    waitFor([&]{return bool(w.vstSnapshot()[2]);},"Relink did not restore the saved patch");
+    if(w.song!=previous.song||w.history.canUndo()||w.vstSnapshot()[2]->pcm!=previous.vstSnapshot()[2]->pcm)
+        throw std::runtime_error("Relink changed the saved instrument or its sound");
+    if(!effect.isEmpty()){
+        if(w.vstWetSnapshot()[2]||!w.vstFxSlots[2].selectedBundle.isEmpty())
+            throw std::runtime_error("Approving one instrument approved its effect too");
+        if(!recover->isVisible())throw std::runtime_error("Missing insert lost its recovery control");
+        recover->click();selectVst(*activePicker(true),effect,true);
+        waitFor([&]{return bool(w.vstWetSnapshot()[2]);},"No relinked effect stem");
+        if(w.song!=previous.song||w.history.canUndo()||w.vstWetSnapshot()[2]->pcm!=previous.vstWetSnapshot()[2]->pcm)
+            throw std::runtime_error("Relink changed the saved insert or its sound");
+    }
+    if(!recover->isHidden())throw std::runtime_error("Relink stayed visible after all modules were restored");
+    std::cout<<"Restart: roots retained, trust reset; explicit relink restored the identical stems without edits\n";
+}
+void highTrackWorkflow(Window& w,const QString& module,const QString& effect){
+    if constexpr(devices::Master<=3)return;
+    const int last=devices::Master-1;
+    auto source=std::make_unique<Song>(Song::blank());
+    for(int t=0;t<last;++t)if(!source->activate(t))throw std::runtime_error("Could not prepare occupied tracks");
+    w.load(*source);
+    if(!w.addInstrument())throw std::runtime_error("Last instrument slot inaccessible");
+    selectVst(*activePicker(),module,true);
+    waitFor([&]{return bool(w.vstSnapshot()[last]);},"No VST3 on the final instrument track");
+    if(!w.song.tracks[last].active || !w.song.tracks[last].external.binding || w.track!=last || w.freeTrack()!=-1)
+        throw std::runtime_error("Last instrument attached on the wrong bus");
+    w.edit([&]{w.song.tracks[last].clips[0].notes.push_back({w.song.nextId++,0,PPQ,60,104});});
+    waitFor([&]{return bool(w.vstSnapshot()[last]);},"Note edit did not render on the final track");
+    const auto dry=w.vstSnapshot()[last];
+    if(std::none_of(dry->pcm.begin(),dry->pcm.end(),[](auto n){return std::abs(int(n))>100;}))
+        throw std::runtime_error("No sound on last VST3 track");
+    if(!effect.isEmpty()){
+        w.picker(true,last);selectVst(*activePicker(true),effect,true);
+        waitFor([&]{return bool(w.vstWetSnapshot()[last]);},"Last-track effect failed to render");
+        const auto wet=w.vstWetSnapshot()[last];
+        if(wet->pcm==dry->pcm||std::none_of(wet->pcm.begin(),wet->pcm.end(),[](auto n){return n!=0;}))
+            throw std::runtime_error("The last-track insert was not audible");
+    }
+    // Extending a different instrument must invalidate the old stems even
+    // when the external track itself has not changed. Undo must revive them.
+    const auto wet=w.vstWetSnapshot()[last];
+    w.edit([&]{
+        w.song.tracks[0].placements[1].first=128*4*PPQ;
+        w.song.tracks[0].clips[1].notes.push_back({w.song.nextId++,0,PPQ,60,104});
+    });
+    if(w.song.endTick()!=132*4*PPQ || w.vstSnapshot()[last] || w.vstWetSnapshot()[last] ||
+       !w.song.tracks[last].external.binding || w.vstSlots[last].rendering ||
+       w.vstFxSlots[last].rendering || !w.status->text().contains("30 s"))
+        throw std::runtime_error("Long arrangement reused a stale VST3 stem, lost the binding, or hid the limit");
+    w.undo();
+    if(w.vstSnapshot()[last]!=dry || w.vstWetSnapshot()[last]!=wet)
+        throw std::runtime_error("Undo did not restore the original dry and wet VST3 stems");
+    if(!effect.isEmpty())w.undo();
+    w.undo();w.undo();
+    if(w.song!=*source||w.vstSnapshot()[last]||w.vstWetSnapshot()[last])
+        throw std::runtime_error("Last slot undo damaged a neighboring track");
+    std::cout<<"Track "<<last+1<<": new instrument, note"<<(effect.isEmpty()?"":", insert")
+             <<" and undo preserved all neighboring tracks\n";
+}
+}
 int vstSmoke(const QString& dir,const QString& module,const QString& effect) try {
     QDir parent(dir);
     if(!parent.exists() && !QDir().mkpath(dir))throw std::runtime_error("Need a writable smoke directory");
@@ -24,7 +225,9 @@ int vstSmoke(const QString& dir,const QString& module,const QString& effect) try
     if(!run.isValid())throw std::runtime_error("Could not isolate this smoke run");
     run.setAutoRemove(false);
     QDir out(run.path());
-    Window w(true,out.filePath("smoke.ini"),dir);
+    auto session=std::make_unique<Window>(true,out.filePath("smoke.ini"),dir);
+    auto& w=*session;
+    pickerWorkflow(w,out,module,effect);
     Song score;score.tracks[0].mute=score.tracks[1].mute=true;
     score.tracks[2].clips[0].notes.push_back({score.nextId++,0,2*PPQ,60,104});
     score.tracks[2].clips[0].notes.push_back({score.nextId++,0,2*PPQ,67,104});
@@ -37,15 +240,24 @@ int vstSmoke(const QString& dir,const QString& module,const QString& effect) try
         }
         if(!w.vstSnapshot()[2])throw std::runtime_error("No independently rendered track reached Studio");
     };
-    w.attachVst(2,module); wait();
+    w.select(2,0);
+    if(!w.browser->isVisible())w.toggleBrowser();
+    auto* tabs=w.browser->findChild<QTabBar*>("browserPages");
+    if(!tabs)throw std::runtime_error("Missing plug-in browser tab");
+    tabs->setCurrentIndex(1);
+    selectVst(*w.browser,module,true,out.filePath("browser-vst3.png"));wait();
     if(!w.song.tracks[2].external.binding || w.song.tracks[2].clips!=score.tracks[2].clips)
         throw std::runtime_error("VST3 attach changed MIDI or missed binding");
     const auto project=out.filePath("album.ayaori");
     if(!w.saveAs(project))throw std::runtime_error("Could not save VST3 project");
+    // ADelay starts at one second. A one-second capture could otherwise
+    // "verify" a dead wet path by merely turning the dry signal down.
+    const int seconds=effect.isEmpty()?1:2;
     const auto collect=[&]{
         w.sound.stop(); if(!w.sound.start())throw std::runtime_error("Studio Play did not start");
-        std::vector<float> playback(2*48000);
-        for(int p=0;p<48000;p+=256)w.sound.pull(playback.data()+p*2,std::min(256,48000-p));
+        const int frames=seconds*Rate;
+        std::vector<float> playback(2*frames);
+        for(int p=0;p<frames;p+=256)w.sound.pull(playback.data()+p*2,std::min(256,frames-p));
         w.sound.stop();
         return playback;
     };
@@ -120,7 +332,7 @@ int vstSmoke(const QString& dir,const QString& module,const QString& effect) try
         drift=std::max(drift,std::abs(difference));signal+=double(played[i])*played[i];error+=difference*difference;
     }
     if(signal<=0 || error/signal>1e-6)throw std::runtime_error("State/output drift after reopening");
-    ExportSpec spec;spec.encoding=Encoding::Pcm16;spec.end=2*PPQ;
+    ExportSpec spec;spec.encoding=Encoding::Pcm16;spec.end=seconds*2*PPQ;
     auto wav=pathOf(out.filePath("reopened.wav"));
     exportSong(w.song,wav,spec,nullptr,w.vstSnapshot());
     auto audio=readWav(wav);
@@ -128,7 +340,8 @@ int vstSmoke(const QString& dir,const QString& module,const QString& effect) try
     for(size_t i=0;i<reopened.size();++i)if(std::abs(audio->pcm[i]-quantize(reopened[i]))>1)
         throw std::runtime_error("Playback/export mismatch");
     if(!effect.isEmpty()){
-        w.attachVstFx(2,effect);
+        w.picker(true,2);
+        selectVst(*activePicker(true),effect,true,out.filePath("add-fx-vst3.png"));
         auto waitFx=[&]{
             QElapsedTimer clock;clock.start();
             while(!w.vstWetSnapshot()[2] && clock.elapsed()<24000){
@@ -139,6 +352,20 @@ int vstSmoke(const QString& dir,const QString& module,const QString& effect) try
         waitFx();
         const auto wet=collect();
         if(wet==reopened)throw std::runtime_error("External insert passed only dry audio");
+        if(std::none_of(wet.begin(),wet.end(),[](float s){return std::abs(s)>.0001f;}))
+            throw std::runtime_error("External insert produced no wet audio");
+        if(QFileInfo(effect).completeBaseName().compare("adelay",Qt::CaseInsensitive)==0){
+            double cross=0,dryPower=0,wetPower=0,leading=0;
+            for(int i=0;i<2*Rate;++i){
+                const double dry=reopened[i],echo=wet[i+2*Rate];
+                cross+=dry*echo;dryPower+=dry*dry;wetPower+=echo*echo;
+                leading+=double(wet[i])*wet[i];
+            }
+            const auto corr=cross/std::sqrt(dryPower*wetPower);
+            if(!(wetPower>0&&corr>.999&&leading<wetPower*1.e-6))
+                throw std::runtime_error("ADelay did not reproduce the dry input one second later");
+            std::cout<<"ADelay: delayed by "<<Rate<<" frames, dry/echo correlation="<<corr<<'\n';
+        }
         w.edit([&]{w.song.tracks[2].externalFx.mix=50;});
         const auto half=collect();
         for(size_t i=0;i<wet.size();++i)
@@ -165,6 +392,8 @@ int vstSmoke(const QString& dir,const QString& module,const QString& effect) try
             throw std::runtime_error("External insert playback/export mismatch");
         std::cout << "Studio VST3 effect: Mix 50%, exact bypass, save/reopen, playback/export agreement\n";
     }
+    restartWorkflow(w,out,project,module,effect);
+    highTrackWorkflow(w,module,effect);
     std::cout << "Studio VST3: Attach, Play, edit Mono, save, reopen and WAV; peak drift=" << drift << '\n';
     return 0;
 } catch(const std::exception& e){std::cerr << "VST3 smoke: " << e.what() << '\n';return 1;}

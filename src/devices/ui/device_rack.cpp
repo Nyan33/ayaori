@@ -3,11 +3,13 @@
 #include "graphs.hpp"
 #include "insert_list.hpp"
 #include <QDoubleSpinBox>
+#include <QSpinBox>
 #include <QMenu>
 #include "../factory_bank.hpp"
 #include <QComboBox>
 #include <QFileDialog>
 #include <QGridLayout>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMessageBox>
@@ -15,6 +17,7 @@
 #include <QSignalBlocker>
 #include <QStackedWidget>
 #include <QTimer>
+#include <QShortcut>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <optional>
@@ -73,6 +76,7 @@ struct DeviceRack::Private {
     std::function<void(int,int,int)> hit;
     std::function<void(bool,int,int,bool)> hostCatalog;
     std::function<void(int)> editKinu;
+    bool midiPage{},panelOnly{};
     View view;
     Page page = Page::Instrument;
     std::optional<Song> before;
@@ -80,7 +84,8 @@ struct DeviceRack::Private {
     QWidget* content{};
     QWidget *strip{}, *filler{};
     InsertList *list{};
-    Button *expand{}, *instrumentTab{}, *addButton{};
+    Button *expand{}, *instrumentTab{}, *addButton{}, *nextInsert{};
+    QWidget *chainMonitor{};
     std::array<int,Master+1> selected{};
     int boundIndex=-1;
     QBoxLayout* eqRow{};
@@ -107,7 +112,7 @@ struct DeviceRack::Private {
         owner->setAttribute(Qt::WA_StyledBackground);
         owner->setMinimumSize(320,480);
         owner->setFont(type(13));
-        owner->setStyleSheet(
+        auto style=QStringLiteral(
             "#deviceRack { background:#24282e; color:#eef0f3; }"
             "#chainHeader { background:#191c20; }"
             "#rackHeader { background:#2b3037; border-bottom:1px solid #13161a; }"
@@ -118,6 +123,11 @@ struct DeviceRack::Private {
             "#deviceRack QComboBox QAbstractItemView { background:#191c20; color:#eef0f3;"
             "selection-background-color:#53402b; selection-color:#ffce84; }"
             "#deviceRack QSpinBox { background:#191c20; color:#eef0f3; border:1px solid #ffb85a; }");
+        if (QGuiApplication::palette().window().color().lightness()<120) {
+            style.replace("#24282e","palette(window)").replace("#191c20","palette(base)")
+                 .replace("#2b3037","palette(button)").replace("#ffb85a","palette(highlight)");
+        }
+        owner->setStyleSheet(style);
         makeStrip();
     }
     Song& song() const { return session->song; }
@@ -187,7 +197,7 @@ struct DeviceRack::Private {
         const int channel=view.bus;
         std::string_view previous;
         for(const auto& item:FxCatalog) {
-            if(item.latencyFrames!=0) continue;
+            if(item.latencyFrames && item.type!=Fx::Neptunia) continue;
             if(item.category!=previous) {
                 if (!previous.empty()) menu->addSeparator();
                 auto* category=menu->addAction(qstr(item.category).toUpper());
@@ -239,6 +249,12 @@ struct DeviceRack::Private {
         instrumentTab=button("Instrument",Button::Tab,"tab_instrument",[this]{choose(0);});
         row->addWidget(instrumentTab,2);
         expand=button("FX",Button::Tab,"fxView",[this] {
+            if(list->activate){
+                if(!selection() && bus().count)choose(bus().entries[0].id);
+                list->setFocus(Qt::TabFocusReason);
+                list->reveal(selection());
+                return;
+            }
             browsing=!browsing;
             refresh();
             list->reveal(selection());
@@ -260,32 +276,75 @@ struct DeviceRack::Private {
         list->reorder=[this](int id,int to){reorder(id,to);};
         list->menu=[this](int id,QPoint p){actions(id,p);};
         root->addWidget(list);
+        nextInsert=button("",Button::Available,"nextInsert",[this] {
+            if(session && !bus().full())
+                catalog(nextInsert->mapToGlobal(QPoint(0,nextInsert->height())));
+        });
+        // Return opens the picker for the focused free slot only. Occupied
+        // slots handle Return in InsertList and show their own controls.
+        for(auto* opener:{nextInsert,addButton})for(auto key:{Qt::Key_Return,Qt::Key_Enter}){
+            auto* hotkey=new QShortcut(QKeySequence(key),opener);
+            hotkey->setContext(Qt::WidgetShortcut);
+            hotkey->setAutoRepeat(false);
+            QObject::connect(hotkey,&QShortcut::activated,opener,&Button::click);
+        }
+        nextInsert->setFixedHeight(InsertList::Row);
+        root->addWidget(nextInsert);
+        nextInsert->hide();
         filler=new QWidget(owner);
         root->addWidget(filler,1);
         filler->hide(); list->hide(); strip->hide();
     }
     void sizeList() {
-        if (!session || !list) return;
-        const int h=owner->height();
-        const int n=browsing ? h-42 : std::clamp(h-445,InsertList::Row,4*InsertList::Row);
+        if (!session || !list || panelOnly) return;
+        const int h=owner->height()-(nextInsert->isHidden()?0:InsertList::Row);
+        if (list->activate && page!=Page::Instrument) {
+            // Give the chain priority. Use any spare space for this bus's
+            // live scope, never a second copy of the plug-in controls.
+            list->sync(&bus(),selection(),h-42);
+            const bool scope=chainMonitor && h-42-list->height()>=chainMonitor->minimumHeight();
+            if (chainMonitor) chainMonitor->setVisible(scope);
+            if (content) content->hide();
+            filler->setVisible(!scope);
+            return;
+        }
+        if (chainMonitor) chainMonitor->hide();
+        // Keep the append slot outside the scroll area so the next action
+        // never vanishes below a long mastering chain.
+        const auto editor=content?content->minimumSizeHint().height():0;
+        const int limit=view.bus==Master ? 10 : 4;
+        const int reserve=view.bus==Master ? std::max(302,editor) : 403;
+        const int n=browsing ? h-42 : std::clamp(h-42-reserve,InsertList::Row,limit*InsertList::Row);
         list->sync(&bus(),selection(),n);
-        const bool fit=!browsing || (content &&
-            h-40-list->height() >= content->minimumSizeHint().height()+2);
+        const bool fit=!browsing || (content && h-40-list->height() >= editor+2);
         if (content) content->setVisible(fit);
         filler->setVisible(!fit);
     }
     void syncStrip() {
-        if (!session) { strip->hide(); list->sync(nullptr,0,0); filler->hide(); return; }
+        if (panelOnly) return;
+        if (!session) { strip->hide(); list->sync(nullptr,0,0); nextInsert->hide(); filler->hide(); return; }
         strip->show();
         if (!bus().count) browsing=false;
         instrumentTab->setVisible(view.bus!=Master);
         if (view.bus!=Master) instrumentTab->light(instrument().enabled,page==Page::Instrument && !browsing);
         const auto count=QString::number(bus().count)+" / "+QString::number(MaxFx);
         expand->setEnabled(bus().count!=0);
-        expand->setText((view.bus==Master?"Master FX  ":"FX  ")+count+(browsing?"   ▴":"   ▾"));
+        expand->setText((view.bus==Master?"Master inserts  ":"FX  ")+count+
+                        (list->activate || bus().count==0?"":browsing?"   ▴":"   ▾"));
         expand->setAccessibleName(expand->text());
-        expand->light(bus().count!=0,browsing);
+        expand->light(bus().count!=0,list->activate ? page!=Page::Instrument : browsing);
+        addButton->setVisible(view.bus!=Master && !instrument().midiPort);
         addButton->setEnabled(!bus().full());
+        const bool append=view.bus==Master && !bus().full();
+        nextInsert->setVisible(append);
+        if (append) {
+            const auto number=QString("%1").arg(bus().count+1,2,10,QChar('0'));
+            if (nextInsert->text()!=number) {
+                nextInsert->setText(number);
+                nextInsert->setAccessibleName("Add master effect in slot "+number);
+                nextInsert->setToolTip(nextInsert->accessibleName());
+            }
+        }
         addButton->setToolTip(bus().full()?"Chain full (16). Remove or replace an effect.":"Add an effect at the end of this chain");
         sizeList();
     }
@@ -300,7 +359,8 @@ struct DeviceRack::Private {
         auto old = std::move(*before);
         before.reset();
         if (!apply) song() = old;
-        const bool ok = apply && session->commit(old);
+        // The panel has a transient parameter draft, not a second Undo stack.
+        const bool ok = apply && (panelOnly ? song()!=old : session->commit(old));
         refresh();
         if (ok) { if (changed) changed(); }
         else if (preview) preview();
@@ -316,9 +376,14 @@ struct DeviceRack::Private {
         change([&]{ instrument() = {true,font,0,0}; });
     }
     void setPower() {
+        if (page==Page::Instrument && instrument().midiPort) {
+            change([&]{instrument().enabled=!instrument().enabled;});
+            return;
+        }
         if (page == Page::Instrument && !instrument().font && !instrument().kinu) { factory(); return; }
-        if (page == Page::Instrument && view.bus == 0 && instrument().enabled && !song().tracks[0].sample.data) {
-            for (auto& c : song().tracks[0].clips)
+        if (page==Page::Instrument && instrument().enabled && !song().tracks[view.bus].sample.data &&
+            song().tracks[view.bus].source(view.bus)==0) {
+            for (auto& c : song().tracks[view.bus].clips)
                 for (auto& n : c.notes) if (!n.slides.empty() || n.fine || n.pan) {
                     QMessageBox::information(owner,"Slide notes",
                         "The drum generator cannot play these slides or note settings. Reset them before bypassing the instrument.");
@@ -330,7 +395,8 @@ struct DeviceRack::Private {
     }
     void reset() {
         change([&]{
-            if (page==Page::Instrument) instrument().levelDb10=-60;
+            if (page==Page::Instrument && instrument().midiPort) instrument().midiPort=1;
+            else if (page==Page::Instrument) instrument().levelDb10=-60;
             else if (auto* s=current()) {
                 const bool on=s->enabled();
                 s->settings=describeFx(s->type())->make();
@@ -377,15 +443,17 @@ struct DeviceRack::Private {
                                  : Page(int(fx.entries[index].type()));
         // Any displaced parameter references must be rebound before use,
         // including after external undo/redo while an inspector is open.
-        if (!rebuilding && (!content || view.slotId!=selection() || boundIndex!=index || page!=target)) {
+        if (!rebuilding && (!content || view.slotId!=selection() || boundIndex!=index || page!=target ||
+               (page==Page::Instrument && midiPage!=bool(instrument().midiPort)))) {
             rebuild();
             return;
         }
         syncStrip();
         if (!power) return;
         power->light(enabled());
-        power->setToolTip(enabled() ? "Bypass device" : "Enable device");
-        status->setText(enabled() ? (view.slotId ? "#"+QString::number(view.slotId) : busNames[view.bus]) : "Bypass");
+        power->setToolTip(midiPage ? (enabled() ? "Stop sending MIDI notes" : "Send MIDI notes") :
+                           (enabled() ? "Bypass device" : "Enable device"));
+        status->setText(enabled() ? (view.slotId ? "#"+QString::number(view.slotId) : QString{}) : "Bypass");
         meter->levels = view.meters.bus[view.bus];
         meter->update();
         if (graph) graph->update();
@@ -407,7 +475,7 @@ struct DeviceRack::Private {
         power=nullptr; graph=nullptr; meter=nullptr;
         view.trace={}; view.meters={};
         if (content) {
-            for (auto* editor:content->findChildren<QDoubleSpinBox*>()) editor->blockSignals(true);
+            for (auto* editor:content->findChildren<QAbstractSpinBox*>()) editor->blockSignals(true);
             root->removeWidget(content);
             content->hide();
             content->setParent(nullptr);
@@ -421,25 +489,14 @@ struct DeviceRack::Private {
         view.slotId=selection();
         boundIndex=fx.index(view.slotId);
         page=current()?Page(int(current()->type())):(view.bus==Master?Page::Empty:Page::Instrument);
+        midiPage=page==Page::Instrument && instrument().midiPort;
         content = new QWidget(owner);
         auto* layout = new QVBoxLayout(content);
         layout->setContentsMargins(0,0,0,0);
         layout->setSpacing(0);
-        if (page==Page::Empty) {
-            auto* text=caption("Choose a master effect",muted,15);
-            layout->addStretch();
-            layout->addWidget(text,0,Qt::AlignCenter);
-            layout->addSpacing(14);
-            auto* grid=new QGridLayout;
-            grid->setContentsMargins(14,0,14,0);
-            for (int i=0;i<int(FxCatalog.size());++i) {
-                const auto& item=FxCatalog[i];
-                auto* b=button(qstr(item.name),Button::Key,"empty_"+qstr(item.key),[this,kind=item.type]{add(kind);});
-                b->setToolTip(qstr(item.detail));
-                grid->addWidget(b,i/2,i%2);
-            }
-            layout->addLayout(grid);
-            layout->addStretch();
+        if (page==Page::Empty || (list->activate && page!=Page::Instrument)) {
+            // The vacant slot itself opens the shared catalogue. Do not
+            // present a second, incompatible set of quick-add buttons.
             root->addWidget(content,1);
             syncStrip();
             rebuilding=false;
@@ -457,14 +514,17 @@ struct DeviceRack::Private {
         title->setSizePolicy(QSizePolicy::Preferred,QSizePolicy::Preferred);
         top->addWidget(title);
         if(page==Page::Instrument)bindings.emplace_back([this,title]{
-            title->setText(instrument().kinu?"Kinu":instrument().font?"SoundFont":"Instrument");
+            title->setText(instrument().midiPort?"MIDI Out":instrument().kinu?"Kinu":instrument().font?"SoundFont":"Instrument");
         });
         status = caption("",busColors[view.bus],12);
+        if (view.bus==Master && QGuiApplication::palette().window().color().lightness()<120)
+            status->setStyleSheet("color:palette(highlight)");
         top->addWidget(status);
         top->addStretch();
         meter = new MiniMeter;
         top->addWidget(meter,4);
-        top->addWidget(button(page == Page::Instrument ? "Reset instrument level" : "Reset device",
+        meter->setVisible(!midiPage);
+        top->addWidget(button(midiPage?"Reset MIDI port":page == Page::Instrument ? "Reset instrument level" : "Reset device",
                               Button::Reset,"deviceReset",[this]{reset();}));
         layout->addWidget(header);
         body = new QVBoxLayout;
@@ -480,6 +540,7 @@ struct DeviceRack::Private {
         case Page::Utility: makeUtility(); break;
         case Page::Dynamics: makeDynamics(); break;
         case Page::Limiter: makeLimiter(); break;
+        case Page::Neptunia: makeVoice(); break;
         }
         fitControls(owner->width());
         root->addWidget(content,1);
@@ -487,6 +548,37 @@ struct DeviceRack::Private {
         rebuilding = false;
     }
     void makeInstrument();
+    void makeVoice();
+    QSpinBox* portField(bool sender) {
+        auto* spin=new QSpinBox;
+        spin->setObjectName(sender?"midiOutPort":"voiceMixerPort");
+        spin->setAccessibleName(sender?"MIDI Out port":"Neptunia MIDI input port");
+        spin->setToolTip("Internal MIDI port. Match the same number on both devices.");
+        spin->setRange(1,MaxMidiPort);spin->setMinimumSize(86,36);
+        spin->setKeyboardTracking(false);spin->setAlignment(Qt::AlignCenter);
+        spin->setFont(type(15,QFont::DemiBold));
+        // Re-resolve by bus and stable id. A delayed focus-out after an
+        // undo must never write to a replacement or to another track.
+        const int channel=view.bus,id=view.slotId;
+        auto get=[this,sender,channel,id]() -> int* {
+            if(view.bus!=channel || view.slotId!=id)return nullptr;
+            if(sender)return channel<Master && instrument().midiPort ? &instrument().midiPort : nullptr;
+            auto* slot=bus().find(id);
+            if(!slot || slot->type()!=Fx::Neptunia)return nullptr;
+            return &std::get<Neptunia>(slot->settings).port;
+        };
+        bindings.emplace_back([spin,get]{
+            if(auto* value=get();value && spin->value()!=*value){
+                QSignalBlocker block(spin);
+                spin->setValue(*value);
+            }
+        });
+        QObject::connect(spin,&QSpinBox::valueChanged,owner,[this,get](int port) {
+            if(auto* field=get();field && *field!=port)
+                change([&]{*field=port;});
+        });
+        return spin;
+    }
     void makeEq();
     void makeDelay();
     void makeUtility();
@@ -495,8 +587,97 @@ struct DeviceRack::Private {
     void makeLimiter();
 };
 
+void DeviceRack::Private::makeVoice(){
+    body->setContentsMargins(10,5,10,5);
+    body->setSpacing(4);
+    auto& p=bus().get<Neptunia>(view.slotId);
+    auto* route=row();
+    route->addWidget(caption("MIDI In",text));
+    route->addWidget(portField(false));
+    route->addStretch();
+    body->addLayout(route);
+    auto* controls=row();
+    controls->addWidget(dial(p.transposeCents,{"Transpose",-1200,1200,0,100," st",false,{},10},"voiceTranspose"));
+    controls->addWidget(dial(p.formantCents,{"Formant",-1200,1200,0,100," st",false,{},10},"voiceFormant"));
+    controls->addWidget(dial(p.correction,percent("Correction",100),"voiceCorrection"));
+    addDials(controls);
+    auto* second=row();
+    second->addWidget(dial(p.speedMs,{"Speed",0,500,35,1," ms"},"voiceSpeed"),1);
+    second->addWidget(dial(p.glideMs,{"Glide",0,500,25,1," ms"},"voiceGlide"),1);
+    addDials(second);
+    auto* key=row(6);
+    binary(key,"Auto",p.chromatic,"voiceChromatic");
+    const int channel=view.bus,id=view.slotId;
+    auto option=[this,key,channel,id](const QString& name,const QString& label,
+                                      const QStringList& items,int Neptunia::*field,int stretch){
+        auto* combo=selector(name);
+        combo->setAccessibleName(label);
+        combo->addItems(items);
+        combo->setToolTip(label+" for Auto correction. A held MIDI note overrides the scale.");
+        key->addWidget(combo,stretch);
+        // A popup can outlive a slot removal, Undo or bus change.
+        auto get=[this,channel,id,field]() -> int* {
+            if(view.bus!=channel || view.slotId!=id)return nullptr;
+            auto* slot=bus().find(id);
+            if(!slot || slot->type()!=Fx::Neptunia)return nullptr;
+            return &(std::get<Neptunia>(slot->settings).*field);
+        };
+        bindings.emplace_back([combo,get]{
+            if(auto* value=get();value && combo->currentIndex()!=*value){
+                QSignalBlocker block(combo);
+                combo->setCurrentIndex(*value);
+            }
+        });
+        QObject::connect(combo,&QComboBox::currentIndexChanged,owner,[this,get](int value){
+            if(auto* target=get();value>=0 && target && *target!=value)
+                change([&]{*target=value;});
+        });
+    };
+    option("voiceMixerTonic","Tonic",{"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"},
+           &Neptunia::tonic,1);
+    option("voiceMixerScale","Scale",{"Chromatic","Major","Natural Minor","Harmonic Minor"},
+           &Neptunia::scale,3);
+    body->addLayout(key);
+}
+
 void DeviceRack::Private::makeInstrument() {
     auto& inst = instrument();
+    if(inst.midiPort){
+        auto* route=row();
+        route->addWidget(caption("Port",text,14));
+        route->addWidget(portField(true));
+        route->addStretch();
+        if(hostCatalog){
+            auto* choose=button("Replace…",Button::Key,"addInstrument",[this]{hostCatalog(false,view.bus,0,false);});
+            choose->setMinimumSize(108,36);route->addWidget(choose);
+        }
+        body->addLayout(route);
+        auto* destinations=caption("",muted,13);
+        destinations->setObjectName("midiDestinations");
+        destinations->setWordWrap(true);
+        body->addWidget(destinations);
+        bindings.emplace_back([this,destinations,&inst]{
+            QStringList names;
+            for(int t=0;t<=Master;++t){
+                const auto& chain=song().rack.bus[t];
+                for(int i=0;i<chain.count;++i){
+                    const auto* voice=std::get_if<Neptunia>(&chain.entries[i].settings);
+                    if(!voice || !voice->enabled || voice->port!=inst.midiPort ||
+                       (t<Master && (!song().tracks[t].active || song().rack.instruments[t].midiPort)))continue;
+                    const auto title=t==Master?QString("Master"):QString::fromStdString(song().tracks[t].name);
+                    names<<QString("%1 · Neptunia %2").arg(title.isEmpty()?QString("Track %1").arg(t+1):title).arg(i+1);
+                }
+            }
+            const auto body=!inst.enabled?QString("MIDI Out is off."):
+                names.isEmpty()?QString("No receiver on this port. Add Neptunia to the audio track and match its MIDI In port."):
+                names.join("   /   ");
+            const auto value=QFontMetrics(destinations->font()).elidedText(body,Qt::ElideRight,
+                            std::max(460,2*destinations->width()));
+            destinations->setText(value);destinations->setToolTip(body.toHtmlEscaped());
+        });
+        body->addStretch();
+        return;
+    }
     auto* files = row();
     auto* bankName = caption("",text,14);
     bankName->setMinimumWidth(55);
@@ -776,6 +957,41 @@ void DeviceRack::setSession(History* history, std::function<void()> changed) {
 void DeviceRack::addHeaderControl(QWidget* control) {
     d->strip->layout()->addWidget(control);
 }
+void DeviceRack::setInsertOpener(std::function<void(int,int)> open) {
+    d->list->activate=[this,open=std::move(open)](int id){
+        const int bus=d->view.bus;
+        d->choose(id);
+        if(open)open(bus,id);
+    };
+    d->expand->setToolTip("Focus effect slots  ·  Up / Down to select, Enter to edit");
+    if(d->session)d->rebuild();
+}
+void DeviceRack::bindPanel(History& draft,int bus,int id,std::function<void()> changed) {
+    d->panelOnly=true;
+    d->view.bus=bus;
+    d->selection()=id;
+    d->session=&draft;
+    d->changed=std::move(changed);
+    d->strip->hide();
+    d->strip->setEnabled(false);
+    d->list->hide();
+    d->nextInsert->hide();
+    d->filler->hide();
+    setMinimumSize(360,340);
+    d->rebuild();
+}
+void DeviceRack::setChainMonitor(QWidget* view) {
+    if (view==d->chainMonitor) return;
+    if (d->chainMonitor) {
+        d->root->removeWidget(d->chainMonitor);
+        d->chainMonitor->hide();
+        d->chainMonitor->deleteLater();
+    }
+    d->chainMonitor=view;
+    if (view) d->root->addWidget(view,1);
+    d->syncStrip();
+}
+bool DeviceRack::editing() const {return d->before.has_value();}
 bool DeviceRack::cancelGesture() {
     // The host may already be processing its Escape shortcut. Dispatching
     // another key event here would re-enter that shortcut indefinitely.
@@ -841,7 +1057,7 @@ void DeviceRack::setSampleRate(int rate) {
     refresh();
 }
 void DeviceRack::setPlayhead(int tick) {
-    d->view.tick = std::clamp(tick,0,SongTicks);
+    d->view.tick = std::clamp(tick,0,MaxSongTicks);
     if (d->graph && d->page == Page::Delay) d->graph->update();
 }
 void DeviceRack::refresh() { d->refresh(); }

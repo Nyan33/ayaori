@@ -18,7 +18,7 @@ int main(){
     check(m.tick({INT_MAX,1,0})==-1 && m.tick({1,0,0})==-1);
     for(int t=0;t<=SongTicks;++t)check(m.tick(m.position(t))==t);
     auto prior=m;
-    for(auto invalid:{Signature{1,4,4},Signature{SongTicks,4,4},Signature{Step,0,4},
+    for(auto invalid:{Signature{1,4,4},Signature{MaxSongTicks,4,4},Signature{Step,0,4},
                       Signature{0,4,3},Signature{Step,1,32},Signature{0,33,1}})
         check(!m.set(invalid)&&m==prior);
     check(!m.erase(0) && !m.erase(Step));

@@ -21,6 +21,11 @@ a project and a Type 1 MIDI file. It uses Qt input events and a memory audio
 sink, not physical speakers or a touchscreen.
 
 - [x] Reopen the edited project and an embedded sample without its source WAV.
+- [x] Load a [separately approved ABI 2 instrument](desktop/AYPLUG.md),
+  restore a saved track in another Linux process, and retain notes after
+  removal or replacement of its binary (`desktop_ayplug`).
+- [ ] Verify desktop native instrument and companion editor interaction
+  on a physical Windows machine.
 - [x] Check a two-bar source repeated for five bars, mixed signatures, Undo and
   the final partial repeat in the rendered audio.
 - [x] Exercise transport, editor navigation, file preview and browser shortcuts.
@@ -38,6 +43,10 @@ sink, not physical speakers or a touchscreen.
   inside the patch, delete the source WAVs, then reopen the project and
   recall the patch on another channel without changing its mixer effects.
   `--smoke-kinu DIR` compares Play and File → Export for the hybrid song.
+- [x] On Linux, save and reopen a portable Kinu patch, reject a simulated
+  C: destination and recover via an explicit local choice. Check collision,
+  partial-write and read-only handling and move two independent instrument
+  folders. See [portable tests](portable/README.md). Native Windows pending.
 - [x] Add ten independent delays in F9; edit two, bypass one, set another to
   30% Mix, change their order, undo/redo and reopen. Check both device-only
   and mixed projects, full and compact layouts and playback versus PCM16 export
@@ -66,6 +75,7 @@ sink, not physical speakers or a touchscreen.
 ## M1 · Finish an eight-bar idea
 
 - [x] At 120 BPM in 4/4, create Drums, Bass and Lead. Draw Bass A in bars 1–4, duplicate it into bars 5–8, and change the ending. The first four bars must stay untouched.
+- [x] Desktop headless regression: address a linked pass, edit four notes in seven presses with one pencil, then save and reopen the second of two Lead tracks with a gain ramp and Delay. Compare two playback wraps to the two-bar WAV at 44.1 and 48 kHz (`desktop_phrase`). This checks rendered samples, not a physical audio output.
 - [ ] Write the lead over read-only bass ghosts. Audition, snap, resize and edit velocity. Undo a full drag in one step and redo it. Repeat with touch, including a two-finger zoom that creates no stray note.
 - [ ] Save on Android, reopen on Linux and Windows, then export stereo WAV. Check note IDs, timing, velocity and levels. With tails disabled, eight bars must be exactly 16 seconds (768,000 frames at 48 kHz).
 - [x] Simulate a failed save and verify that the previous project still opens. Confirm a malformed file cannot replace the active session.

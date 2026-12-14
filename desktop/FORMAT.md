@@ -11,10 +11,40 @@
 | 7 | Kinu: the Studio payload, ordered rack with patch rows, and optional note expression. |
 | 8 | Kinu layers, modulation matrix, in-patch FX and macro automation. |
 | 9 | Studio with external VST3 bindings. The nested `rackSchema` is 6 without Kinu, 8 with Kinu. |
+| 10 | Studio with a playlist, up to 16 instrument tracks and a separate Master. |
+| 11 | Movable A/B placements, variable song and loop bounds, and distant automation and meter markers. |
+| 12 | Layout 11 plus MIDI Out port and independent Neptunia slot state. |
+| 13 | Layout 12 plus per-insert Neptunia tonic and scale. |
+| 14 | Long or dense piano sources and an expanded MIDI register, using the existing rack schema. |
+| 15 | One or more external ABI 2 instruments, alongside the full piano range and existing rack. |
+
+Each internal sender stores its own port (1–256); zero identifies an ordinary
+instrument. Each Neptunia insert stores its input port, transpose and formant
+in cents, correction in percent, Speed/Glide in milliseconds, Auto and
+bypass. A saved song stores the controls, not detected pitch, held MIDI gates
+or latency history. Save a copy before editing with a newer version.
+
+The old Chromatic switch remains the Auto flag in the same position. A
+schema 12 reader in this build supplies C and Chromatic by default. In
+schema 13, each Neptunia row appends two integers after the port: tonic
+(C=0 through B=11) and scale (Chromatic=0, Major=1, Natural Minor=2,
+Harmonic Minor=3). The outer schema and rackSchema must match for both 12
+and 13. A nondefault selection survives a bypassed insert, Auto off or
+Chromatic ignoring the tonic. An older reader refuses to open or overwrite
+a newer project rather than discarding its key.
 
 Numbers identify layouts; a larger number does not imply a superset. The writer
-uses 2 if neither extension is needed, 3 for Studio-only state, 6 for rack or
-note expression alone, and 5 for their combination. Without external bindings, a Kinu patch (even when bypassed) selects 7 unless its additional state or macro automation needs 8. A note with nonzero initial
+uses 13 if any insert stores a nonzero tonic or scale. Otherwise it uses
+12 when the rack contains MIDI Out or Neptunia. It uses 11 for the
+dynamic arrangement features below, including **Follow last
+clip** on a new Studio project. Without them it uses 10 for playlist state:
+a change to the original three active slots, a custom track name or explicit
+generator, a non-default loop range or scale, or an automation clip with a
+custom range or row. Otherwise it uses 9 for
+external bindings, 7 for a Kinu patch (even when bypassed) or 8 if its layers,
+FX or macro automation need it. Older songs retain the original choices:
+2 for a dry session, 3 for Studio-only state, 6 for rack or note expression
+alone and 5 for their combination. A note with nonzero initial
 pitch trim or pan is a device extension even without a slide. A session must
 pass full validation before it can replace the open one. Unknown layouts,
 unsupported catalog keys and missing bank files do not silently become dry
@@ -31,8 +61,153 @@ A custom SoundFont is stored next to the file as `ayaori-<sha256>.sf2`.
 The loader resolves a validated digest, never an arbitrary path. Keep the
 companion files with the project. The factory bank is generated internally.
 See [device state and limits](../src/devices/README.md#project-files-and-audio).
-The Studio manifest limit includes inline audio: 24 MiB for v3/v5/v7; 72 MiB for v8. Device-only
-manifests are capped at 512 KiB, legacy v1/v2 at 256 KiB.
+The Studio manifest limit includes inline audio: 24 MiB for v3/v5/v7,
+72 MiB for v8/v9 and 384 MiB for v10–v15. Device-only manifests are capped at
+512 KiB, legacy v1/v2 at 256 KiB.
+
+## Downloaded instruments (v15)
+
+Only songs with a native binding use v15. Between `vst3fx` and `playlist`
+there is one non-empty `ayplug` array. Rows have this layout:
+
+`[track, id, processorSha256, glide, firstKeyPlusOne, lastKeyPlusOne, stateHex]`
+
+Track numbers start at one and strictly increase. The reverse-domain ID
+is at most 127 bytes and the processor hash is 64 lowercase hex digits.
+The pitch glide flag is 0 or 1. Both key fields are zero for no command
+range; otherwise subtract one from each to recover inclusive MIDI values.
+Opaque state contains 1–131,072 bytes encoded as lowercase hex. No
+filesystem paths, editor code, artwork, credentials, approvals or audio
+prints are serialized. Instruments are not combined with another source
+or a VST3 print on the same track. Studio effects remain independent.
+
+Decoding does not load a binary. A missing or unapproved installation
+retains these rows and the original notes. For playback and recovery see
+[downloaded instruments](AYPLUG.md). Removing every native binding
+allows the writer to select the earlier applicable layout again.
+
+## Piano roll (v14)
+
+The writer selects v14 only if a source is longer than 15,360 ticks, contains
+more than 256 notes, has a note ending past tick 15,360, or uses a note or
+slide target outside MIDI 24–95. A document marked v14 must use at least
+one of those extensions. The additional address space is sparse: the writer
+stores no rows for empty time. The nested rack keeps its own version (6,
+8, 12 or 13), so neither the new piano range nor a pan retunes an insert.
+
+- Each of A and B holds at most 4,096 notes. Each note may have up to 64
+  slides. Musical pitches are MIDI 12–107 (C0–B7, C4=60); the original
+  sample root-key metadata remains restricted to MIDI 24–95.
+- Source length and placement length are distinct, both on the sixteenth
+  grid. A source may span up to 7,864,320 ticks. A placement must also
+  end within that absolute horizon. The scheduling budget still applies.
+- A simple untrimmed, unrepeated placement grows through the newly edited
+  note, to a bar edge where possible. Another occupied source on the same
+  track, explicit repeats and intentionally trimmed clips are protected.
+  Viewport position, pitch scroll and zoom are not part of the song.
+- v1–v13 readers in this build still enforce each original limit. A wide
+  source cannot be opened by relabelling it as an earlier schema. Use Save
+  As on projects shared with earlier versions.
+
+## Arrangement time (v11)
+
+The source, its placement, the song, the playback loop and the export selection
+are separate. Time is in **absolute 960 PPQ ticks** unless noted otherwise.
+Right edges are exclusive. A meter change starts a new bar, even if it
+interrupts the previous one; it does not retime the arrangement.
+
+- Two independent source slots per track, A and B. Through v13 each holds up to
+  256 notes in **16 quarter notes** (15,360 local ticks). The original
+  `clips[].start` values 0 and 15,360 identify these slots, not the new
+  onsets. Moving or repeating a source never clones its notes or changes IDs.
+- The optional sorted `placements` rows now have five fields:
+  `[track, slot, sourceTicks, playedTicks, onsetCode]`. Slot is 0 or 1.
+  Code 0 keeps the slot's original onset; otherwise subtract 1 to obtain
+  an explicit absolute tick. Omitting a row retains the original onset
+  and a 15,360-tick source and duration. Example: `[2,1,3840,11520,491521]`
+  plays B on track 2 from tick 491,520 (bar 129 in 4/4) for three passes of
+  its first 3,840 ticks. Each note ends by the next repeat or placement
+  edge. Partial last passes are allowed. A and B may appear in either order.
+- Occupied placements cannot overlap, except for the original A-at-zero,
+  B-at-15,360 layout. There A still masks covered B attacks without restarting
+  B's phase. Shortening A reveals the same notes. An empty source contributes
+  no duration to the song.
+- `playlist` retains the v10 fields below, then adds the required final
+  integer `minimumTicks`. Zero follows the last occupied placement or
+  automation end. A positive value reserves at least that much time, even
+  with no notes, but never trims later content. When both the minimum and
+  content are zero, the initial working span is 30,720 ticks. Empty tracks
+  and a linked instrument alone do not count as occupied placements.
+- `playlist.cycle` is either `[0,0]` (follow the full song) or a nonempty
+  explicit loop. In v11 `[0,30720]` is explicit even if the song grows.
+  A loop can lie partly or entirely after the song; it never changes the
+  full export. A one-off seek, viewport position and export selection are
+  not project edits.
+
+Placement onsets, source and played lengths, automation spans, explicit
+loops, minimum length and meter changes use a 240-tick grid. Fine interior
+automation points can still be placed between grid lines. The safety bound
+is 7,864,320 ticks (8,192 quarter notes, or 2,048 bars of 4/4), not a buffer
+allocated in advance. It leaves space for signed sample addresses and
+release tails at 60 BPM and 192 kHz. Up to 4,096 meter markers, including
+the initial marker, are accepted; the last must start before this bound.
+
+Before expanding repeats the reader and editor check a 384 MiB **scheduling
+estimate**, separate from the manifest limit. The calculation charges
+played attacks, matching SoundFont layers, synth voices and slide segments,
+not empty time. It is not a guarantee of process memory, audio-device
+latency, or available storage. A dense arrangement rejected by this check
+can be simplified by shortening filled placements, reducing simultaneous
+layers or removing slides. The project never silently drops a repeat.
+
+When reading v1–v10 the minimum stays at the original 30,720 ticks.
+The old v10 full-span loop `[0,30720]` becomes automatic; shorter loops
+remain explicit. Earlier readers' bounds are still enforced on older
+layouts. New features require v11; older applications will reject these
+files, so use Save As before exchange.
+
+## Playlist and track addresses (v10, retained by v11)
+
+Schemas 1–9 always have **three** active tracks. Reading an old song does
+not reserve new IDs or move its insert chains: the fourth wire bus is the
+Master, never the first new instrument. Saving an expanded song uses the v9
+layout with **16** numbered slots, including gaps. Track numbers, parameter
+owners and sample, placement and plug-in addresses are one-based; global
+tempo has owner 0. The balance array ends with Master level after all 16
+balances. The nested rack has 16 instruments, 17 chains (Master last) and,
+for `rackSchema:8`, 16 entries each in `kinu` and `layers`. Both VST3 lists
+may be empty. A full song can store 48 PCM recordings: one track sample
+and two Kinu layers per slot.
+
+After the VST3 lists, `playlist` contains these keys in order:
+
+- `cycle`: `[first, end]` in absolute ticks. The default is the entire
+  arrangement. Like automation spans, this is a nonempty half-open range
+  on the 240-tick grid, within 0–30,720 in v10. See v11 above for extended bounds.
+- `channels`: 16 rows of `[active, "label", generator]` in slot order.
+  Active is 0 or 1. The label is lowercase hex of at most 192 UTF-8 bytes;
+  no ASCII control characters. Empty means the default label. Generator 0
+  follows the original slot defaults (1 Drums, 2 Bass, others Lead);
+  1, 2 and 3 explicitly select Drums, Bass and Lead on any track.
+- `clips`: one `[id, first, end, row]` for each entry of `automation`, in
+  matching order, up to 256 total. Row 0 means the implicit row; 1–16
+  refer to active tracks and do not change the parameter owner. The first
+  and last key ticks must match the span boundaries. Spans on the same
+  target may touch but never overlap. Playback holds the last key through
+  gaps and uses the base value before the first clip.
+- `scale`: `[root, mode, snap]` with pitch class 0–11 (C–B), mode 0–15
+  (0 chromatic; see [mode IDs](scale.hpp)) and snap 0 or 1. Changing the
+  scale never rewrites saved notes.
+
+Inactive rows must be empty and at default settings, including their rack
+and mixer. Slots 1–3 keep their reserved A/B clip IDs even when inactive.
+Slots 4–16 instead use two zero IDs until activated; adding a track there
+consumes two fresh IDs from `nextId`. Removing a track discards its devices
+and owned automation, not the IDs or settings of the other tracks. Clips
+targeting other parameters on the removed row return to row 0. Removed
+extra clip IDs are not reused. Pre-playlist builds cannot open v10 or v11.
+
+## Studio extension (v3)
 
 Version 3 has the v2 fields with an explicit initial meter, then these ordered keys
 after automation (no user file paths or external lookups):
@@ -55,12 +230,18 @@ after automation (no user file paths or external lookups):
   changes B's timing or creates duplicate note data. The previous v3 reader rejects
   files with this extension rather than guessing or silently dropping it.
 
-Committed fixtures cover v1–v4 and v6, including a v3 project written by
-Studio before integration and an actual ten-delay project from the rack.
-The integration test writes v5, reopens it and verifies note properties, routing
-and embedded samples. Previewing a file is not an edit. Loading a WAV is one
-edit and turns off SF2 on that track, preserving the previous bank. Enabling
-SF2 restores the bank with the embedded sample retained as a fallback.
+Committed fixtures cover v1–v10, including a pre-integration Studio song
+and a ten-delay rack. The v5/v8/v9 fixtures were written by `40bc489`;
+the v9 binding is synthetic and needs no plug-in binary. The
+`device_multitrack` test opens v1–v9 fixtures and checks IDs, routing and
+audio before and after activating slot 16 and reopening v10. The
+`playlist-v10.ayaori` fixture was written by `f6f8fd2` and includes an
+A/B overlap, track 16, tempo, gain, Delay and Master processing.
+`device_long_song` verifies migration, durable v11 state and range safety.
+
+Previewing a file is not an edit. Loading a WAV is one edit and turns off
+SF2 on that track, preserving the previous bank. Enabling SF2 restores the
+bank with the embedded sample retained as a fallback.
 The older Win32 front end does not play device projects; use AyaoriStudio.
 
 ## Kinu extension

@@ -4,6 +4,7 @@
 #include "dynamics.hpp"
 #include "equalizer.hpp"
 #include "room.hpp"
+#include "midi_out.hpp"
 #include <algorithm>
 #include <array>
 #include <string_view>
@@ -14,8 +15,27 @@ namespace ayaori::devices {
 
 constexpr int MaxFx = 16;
 constexpr int MaxFxId = 1000000000;
-enum class Fx : int { Utility=1, Eq=2, Delay=3, Room=4, Dynamics=5, Limiter=6 };
-using Parameters = std::variant<Utility,Equalizer,Delay,Reverb,Compressor,Limiter>;
+// Integer project units round-trip the two pitch controls to one cent.
+// Correction is a percentage; speed and note-to-note glide are milliseconds.
+struct Neptunia {
+    bool enabled{};
+    int transposeCents{},formantCents{},correction=100,speedMs=35,glideMs=25;
+    bool chromatic{}; // Auto correction switch (legacy wire name).
+    int port=1;
+    int tonic{},scale{}; // C..B, Chromatic / Major / Natural Minor / Harmonic Minor.
+    bool valid() const noexcept {
+        return transposeCents>=-1200 && transposeCents<=1200 &&
+               formantCents>=-1200 && formantCents<=1200 &&
+               correction>=0 && correction<=100 && speedMs>=0 && speedMs<=500 &&
+               glideMs>=0 && glideMs<=500 && port>=1 && port<=MaxMidiPort &&
+               tonic>=0 && tonic<12 && scale>=0 && scale<4;
+    }
+    bool operator==(const Neptunia&) const = default;
+};
+constexpr int neptuniaLatency(int rate) noexcept { return (rate*24+999)/1000; }
+
+enum class Fx : int { Utility=1, Eq=2, Delay=3, Room=4, Dynamics=5, Limiter=6, Neptunia=7 };
+using Parameters = std::variant<Utility,Equalizer,Delay,Reverb,Compressor,Limiter,Neptunia>;
 
 struct FxInfo {
     Fx type;
@@ -24,13 +44,13 @@ struct FxInfo {
     Parameters (*make)() noexcept;
 };
 
-// Only executable, serializable zero-latency effects are registered. No
+// Latency is quoted at the reference rate of 48 kHz; runtime uses the actual rate. No
 // discovery by file extension or manifest alone. An external host needs
 // stereo FX I/O, verified state, delay compensation and an editor first.
 template<class T>
 constexpr FxInfo effect(Fx kind, std::string_view key, std::string_view name,
-                        std::string_view category, std::string_view detail) {
-    return {kind,key,name,category,detail,0,[]() noexcept -> Parameters {
+                        std::string_view category, std::string_view detail,int latency=0) {
+    return {kind,key,name,category,detail,latency,[]() noexcept -> Parameters {
         T parameters{};
         parameters.enabled = true;
         return parameters;
@@ -42,7 +62,8 @@ inline constexpr std::array FxCatalog{
     effect<Delay>(Fx::Delay,"delay","Stereo delay","Space","Sync, feedback and ping-pong"),
     effect<Reverb>(Fx::Room,"room","Room reverb","Space","Room decay and damping"),
     effect<Compressor>(Fx::Dynamics,"comp","Compressor","Dynamics","Linked stereo compression"),
-    effect<Limiter>(Fx::Limiter,"limiter","Peak limiter","Dynamics","Sample peak ceiling")
+    effect<Limiter>(Fx::Limiter,"limiter","Peak limiter","Dynamics","Sample peak ceiling"),
+    effect<Neptunia>(Fx::Neptunia,"neptunia","Neptunia","Pitch","MIDI pitch, correction and formant",neptuniaLatency(48000))
 };
 static_assert(FxCatalog.size()==std::variant_size_v<Parameters>);
 inline const FxInfo* describeFx(Fx kind) noexcept {

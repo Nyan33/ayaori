@@ -35,17 +35,23 @@ void Echo::process(const ClockMap& clock, int first, int frames, float* data) no
                                 : d.ms * (.001 * clock.rate);
     const bool ramp = d.sync && !clock.boundaries.empty();
     int tick = ramp ? clock.tick(first) : 0;
+    int start = 0, end = 0, from = 0, to = 0;
+    auto update = [&] {
+        start = clock.frame(tick);
+        end = clock.frame(tick+1);
+        from = clock.frame(tick-d.ticks);
+        to = clock.frame(tick+1-d.ticks);
+    };
+    if (ramp) update();
     for (int i = 0; i < frames; ++i) {
         double distance = fixed;
         if (ramp) {
             // Read the same fraction of a tick exactly d.ticks in the past.
             // Unlike current-BPM * note length this spans tempo changes.
             const int pos = first+i;
-            if (tick < SongTicks && pos >= clock.frame(tick+1)) ++tick;
-            if (tick < d.ticks || tick == SongTicks) distance = 0;
+            if (tick < clock.endTick && pos >= end) { ++tick; update(); }
+            if (tick < d.ticks || tick == clock.endTick) distance = 0;
             else {
-                const int start = clock.frame(tick), end = clock.frame(tick+1);
-                const int from = clock.frame(tick-d.ticks), to = clock.frame(tick+1-d.ticks);
                 distance = std::lerp(double(start-from), double(end-to),
                                      (pos-start) / double(end-start));
             }

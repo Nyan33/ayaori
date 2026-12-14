@@ -4,7 +4,16 @@
 #include <vector>
 
 namespace ayaori {
-// Stable wire IDs, never control indices. Owner 0 = song, 1..3 = track ID.
+inline constexpr int PPQ = 960, Step = PPQ / 4, ClipTicks = 16 * PPQ;
+// Concert MIDI numbers; the editor calls 12 C0, 60 C4. Sample root
+// metadata has a separate, unchanged legacy range.
+inline constexpr int LowestKey=12,HighestKey=107;
+inline constexpr int SongTicks = 2 * ClipTicks; // original wire duration, initial workspace
+// A safety bound on the signed frame address, not a preallocated timeline.
+// At 60 BPM, even a 192 kHz session and its release tails fit in int.
+inline constexpr int MaxSongTicks = 8192 * PPQ;
+inline constexpr int MaxSignatures = 4096;
+// Stable wire IDs, never control indices. Owner 0 = song, 1..3 (1..16 in schema 10) = track ID.
 // Reserve new IDs for future devices; do not pretend to support unknown targets.
 enum class Param : int { Tempo=1, Gain=2, Mute=3, MorphA=101, MorphB=102, Blend=103, Cutoff=104,
                          Macro1=105,Macro2=106,Macro3=107,Macro4=108 };
@@ -18,6 +27,7 @@ inline constexpr bool isKinu(Param id){
 }
 inline constexpr int LegacyAutomation=7+3*int(KinuTargets.size());
 inline constexpr int MaxAutomation=7+3*int(KinuParams.size());
+inline constexpr int MaxPlaylistClips=256;
 struct Target {
     Param param;
     int owner;
@@ -53,22 +63,75 @@ struct Automation {
     int id;
     Target target;
     std::vector<Key> keys;
+    // Absolute tick bounds. An omitted lane uses the parameter owner's row.
+    int first=0, end=SongTicks, lane=-1;
+    bool reposition(int start,int finish,int row);
     bool valid() const;
     double at(int tick) const;
     bool operator==(const Automation&) const = default;
 };
 struct Song;
+// One integral per tempo segment, independent of the distance between points.
+// origin keeps fractional frames across ramps; frame is its rounded address.
+struct TempoSegment {
+    int tick,frame;
+    double origin,bpm,slope;
+    double at(int t,int rate) const noexcept;
+    bool operator==(const TempoSegment&) const = default;
+};
 struct ClockMap {
     int bpm=120, rate=48000;
-    std::vector<int> boundaries; // Empty in constant-tempo sessions.
+    std::vector<TempoSegment> boundaries; // Empty in constant-tempo sessions.
+    int endTick=SongTicks;
     int frame(int tick) const noexcept;
     int tick(int frame) const noexcept;
 };
-ClockMap timeline(const Song&,int rate);
-struct GainTick { int first; float gain, slope; };
-using GainMap=std::vector<GainTick>;
-struct ControlTick {int first;double value,slope;};
-using MotionMap=std::vector<ControlTick>;
+ClockMap timeline(const Song&,int rate,int minimumTicks=0);
+// Keep musical control points, never samples or per-tick rows for the gaps.
+// delta is per tick. The cursor converts it to a per-sample slope using the
+// very same rounded clock boundaries that MIDI, Delay and note starts use.
+struct GainTick { float gain; double delta; };
+struct GainMap {
+    std::vector<Key> gain,mute;
+    int base=100;
+    bool empty() const noexcept { return gain.empty() && mute.empty(); }
+    GainTick operator[](int tick) const noexcept;
+};
+struct ControlTick { double value,delta; };
+struct MotionMap {
+    std::vector<Key> keys;
+    bool empty() const noexcept { return keys.empty(); }
+    ControlTick operator[](int tick) const noexcept;
+};
+template<class Map,class Scalar> class AutomationCursor {
+    const Map* lane=nullptr;
+    const ClockMap* clock=nullptr;
+    int tick=-1,first=0,next=0;
+    Scalar value{},slope{};
+public:
+    AutomationCursor()=default;
+    AutomationCursor(const Map& map,const ClockMap& time) noexcept
+        : lane(map.empty()?nullptr:&map), clock(&time) {}
+    explicit operator bool() const noexcept { return lane!=nullptr; }
+    Scalar at(int frame) noexcept {
+        if(frame>=next || frame<first) {
+            if(tick>=0 && frame==next && tick<clock->endTick){
+                ++tick;
+                first=next;
+            }else{
+                tick=clock->tick(frame);
+                first=clock->frame(tick);
+            }
+            next=clock->frame(tick+1);
+            const auto [v,delta]=(*lane)[tick];
+            value=v;
+            slope=next>first ? Scalar(delta/(next-first)) : Scalar(0);
+        }
+        return value+(frame-first)*slope;
+    }
+};
+using GainCursor=AutomationCursor<GainMap,float>;
+using ControlCursor=AutomationCursor<MotionMap,double>;
 using KinuControls=std::array<MotionMap,KinuParams.size()>;
 KinuControls controls(const Song&,int trackIndex,const ClockMap&);
 GainMap levels(const Song&, int trackIndex, const ClockMap&);

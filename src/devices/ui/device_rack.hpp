@@ -7,7 +7,7 @@
 
 namespace ayaori::devices {
 
-enum class Page { Instrument, Utility, Eq, Delay, Room, Dynamics, Limiter, Empty };
+enum class Page { Instrument, Utility, Eq, Delay, Room, Dynamics, Limiter, Neptunia, Empty };
 
 // Control-thread widget. State belongs to the host History, not this panel.
 // Feed it meter snapshots from the UI thread, never the device callback.
@@ -18,7 +18,15 @@ public:
     void setSession(History* history, std::function<void()> changed);
     // Optional host navigation (e.g. Studio's spectrum toggle). Takes ownership.
     void addHeaderControl(QWidget*);
+    // Studio separates the chain from the editors. A browser-style host
+    // can keep the rack's default integrated presentation instead.
+    void setInsertOpener(std::function<void(int bus,int slotId)>);
+    void setChainMonitor(QWidget*); // takes ownership
+    // Show one insert with no bus browser. The host owns the single-slot
+    // draft and commits its parameters atomically to the live slot.
+    void bindPanel(History& draft,int bus,int slotId,std::function<void()> changed);
     bool cancelGesture();
+    bool editing() const;
     // A standalone rack keeps its native catalog. A host may provide a common
     // browser instead, including insert-before and replace by stable slot ID.
     void setSynthEditor(std::function<void(int bus)>);

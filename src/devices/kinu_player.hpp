@@ -17,10 +17,10 @@ class KinuPlayer {
     KinuPatch patch;
     int rate=0;
     std::vector<std::vector<Voice>> lanes;
-    void mix(const Voice&,const GainMap&,const KinuControls&,int,int,float*) const noexcept;
+    void mix(const Voice&,const GainMap&,const KinuControls&,const ClockMap&,int,int,float*) const noexcept;
 public:
     static constexpr int Polyphony=24;
     void prepare(const Plan&,int track);
-    void render(const GainMap&,const KinuControls&,int first,int frames,float* stereo) const noexcept;
+    void render(const GainMap&,const KinuControls&,const ClockMap&,int first,int frames,float* stereo) const noexcept;
 };
 } // namespace ayaori::devices

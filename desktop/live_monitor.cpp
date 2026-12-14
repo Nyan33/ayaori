@@ -146,6 +146,7 @@ struct LiveMonitor::Control {
         if(!tmp.isValid())throw std::runtime_error("Cannot prepare the live instrument.");
         // Forward only the confirmed processor state, not the user's arrangement.
         ayaori::Song link;
+        if(!link.activate(job.track))throw std::runtime_error("Invalid live target track.");
         link.tracks[job.track].external.binding=job.binding;
         const QString file=tmp.filePath("link.ayaori");
         ayaori::saveSong(link,QFileInfo(file).filesystemFilePath());
@@ -206,7 +207,7 @@ LiveMonitor::LiveMonitor()=default;
 LiveMonitor::~LiveMonitor()=default;
 bool LiveMonitor::start(const QString& worker,const QString& bundle,int track,
                         std::shared_ptr<const ayaori::VstBinding> binding,int frames) {
-    if(track<0 || track>=3 || !binding || !binding->valid() ||
+    if(track<0 || track>=ayaori::devices::Master || !binding || !binding->valid() ||
        !QFileInfo(worker).isExecutable() || !QFileInfo(bundle).exists()) {
         stop();
         return false;

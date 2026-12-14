@@ -33,6 +33,7 @@ def main():
     p.add_argument("worker")
     p.add_argument("project", type=Path)
     p.add_argument("dexed", type=Path)
+    p.add_argument("--effect", type=Path, help="Optional explicitly supplied Steinberg adelay example")
     a = p.parse_args()
     with tempfile.TemporaryDirectory(prefix="ayaori-vst3-") as tmp:
         base = Path(tmp)
@@ -52,6 +53,43 @@ def main():
         error = sum(i*i for i in difference)
         require(error/signal < 1e-10, "reopen changed the preset or MIDI output")
         text = f"{10*math.log10(error/signal):.1f} dB" if error else "bit-identical"
+        # Bind the last available track of an old project. Its two new clip
+        # IDs must not reuse old note IDs. Supply the original track 3 notes
+        # with fresh IDs, and compare the external output at the new address.
+        last = base / "last.ayaori"
+        run(a.worker, "bind", a.project, 16, a.dexed, "auto", last)
+        expanded = json.loads(last.read_text())
+        previous = json.loads(a.project.read_text())
+        require(expanded["schema"] == 10 and expanded["vst3"][0][0] == 16 and
+                expanded["tracks"][:3] == previous["tracks"] and
+                expanded["playlist"]["channels"][15][0] == 1 and
+                expanded["nextId"] == previous["nextId"]+2, "wrong expanded binding")
+        for target, original in zip(expanded["tracks"][15]["clips"], previous["tracks"][2]["clips"]):
+            for _, *note in original["notes"]:
+                target["notes"].append([expanded["nextId"], *note])
+                expanded["nextId"] += 1
+        last.write_text(json.dumps(expanded, separators=(",", ":")))
+        late = base / "last.wav"
+        run(a.worker, "render", last, 16, a.dexed, late)
+        output = load(late)
+        require(len(output)==len(x) and sum((i-j)**2 for i,j in zip(x,output))/signal<1e-10,
+                "Track 16 did not recall the same notes and preset")
+        for index in ("0", "016", "-1", "+1", "3x", "17", "2147483648"):
+            run(a.worker, "bind", a.project, index, a.dexed, "auto", base/"bad.ayaori", fail=True)
+            require(not (base/"bad.ayaori").exists(), "Invalid track created an output")
+        print("Track 16: independent IDs, matching Dexed audio, malformed track IDs refused")
+        if a.effect:
+            inserted, wet = base/"inserted.ayaori", base/"wet.wav"
+            run(a.worker, "bind-fx", last, 15, a.effect, "auto", inserted, fail=True)
+            run(a.worker, "bind-fx", last, 16, a.effect, "auto", inserted)
+            recalled = json.loads(inserted.read_text())
+            require(recalled["vst3fx"][0][0]==16 and recalled["vst3"]==expanded["vst3"],
+                    "Effect bound to a different instrument")
+            run(a.worker, "effect", inserted, 16, a.effect, late, wet)
+            processed = load(wet)
+            require(len(processed)==len(output) and max(map(abs,processed))>100 and processed!=output,
+                    "No effect output on track 16")
+            print("Track 16: adelay changed the signal without replacing the instrument")
         copied = base / "Dexed.vst3"
         shutil.copytree(a.dexed,copied)
         with (copied/"Contents/x86_64-linux/Dexed.so").open("ab") as f:

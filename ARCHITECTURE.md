@@ -15,9 +15,14 @@ Use a matte graphite grid, clear bar lines and amber focus. Reserve physical dep
 [Android builds](docs/ANDROID.md) cross-compile this same core with
 `AYAORI_CORE_ONLY`. The independent Live Keys experiment is not an
 Android port of Studio. The [ABI 1 chip host](native/README.md) also
-reuses the core but builds separately; neither it nor the
-[standalone SDK](https://github.com/Nyan33/ayaori-plugin-sdk) installs a
-generic AyPlug loader in the desktop editor.
+reuses the core but builds separately. Studio hosts a
+[bounded ABI 2 instrument subset](desktop/AYPLUG.md) using the
+[standalone SDK](https://github.com/Nyan33/ayaori-plugin-sdk). Discovery
+reads metadata only. A trusted processor runs **in-process**, rendering
+to an immutable sparse print on a worker; an independently approved
+companion editor lives on the UI thread. The core only stores portable
+state and reads sample blocks. No installed plug-ins or SDK are needed
+to read a project. This is separate from the optional VST3 process.
 
 `-DAYAORI_DESKTOP=ON` selects a Qt Widgets test host; it is not the proposed
 Qt Quick Android client. The widget tree is disposable: clip, placement,
@@ -28,6 +33,20 @@ Instruments are independent of the stereo processor catalog. Bypass skips
 one processor; host Mix blends that slot's input with its processed output.
 A latency-reporting effect cannot be registered without delay compensation.
 Per-machine options, pinned folders and gesture state stay out of the song.
+
+Studio starts with `Song::blank()`; the three-track example is an
+explicit file-menu action. Up to 16 instrument slots retain stable indices
+across deletion. The active set, rather than a dense prefix, drives the
+playlist, mixer, monitor and exporters. The final bus is always Master.
+The legacy three-track formats still map their fourth bus to Master.
+The scale guide belongs to the project, but note highlighting, gestures,
+scroll position and the open editor never change stored pitch implicitly.
+
+Schema 10 stores loop boundaries separately from pattern repetition.
+Non-overlapping automation clips may share a parameter. A clip's display
+row is distinct from its target owner, so moving a clip never retargets
+the control. Project loading maps schemas 1–9 to the original full-range
+automation and inactive extra slots; see [wire versions](desktop/FORMAT.md).
 
 Studio's sidebar, Add Instrument, Add FX and Replace share a catalog and
 role-filtered views. Discovery is a cancellable worker that inspects names,
@@ -50,6 +69,11 @@ after voice summation and before the independent mixer chain. Portable
 preset loading does not replace mixer inserts or project automation.
 The same offline and live signal path runs without Qt widgets or a worker.
 See [Kinu design decisions](desktop/KINU-DESIGN.md).
+
+[Portable user data](portable/README.md) is a host-side file operation,
+not part of the engine, project schema or audio callback. Only an explicit
+save creates a file. The editor derives its destination from the application
+or verified external package, never from project or preset content.
 
 Playback pulls an immutable plan with an audio-thread-owned Player through a
 single-producer/single-consumer mailbox. Both are prepared off the callback.
@@ -147,9 +171,9 @@ The prototype in [README](README.md) uses Win32/GDI+ and a polling waveOut adapt
 The builder migrates v1 into an empty automation list. A v2 clip encodes
 `[id, target, owner, [[tick, value, hold], ...]]`. Stable parameter IDs are
 1 (global tempo, owner 0), 2 (gain) and 3 (mute), with track IDs 1–3 for
-the latter two. Track layout is fixed in this slice. Unknown targets are
+the latter two. Track layout was fixed in this historical slice. Unknown targets are
 rejected rather than silently lost. Each address has at most one independent
-full-song clip. Future device IDs need a new version and migration.
+full-song clip in v2. Schema 10 adds disjoint ranges and placement rows.
 
 For a linear tempo ramp the integrator accumulates the integral of seconds
 per tick from the start of each segment. Only absolute sample boundaries

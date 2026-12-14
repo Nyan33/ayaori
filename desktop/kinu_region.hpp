@@ -33,7 +33,7 @@ class KinuRegion final : public QWidget {
     void mouseMoveEvent(QMouseEvent*) override;
     void mouseReleaseEvent(QMouseEvent*) override;
     void keyPressEvent(QKeyEvent*) override;
-    void hideEvent(QHideEvent*) override;
+    bool event(QEvent*) override;
 public:
     std::function<void()> begin,updateDraft;
     std::function<void(bool)> finish;

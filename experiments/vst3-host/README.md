@@ -9,12 +9,14 @@ without running or rewriting the arrangement.
 
 ## Play the selected instrument
 
-1. Select a clip. Use **Project → Attach / relink VST3 instrument** to pick
-   the local bundle folder (not its internal DLL), then confirm the trust
-   prompt. This includes loading before enabling the keyboard.
-2. Use **Project → Play VST3 on typing keyboard** (**Ctrl+K**) or the keyboard
-   icon next to Ghost on the piano roll. Wait for the live key range in the
-   status bar. Click the piano roll if focus is in another control.
+1. Use **Options → Plug-in folders** to check the search folders and
+   **Apply and rescan**. Press **Ctrl+Shift+T**, switch on **VST3**, choose
+   an instrument and confirm its path. To restore a saved patch, select
+   the track and use **Project → VST3 → Attach / relink instrument** instead.
+   See the [Studio browser guide](../../desktop/LIBRARY.md#load-a-vst3).
+2. Open the piano roll and use **Project → VST3 → Play on typing keyboard**
+   (**Ctrl+K**) or the keyboard icon. Click the piano roll if focus is in
+   another control.
 3. **A W S E D F T G Y H U J K** play chromatic C4–C5. The same positions
    work on the Russian layout. **Z/X** move by an octave. Hold multiple keys,
    or press and slide on the piano strip. With note audition enabled,
@@ -45,9 +47,9 @@ fresh start; it does not automatically launch a failing module again.
 - SDK pin: VST 3.8.1, commit `3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96`.
 - Configure with `-DAYAORI_VST3_SDK=/absolute/path/to/sdk` and optionally
   `-DAYAORI_DESKTOP=ON`. No SDK, DLL, plugin, or auto-download is bundled.
-- Studio: use Load VST3 in Add Instrument / Add FX, or the VST3 mixer menu.
-  Select a local bundle
-  containing one instrument class and confirm. A linked track replaces the
+- Studio: use the VST3 filter in Add Instrument / Add FX or the VST3 mixer
+  menu. Compatible multi-class bundles can expose separate processors via
+  moduleinfo.json. A linked track replaces the
   previous built-in instrument until detached. Playback and WAV use the same
   cached result. A project stores its processor state and class/binary
   identities, not the plugin's install path. Relink a trusted local copy on a
@@ -65,6 +67,11 @@ fresh start; it does not automatically launch a failing module again.
   ordering/interleaving with native inserts, master inserts, reported
   latency compensation, native editors, true low-latency playback,
   and the Wine/Box64 Android backend are not wired in. The phone lab is separate.
+
+Worker commands use one-based track numbers 1–16, never a master index.
+Only an explicit instrument `bind` can activate an unused slot. Binding an
+effect, live monitoring or relinking a missing instrument cannot. Legacy
+projects keep their original three tracks when a new track is added.
 
 Run the fixture with the published, unmodified Dexed 1.1.1 Linux VST3
 from https://github.com/asb2m10/dexed/releases/tag/v1.1.1:
@@ -88,6 +95,10 @@ cmake -S . -B build -DAYAORI_DESKTOP=ON \
 cmake --build build --config Release
 ctest --test-dir build -C Release -R 'desktop_(live_|vst3|audio)' --output-on-failure
 ```
+
+The offline Python fixture checks the same MIDI and Dexed on tracks 3
+and 16. Add `--effect /path/adelay.vst3` to that command to verify the
+insert on track 16 too. The live fixture also opens the last track.
 
 The optional effect is Steinberg's adelay sample. Omit that argument to
 test just the instrument. The Qt headless checks exercise the keyboard

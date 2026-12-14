@@ -5,5 +5,12 @@
     <file alias="power-off.png">../artwork/power-off.png</file>
     <file alias="sync-on.png">../artwork/sync-on.png</file>
     <file alias="sync-off.png">../artwork/sync-off.png</file>
+    <file alias="key-down.png">../artwork/key-down.png</file>
+    <file alias="key-latched.png">../artwork/key-latched.png</file>
+    <file alias="key-up.png">../artwork/key-up.png</file>
+    <file alias="power-off-down.png">../artwork/power-off-down.png</file>
+    <file alias="power-on-down.png">../artwork/power-on-down.png</file>
+    <file alias="sync-off-down.png">../artwork/sync-off-down.png</file>
+    <file alias="sync-on-down.png">../artwork/sync-on-down.png</file>
   </qresource>
 </RCC>

@@ -21,7 +21,6 @@ struct Browser final : QWidget {
     QComboBox* locations;
     QVBoxLayout* box;
     Button *favorite,*back,*up;
-    QLabel* count;
     QWidget *audition,*wave;
     QLabel *sampleName,*info;
     Button *listen,*autoListen,*assign;
@@ -42,6 +41,7 @@ struct Browser final : QWidget {
     void refreshLocations();
     void updateCount();
     QString fileAt(const QModelIndex& idx) const;
+    void addSample();
     void activate(QModelIndex idx);
 };
 }

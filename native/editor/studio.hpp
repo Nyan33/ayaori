@@ -13,7 +13,7 @@
 #include <QMenuBar>
 #include <QMediaDevices>
 #include <QMessageBox>
-#include <QSaveFile>
+#include "../../portable/dialog.hpp"
 #include <QStatusBar>
 #include <QTimer>
 #include <iostream>
@@ -29,6 +29,7 @@ static fs::path filePath(const QString& path) {
 class Studio final:public QMainWindow {
     const Module& module;
     AyPanel* panel;
+    ayaori::portable::Location patchHome;
     QAudioFormat format;
     std::unique_ptr<Preview> source;
     std::unique_ptr<QAudioSink> sink;
@@ -52,19 +53,17 @@ class Studio final:public QMainWindow {
         statusBar()->showMessage(sink->error()==QAudio::NoError?audio.description():"Audio start failed",2500);
     }
     void save() {
-        auto path=QFileDialog::getSaveFileName(this,"Save instrument",{},"Ayaori preset (*.aypreset)");
-        if(path.isEmpty())return;
         auto data=panel->state();
-        QSaveFile file(path);
-        check(file.open(QIODevice::WriteOnly) &&
-              file.write(reinterpret_cast<const char*>(data.data()),qint64(data.size()))==qint64(data.size()) &&
-              file.commit(),"could not save preset");
+        const auto path=ayaori::portable::saveDialog(this,patchHome,"Save instrument","aypreset",data);
+        if(!path.isEmpty())statusBar()->showMessage("Saved: "+path,8000);
     }
     void open() {
-        auto path=QFileDialog::getOpenFileName(this,"Open instrument",{},"Ayaori preset (*.aypreset)");
+        auto path=QFileDialog::getOpenFileName(this,"Open instrument",ayaori::portable::initialFolder(patchHome),
+                                              "Ayaori preset (*.aypreset)");
         if(path.isEmpty())return;
         check(panel->restore(readBounded(filePath(path),AY_MAX_STATE)),"invalid or incompatible preset");
         stop();
+        statusBar()->showMessage("Loaded: "+QDir::toNativeSeparators(path),8000);
     }
     void song(bool exportFile) {
         auto input=QFileDialog::getOpenFileName(this,"Open prototype session",{},"Ayaori (*.ayaori)");
@@ -102,7 +101,8 @@ class Studio final:public QMainWindow {
         statusBar()->showMessage("WAV saved",1800);return true;
     }
 public:
-    explicit Studio(const Module& mod):module(mod) {
+    explicit Studio(const Module& mod):module(mod),
+        patchHome(ayaori::portable::Location::external(mod.path,mod.api->id)) {
         panel=new AyPanel(mod,this);setCentralWidget(panel);setWindowTitle(mod.api->name);
         format.setSampleRate(48000);format.setChannelCount(2);format.setSampleFormat(QAudioFormat::Int16);
         auto* menu=menuBar()->addMenu("&File");

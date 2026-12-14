@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "catalog_view.hpp"
 #include "window.hpp"
+#include "ay_host.hpp"
+#include "channels.hpp"
+#include <QMessageBox>
+#include <QDir>
 #include "src/devices/factory_bank.hpp"
 #include <QDialog>
 #include <QPushButton>
@@ -24,35 +28,78 @@ SoundSource decode(const Entry& e){
     }catch(const std::exception& ex){return {{},{},QString::fromUtf8(ex.what())};}
 }
 }
-void Window::picker(bool effects,int target,int anchor,bool replace){
-    if(target<0||target>3||(!effects&&target==3))return;
+void Window::picker(bool effects,int target,int anchor,bool replace,bool vstOnly){
+    if(target<0 || target>devices::Master || (!effects&&target==devices::Master))return;
+    if(effects&&!channelVisible(song,target)){error("Add an instrument track first.");return;}
+    const bool external=target!=devices::Master && !replace && !anchor;
+    const bool relink=vstOnly && external && bool(effects?song.tracks[target].externalFx.source.binding:
+                                                         song.tracks[target].external.binding);
     auto d=new QDialog(this);
     d->setAttribute(Qt::WA_DeleteOnClose);d->setObjectName(effects?"fxCatalog":"instrumentCatalog");
-    auto title=effects?(replace?"Replace FX":"Add FX"):"Add Instrument";
-    d->setWindowTitle(QString("%1  ·  %2").arg(title,trackName[target]));
+    const auto title=relink?"Relink VST3":effects?(replace?"Replace FX":"Add FX"):
+                     channelVisible(song,target)?"Replace instrument":"Add Instrument";
+    const auto dest=channelVisible(song,target)?channelName(song,target):QString("Track %1").arg(target+1);
+    d->setWindowTitle(QString("%1  ·  %2").arg(title,dest));
     auto layout=column(d,7,5);
     auto top=row(bar(layout,32),7,4);
     label(top,title,ink,15,true);top->addStretch();
-    label(top,trackName[target],trackColor[target],14,true);
-    auto panel=new CatalogView(*this,effects?CatalogUse::Effect:CatalogUse::Instrument,target,replace);
+    auto titleFont=type(14,true);
+    label(top,QFontMetrics(titleFont).elidedText(dest,Qt::ElideMiddle,180),trackColor[target],14,true);
+    auto panel=new CatalogView(*this,effects?CatalogUse::Effect:CatalogUse::Instrument,target,replace,external);
     layout->addWidget(panel,1);
-    if(target<3 && !replace){
-        auto* local=new QPushButton(effects?"Load VST3 effect…":"Load VST3 instrument…",d);
-        layout->addWidget(local);
-        connect(local,&QPushButton::clicked,this,[this,d,effects,target]{
-            d->accept();if(effects)chooseVstFx(target);else chooseVst(target);
-        });
-    }
-    panel->choose=[this,d,anchor,replace](Entry entry,int bus){
-        d->accept();install(entry,bus,anchor,replace);
+    if(relink){
+        const auto& channel=song.tracks[target];
+        const auto& prior=effects?channel.externalFx.source.binding:channel.external.binding;
+        panel->showVst3(QString::fromStdString(prior->classId));
+    }else if(vstOnly)panel->showVst3();
+    panel->choose=[this,d,anchor,replace,relink](Entry entry,int bus){
+        // Keep the picker alive while a modal trust prompt is open. The
+        // entry is a value; a rescan may replace the model in that interval.
+        if(entry.device==Device::Vst3 || entry.device==Device::Ayplug){
+            d->hide();install(entry,bus,anchor,replace,relink);d->accept();
+        }else{d->accept();install(entry,bus,anchor,replace);}
     };
-    d->resize(364,prefs.touch?500:365);d->open();panel->focusSearch();
+    d->resize(388,prefs.touch?514:416);d->open();panel->focusSearch();
 }
-void Window::install(const Entry& entry,int target,int anchor,bool replace){
-    if(target<0||target>3||!entry.available())return;
+void Window::install(const Entry& entry,int target,int anchor,bool replace,bool relink){
+    if(target<0||target>devices::Master||!entry.available())return;
+    if(entry.device==Device::Ayplug){ay->attach(entry,target);return;}
+    if(entry.device==Device::Vst3){
+        if(target==devices::Master || anchor || replace)return;
+        const bool effect=entry.role==Role::Effect;
+        if(effect && song.rack.instruments[target].midiPort){
+            error("MIDI Out sends notes only. Add effects to the receiving audio track.");
+            return;
+        }
+        if(effect&&!channelVisible(song,target)){error("Add an instrument track first.");return;}
+        const auto& channel=song.tracks[target];
+        const auto& prior=effect?channel.externalFx.source.binding:channel.external.binding;
+        const bool keep=prior&&relink;
+        if(keep&&!entry.vstClass.isEmpty()&&entry.vstClass.toStdString()!=prior->classId){
+            error("Select the original plug-in class to restore this patch.");return;
+        }
+        const auto verb=keep?"Relink":(prior||(!effect&&channelVisible(song,target)))?"Replace":"Load";
+        const auto dest=channelVisible(song,target)?channelName(song,target):QString("Track %1").arg(target+1);
+        QMessageBox prompt(QMessageBox::Question,"VST3",{},QMessageBox::Yes|QMessageBox::Cancel,this);
+        prompt.setObjectName("vstTrust");
+        prompt.setTextFormat(Qt::PlainText);
+        prompt.setText(QString("%1 %2 as %3 on %4?").arg(verb,entry.name,effect?"an effect":"an instrument",dest));
+        prompt.setInformativeText(QString("%1\n\nOnly load plug-ins you trust. Native code runs in a separate process, not a sandbox.")
+                              .arg(QDir::toNativeSeparators(entry.location)));
+        prompt.setDefaultButton(QMessageBox::Cancel);
+        prompt.button(QMessageBox::Yes)->setText(verb);
+        if(prompt.exec()!=QMessageBox::Yes)return;
+        if(effect)attachVstFx(target,entry.location,entry.vstClass,!keep);
+        else attachVst(target,entry.location,entry.vstClass,!keep,entry.name);
+        return;
+    }
     if(entry.device==Device::Insert){
         auto* effect=devices::describeFx(entry.key.toStdString());
-        if(!effect||effect->latencyFrames)return;
+        if(!effect || (effect->latencyFrames && effect->type!=devices::Fx::Neptunia))return;
+        if(target!=devices::Master && song.rack.instruments[target].midiPort){
+            error("MIDI Out sends notes only. Add effects to the receiving audio track.");
+            return;
+        }
         auto& fx=song.rack.bus[target];
         if(anchor&&!fx.find(anchor))return;
         auto before=song;
@@ -60,10 +107,11 @@ void Window::install(const Entry& entry,int target,int anchor,bool replace){
         if(!id){status->setText("Cannot insert another effect on this channel.");return;}
         if(!commit(before))return;
         mixer->inspect(target,id);
-        status->setText(entry.name+"  →  "+trackName[target]+"     •     F9 to edit the chain");
+        if(effect->type==devices::Fx::Neptunia)editEffect(target,id);
+        if(mode!=View::Mixer)status->setText(entry.name+"  →  "+channelName(song,target));
         return;
     }
-    if(target==3)return;
+    if(target==devices::Master)return;
     const auto request=++libraryTicket[target];
     if(entry.device==Device::Kinu){
         auto& current=song.rack.instruments[target];
@@ -71,44 +119,82 @@ void Window::install(const Entry& entry,int target,int anchor,bool replace){
             auto before=song;
             if(!current.kinu){current={};current.kinu.emplace();}
             current.enabled=true;
-            song.tracks[target].external={};
+            song.tracks[target].external={};song.tracks[target].ay={};
+            activateTrack(target,entry.name);
             if(!commit(before))return;
         }
-        sound.stopPreview();mixer->inspect(target);editKinu(target);
+        sound.stopPreview();
+        if(track!=target)select(target,slot);
+        mixer->inspect(target);editKinu(target);
+        return;
+    }
+    if(entry.device==Device::MidiOut){
+        for(const auto& lane:song.automation)
+            if(lane.target.owner==target+1 && isKinu(lane.target.param)){
+                error("Remove Kinu automation before replacing this instrument.");return;
+            }
+        for(const auto& clip:song.tracks[target].clips)for(const auto& note:clip.notes)
+            if(note.fine || note.pan || !note.slides.empty()){
+                error("MIDI Out needs plain notes. Reset slides, pan and fine tuning first.");return;
+            }
+        auto before=song;
+        auto& current=song.rack.instruments[target];
+        if(!current.midiPort){
+            auto& channel=song.tracks[target];
+            channel.external={};channel.externalFx={};channel.sample={};channel.ay={};
+            current=devices::Instrument::midiOut(1);
+            activateTrack(target,entry.name);
+            if(!commit(before))return;
+        }
+        sound.stopPreview();
+        sound.stopAudition();
+        if(track!=target)select(target,slot);
+        mixer->inspect(target);
         return;
     }
     if(entry.device!=Device::Wave){
         for(const auto& lane:song.automation)if(lane.target.owner==target+1&&isKinu(lane.target.param)){
-            status->setText("Remove Kinu clips in F8 before replacing the synth. Bypass keeps the clips.");return;
+            error("Remove Kinu automation clips before replacing the synth. Bypass keeps the clips.");return;
         }
     }
     // The chosen file may still be decoding after a project switch or
     // another edit. Never let a stale request overwrite a newer source.
-    auto finish=[this,request,target,entry,old=song.rack.instruments[target],sample=song.tracks[target].sample,ext=song.tracks[target].external](SoundSource result){
+    auto finish=[this,request,target,entry,old=song.rack.instruments[target],sample=song.tracks[target].sample,ext=song.tracks[target].external,nativeSource=song.tracks[target].ay](SoundSource result){
         if(request!=libraryTicket[target])return;
         auto& current=song.rack.instruments[target];
-        if(current!=old||song.tracks[target].sample!=sample||song.tracks[target].external!=ext){
+        if(current!=old||song.tracks[target].sample!=sample||song.tracks[target].external!=ext || song.tracks[target].ay!=nativeSource){
             status->setText("The instrument changed while loading. Pick the sound again.");return;
         }
-        if(!result.error.isEmpty()){status->setText("Cannot load "+entry.name+": "+result.error);return;}
+        if(!result.error.isEmpty()){error("Cannot load "+entry.name+": "+result.error);return;}
         auto before=song;
-        auto& slot=song.tracks[target].sample;
-        song.tracks[target].external={};
+        auto& sourceSample=song.tracks[target].sample;
+        song.tracks[target].external={};song.tracks[target].ay={};
         if(result.wave){
-            constexpr int root[]{36,41,60};
-            slot={result.wave,root[target]};current.enabled=false;
+            const int root=sampleRoot(song.tracks[target],target);
+            sourceSample={result.wave,root};
+            if(current.midiPort)current={};
+            current.enabled=false;
         }else if(result.font){
             const auto& patch=result.font->presets().front();
             current={true,result.font,patch.bank,patch.program};
-        }else{current={};slot={};}
+        }else{
+            current={};sourceSample={};
+            song.tracks[target].generator=entry.key=="drums"?0:entry.key=="bass"?1:entry.key=="lead"?2:-1;
+        }
+        activateTrack(target,entry.key=="native"?QString():entry.name);
         if(before!=song&&!commit(before)){
             status->setText("Cannot switch this track: check slide notes and expression.");return;
         }
-        sound.stopPreview();mixer->inspect(target);
-        status->setText(entry.name+"  →  "+trackName[target]+"     •     F9 to inspect the instrument");
+        sound.stopPreview();
+        if(track!=target)select(target,slot);
+        mixer->inspect(target);
+        // A newly activated channel is already named and selected. Don't
+        // cover the arrangement with a redundant "Lead → Lead" toast.
+        const auto title=channelName(song,target);
+        if(mode!=View::Mixer&&before.tracks[target].active&&entry.name!=title)
+            status->setText(entry.name+"  →  "+title);
     };
     if(entry.device==Device::Native){finish({});return;}
-    status->setText("Loading "+entry.name+"…");
     auto task=new QFutureWatcher<SoundSource>(this);
     connect(task,&QFutureWatcher<SoundSource>::finished,this,[task,finish]{
         task->deleteLater();finish(task->result());

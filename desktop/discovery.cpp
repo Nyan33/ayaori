@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "library.hpp"
+#include "../third_party/ayplug/catalog.hpp"
+#include "discovery_vst3.hpp"
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
@@ -72,8 +74,24 @@ void readPackage(Entry& e,const QFileInfo& bundle){
     e.role=instrument?Role::Instrument:Role::Effect;
     e.name=title;
     e.detail=vendor+"  ·  "+target;
-    e.reason=regular(QFileInfo(root.filePath(module))) ?
-        "AYPLUG host unavailable in this Studio build" : "Missing or inaccessible AYPLUG module";
+    if(!regular(QFileInfo(root.filePath(module)))){
+        e.reason="Missing or inaccessible AYPLUG module";return;
+    }
+    const auto found=ayaori::sdk::parse({bytes.constData(),size_t(bytes.size())});
+    if(found.status!=ayaori::sdk::Status::ok){
+        e.reason=QString::fromStdString(std::string(ayaori::sdk::reason(found.status)));return;
+    }
+    if(!instrument || !found.meta.midi){e.reason="Only ABI2 MIDI instruments are supported";return;}
+    e.ayId=QString::fromStdString(found.meta.id);
+    e.ayPin=QString::fromStdString(found.meta.sha256);
+    e.device=Device::Ayplug;
+    e.reason.clear();
+}
+// User content is neither a plug-in nor a directory to traverse for one.
+// Keep numbers of patches and auxiliary files out of the scan budget.
+bool portableData(const QString& name){
+    return name.endsWith(".ayplug.data",Qt::CaseInsensitive) ||
+           name.compare("Ayaori.data",Qt::CaseInsensitive)==0;
 }
 bool pluginBundle(const QString& ext){
     static const QStringList types{"vst3","clap","lv2","component","vst","aaxplugin","ayplug"};
@@ -96,6 +114,7 @@ bool describe(Entry& e,const QFileInfo& f,Source source,const QString& ext){
     }
     if(source==Source::Plugins && (pluginBundle(ext) || (!folder && ext=="dll"))){
         if(ext=="ayplug"){readPackage(e,f);return true;}
+        if(ext=="vst3")return true;
         e.category=ext=="component"?"Audio Unit":ext.toUpper();
         e.reason=!folder && (!regular(f) || f.size()==0)?"Empty or inaccessible file":
             ext=="dll"?"Unverified library. No VST2 host":
@@ -112,22 +131,42 @@ bool describe(Entry& e,const QFileInfo& f,Source source,const QString& ext){
     return false;
 }
 }
-Scan discover(const Folders& folders,const StopFlag& stop){
+Scan discover(const Folders& folders,const StopFlag& stop,ScanConfig options){
     Scan result;
     struct Dir {QString path;int depth;};
     int visited=0;
     QSet<QString> files;
+    qint64 metadataBudget=16*1024*1024;
+    auto collect=[&](const QFileInfo& file,Source source,const QString& ext){
+        Entry item;
+        if(!describe(item,file,source,ext)||files.contains(item.key))return;
+        files.insert(item.key);
+        if(ext=="vst3"){
+            for(auto& candidate:vst3Candidates(std::move(item),file,options.vstWorker,metadataBudget)){
+                if(result.entries.size()>=resultLimit){result.truncated=true;break;}
+                result.entries.push_back(std::move(candidate));
+            }
+        }else result.entries.push_back(std::move(item));
+    };
     for(const auto source:{Source::Plugins,Source::Samples}){
         QSet<QString> seen;
         QList<Dir> dirs;
-        for(const auto& path:folders.paths(source)){
+        auto paths=folders.paths(source);
+        if(source==Source::Plugins && options.systemLocations && folders.systemVst3){
+            for(const auto& path:Folders::vst3Locations())
+                if(QFileInfo(path).isDir())paths.append(path);
+        }
+        for(const auto& path:paths){
             if(stop->load())return {};
             QFileInfo f(path);
             const auto real=f.canonicalFilePath();
             if(real.isEmpty() || !f.isDir() || !f.isReadable()){
                 result.warnings.push_back("Folder unavailable: "+QDir::toNativeSeparators(path));continue;
             }
-            dirs.append({real,0});
+            if(source==Source::Plugins && portableData(f.fileName()))continue;
+            if(source==Source::Plugins && f.suffix().compare("vst3",Qt::CaseInsensitive)==0){
+                if(!linked(f))collect(QFileInfo(real),source,"vst3");
+            }else dirs.append({real,0});
         }
         // Explicit stack so we never descend into a plug-in bundle, junction
         // or linked child. Overlapping roots are visited once per purpose.
@@ -148,13 +187,11 @@ Scan discover(const Folders& folders,const StopFlag& stop){
                 const auto f=it.nextFileInfo();
                 if(linked(f))continue;
                 const auto ext=f.suffix().toLower();
+                if(f.isDir() && source==Source::Plugins && portableData(f.fileName()))continue;
                 if(f.isDir() && !pluginBundle(ext)){
                     dirs.append({f.absoluteFilePath(),d.depth+1});continue;
                 }
-                Entry item;
-                if(!describe(item,f,source,ext) || files.contains(item.key))continue;
-                files.insert(item.key);
-                result.entries.push_back(std::move(item));
+                collect(f,source,ext);
             }
         }
         if(result.truncated)break;

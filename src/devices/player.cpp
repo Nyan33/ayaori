@@ -2,8 +2,98 @@
 #include "player.hpp"
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace ayaori::devices {
+
+MidiBlock::MidiBlock(const Plan& plan) {
+    // At 8 kHz and 200 BPM one Step is still 600 frames, more than one
+    // quantum. A block can cross one loop boundary, hence two independent
+    // windows and at most two chases of 12 voices on each of the 16 tracks.
+    static_assert(8000*60/200/4 > MidiBlockFrames);
+    scratch.resize(2*(plan.midi.peak+12*MaxTracks+1));
+}
+
+void MidiBlock::begin(const Plan& plan,int position,int frames,bool loop,
+                      int previousFrames,bool resync) noexcept {
+    source=&plan;
+    first=position;
+    count=std::clamp(frames,0,MidiBlockFrames);
+    history=std::max(previousFrames,0);
+    looping=loop;
+    chase=resync;
+}
+
+int MidiBlock::position(int upstream,int offset) const noexcept {
+    if(!source || upstream<0 || offset<0 || offset>=count)return 0;
+    const auto range=source->range(looping);
+    int64_t frame=int64_t(first)+offset-upstream;
+    if(!looping)return int(std::clamp<int64_t>(frame,0,std::numeric_limits<int>::max()));
+    const auto period=range.end-range.first;
+    if(period<=0)return range.first;
+    frame=(frame-range.first)%period;
+    return range.first+int(frame<0?frame+period:frame);
+}
+
+int MidiBlock::contiguous(int upstream,int offset) const noexcept {
+    if(!source || upstream<0 || offset<0 || offset>=count)return 0;
+    const int left=count-offset;
+    if(!looping)return left;
+    return std::min(left,source->range(true).end-position(upstream,offset));
+}
+
+std::span<const MidiEvent> MidiBlock::events(int port,int upstream) const noexcept {
+    if(!source || !count || port<1 || port>MaxMidiPort || upstream<0)return {};
+    const auto score=source->midi.steps();
+    const auto range=source->range(looping);
+    const int skip=std::clamp(upstream-history,0,count);
+    std::size_t used=0;
+    auto put=[&](MidiEvent message,int offset) {
+        if(used<scratch.size()) {
+            message.offset=offset;
+            scratch[used]=message;
+        }
+        ++used;
+    };
+    // Empty pipeline history is not the previous pass. In particular a
+    // delayed insert must not chase a future loop note during start-up.
+    if(skip && chase)put({MidiKind::Panic,0,port},0);
+    for(int offset=skip;offset<count;) {
+        const int frame=position(upstream,offset);
+        const int n=contiguous(upstream,offset);
+        if(n<=0)break;
+        if(!looping && frame>=range.end) {
+            if(frame==range.end || chase)put({MidiKind::Panic,0,port},offset);
+            break;
+        }
+        const bool sync=(offset==0 && chase) || int64_t(history)+offset==upstream ||
+                        (looping && frame==range.first);
+        auto it=std::lower_bound(score.begin(),score.end(),frame,
+            [](const auto& step,int f){return step.message.offset<f;});
+        if(sync) {
+            // Chase in attack order so the most recent held note wins.
+            // Panic also reaches a just-disconnected port, never a stuck key.
+            put({MidiKind::Panic,0,port},offset);
+            auto firstHeld=std::upper_bound(score.begin(),it,frame,
+                [](int f,const auto& step){return f<step.through;});
+            for(auto prev=firstHeld;prev!=it;++prev)
+                if(prev->end>frame && prev->message.port==port)put(prev->message,offset);
+        }
+        for(;it!=score.end() && it->message.offset<frame+n;++it) {
+            const auto& e=it->message;
+            if(e.port==port && !(sync && e.offset==frame && e.kind==MidiKind::NoteOff))
+                put(e,offset+e.offset-frame);
+        }
+        offset+=n;
+    }
+    // A caller handing this block a different unprepared Plan must never
+    // trigger a callback allocation or leave a partial chord held.
+    if(used>scratch.size()) {
+        scratch[0]={MidiKind::Panic,0,port};
+        used=1;
+    }
+    return {scratch.data(),used};
+}
 
 static void measure(Meters::Bus& bus, const float* audio, int frames) noexcept {
     for (int i = 0; i < frames * 2; i += 2) {
@@ -12,10 +102,54 @@ static void measure(Meters::Bus& bus, const float* audio, int frames) noexcept {
     }
 }
 
-Player::Player(const Plan& plan) {
-    for (int t = 0; t <= Master; ++t) chain[t].prepare(plan.rack.bus[t], plan.rate);
+void Player::Alignment::route(float* audio,int frames,float* tap,Meters::Bus& level) noexcept {
+    if(line.empty()) {
+        measure(level,audio,frames);
+        if(tap)std::copy_n(audio,2*frames,tap);
+        return;
+    }
+    const auto size=line.size();
+    for(int i=0;i<frames*2;++i) {
+        const float input=audio[i];
+        const float heard=available<size?0.f:line[cursor];
+        if(mix) {
+            const auto read=cursor>=mix ? cursor-mix : cursor+size-mix;
+            audio[i]=available<mix?0.f:line[read];
+        }
+        if(tap)tap[i]=heard;
+        auto& peak=i%2?level.right:level.left;
+        peak=std::max(peak,std::abs(heard));
+        line[cursor]=input;
+        if(++cursor==size)cursor=0;
+        if(available<size)++available;
+    }
+}
+
+Player::Player(const Plan& plan):gates(plan.midi),rate(plan.rate) {
+    for(int t=0;t<=Master;++t) {
+        if(t<Master && (!plan.active[t] || plan.rack.instruments[t].midiPort))continue;
+        const auto& bus=plan.rack.bus[t];
+        chain[t].prepare(bus,plan.rate);
+        if(t<Master)trackLag=std::max(trackLag,chain[t].latencyFrames());
+        for(int i=0;i<bus.count;++i) {
+            const auto& slot=bus.entries[i];
+            if(slot.enabled() && slot.type()==Fx::Neptunia) {
+                delayedSlots.emplace_back(t,slot.id);
+                receivers.push_back(std::get<Neptunia>(slot.settings).port);
+            }
+        }
+    }
+    latency=trackLag+chain[Master].latencyFrames();
+    if(latency) {
+        midi.emplace(plan);
+        dryTracks=false;
+    }
 
     for (int t = 0; t < Master; ++t) {
+        if (!plan.active[t] || plan.rack.instruments[t].midiPort) continue;
+        auto& timing=alignment[t];
+        timing.mix=2*(trackLag-chain[t].latencyFrames());
+        timing.line.resize(2*(latency-chain[t].latencyFrames()));
         sampler[t].prepare(plan, t);
         kinu[t].prepare(plan,t);
         const auto& instrument=plan.rack.instruments[t];
@@ -28,6 +162,7 @@ Player::Player(const Plan& plan) {
 void Player::resetChains() noexcept {
     for (auto& ch : chain) ch.reset();
     for (auto& ch : instrumentFx) ch.reset();
+    for(auto& delay:alignment)delay.cursor=delay.available=0;
 }
 
 void Player::reset() noexcept {
@@ -36,8 +171,65 @@ void Player::reset() noexcept {
     levels = {};
 }
 
+// Do not reset a legato glide for a rename, unrelated edit or a change
+// to future notes. Compare only the ordered chord immediately BEFORE the
+// next source frame of each delayed stage; an off exactly there is pending.
+// For a pathological stack of rapid mutes, fall back to a safe fresh chase
+// rather than compare arbitrarily much of the score in a callback.
+static bool sameHeld(std::span<const MidiSchedule::Stamp> a,
+                     std::span<const MidiSchedule::Stamp> b,int frame) noexcept {
+    auto candidates=[frame](std::span<const MidiSchedule::Stamp> score) {
+        const auto end=std::lower_bound(score.begin(),score.end(),frame,
+            [](const auto& step,int f){return step.message.offset<f;});
+        const auto start=std::lower_bound(score.begin(),end,frame,
+            [](const auto& step,int f){return step.through<f;});
+        return std::span(start,end);
+    };
+    a=candidates(a);
+    b=candidates(b);
+    if(a.size()+b.size()>4096)return false;
+    auto held=[frame](std::span<const MidiSchedule::Stamp>& data)->const MidiEvent* {
+        while(!data.empty()) {
+            const auto& step=data.front();
+            data=data.subspan(1);
+            if(step.message.kind==MidiKind::NoteOn && step.end>=frame)return &step.message;
+        }
+        return nullptr;
+    };
+    for(;;) {
+        auto* left=held(a);
+        auto* right=held(b);
+        if(!left || !right)return left==right;
+        if(*left!=*right)return false;
+    }
+}
+
 void Player::continueFrom(Player& old, int position) noexcept {
-    if (old.next != position) return;
+    // Never inherit a partially primed line from a different latency
+    // topology. A control-only edit keeps both dry and wet history intact.
+    if(old.next!=position || old.rate!=rate || old.delayedSlots!=delayedSlots)return;
+    for(int i=0;i<Master;++i)
+        if(alignment[i].line.size()!=old.alignment[i].line.size())return;
+    for(int i=0;i<Master;++i) {
+        auto& here=alignment[i];
+        auto& there=old.alignment[i];
+        here.line.swap(there.line);
+        here.cursor=there.cursor;
+        here.available=there.available;
+    }
+    input=old.input;
+    history=old.history;
+    bounds=old.bounds;
+    looping=old.looping;
+    chase=old.chase || receivers!=old.receivers;
+    for(int delay=0;!chase && delay<latency && delay<=history;delay+=neptuniaLatency(rate)) {
+        int frame=input-delay;
+        if(looping && frame<bounds.first) {
+            const int span=bounds.end-bounds.first;
+            frame=bounds.end-1-(bounds.first-1-frame)%span;
+        }
+        chase=!sameHeld(gates.steps(),old.gates.steps(),frame);
+    }
     for (size_t i=0; i<chain.size(); ++i) chain[i].continueFrom(old.chain[i]);
     for(size_t i=0;i<instrumentFx.size();++i)instrumentFx[i].continueFrom(old.instrumentFx[i]);
     next = position;
@@ -46,12 +238,12 @@ void Player::continueFrom(Player& old, int position) noexcept {
 int Stream::continueFrom(Stream& old, int position) noexcept {
     const auto& before = old.plan.clock;
     const auto& after = plan.clock;
-    const int tick = std::clamp(before.tick(position),0,SongTicks-1);
+    const int tick = std::clamp(before.tick(position),0,before.endTick-1);
     const int start = before.frame(tick);
     const double part = (position-start)/double(std::max(1,before.frame(tick+1)-start));
     const int mapped = std::clamp(int(std::lround(std::lerp(double(after.frame(tick)),
                                                           double(after.frame(tick+1)),part))),
-                                  0,plan.frames-1);
+                                  0,after.frame(after.endTick)-1);
     if (mapped == position && plan.rate == old.plan.rate)
         player.continueFrom(old.player,position);
     return mapped;
@@ -59,37 +251,80 @@ int Stream::continueFrom(Stream& old, int position) noexcept {
 
 void Player::process(const Plan& plan, int position, int frames, float* out,
                      std::array<float*,Master> taps) noexcept {
+    if(midi)midi->begin(plan,position,frames,looping,history,chase);
+    const auto* messages=midi?&*midi:nullptr;
+    const bool drain=!looping && position>=bounds.end;
     for (int t = 0; t < Master; ++t) {
-        if (!plan.usesVst[t] && plan.rack.instruments[t].enabled) {
+        if (!plan.active[t] || plan.rack.instruments[t].midiPort) continue;
+        if(drain)std::fill_n(scratch.data(),2*frames,0.f);
+        else if (!plan.usesVst[t] && !plan.usesAy[t] && plan.rack.instruments[t].enabled) {
             if(plan.rack.instruments[t].kinu){
-                kinu[t].render(plan.gains[t],plan.controls[t],position,frames,scratch.data());
+                kinu[t].render(plan.gains[t],plan.controls[t],plan.clock,position,frames,scratch.data());
                 // Instance processing belongs before pan, track inserts and Master.
                 instrumentFx[t].process(plan.clock,position,frames,scratch.data());
             }
-            else sampler[t].render(plan.gains[t], position, frames, scratch.data());
+            else sampler[t].render(plan.gains[t], plan.clock, position, frames, scratch.data());
             if (plan.balance[t]!=50) {
                 const float l=std::min(1.f,(100-plan.balance[t])/50.f);
                 const float r=std::min(1.f,plan.balance[t]/50.f);
                 for (int i=0;i<frames*2;i+=2) { scratch[i]*=l; scratch[i+1]*=r; }
             }
         } else renderTrack(plan, t, position, frames, scratch.data(), dryTracks ? out : nullptr);
-        if(const auto& wet=plan.vstWet[t];wet && plan.vstMix[t]>0){
+        if(const auto& wet=plan.vstWet[t];!drain && wet && plan.vstMix[t]>0){
             const auto mix=plan.vstMix[t]*.01f;
             const auto ratio=double(wet->rate)/plan.rate;
             for(int i=0;i<frames;++i)for(int ch=0;ch<2;++ch)
                 scratch[2*i+ch]=std::lerp(scratch[2*i+ch],wet->at((position+i)*ratio,ch),mix);
         }
-        chain[t].process(plan.clock, position, frames, scratch.data(), levels.bus[t]);
-        measure(levels.bus[t], scratch.data(), frames);
-        if (taps[t]) std::copy_n(scratch.data(),2*frames,taps[t]);
+        chain[t].process(plan.clock,position,frames,scratch.data(),levels.bus[t],messages);
+        alignment[t].route(scratch.data(),frames,taps[t],levels.bus[t]);
         if (!dryTracks) {
             for (int i = 0; i < frames * 2; ++i) out[i] += scratch[i];
         }
     }
-    chain[Master].process(plan.clock, position, frames, out, levels.bus[Master]);
+    chain[Master].process(plan.clock,position,frames,out,levels.bus[Master],messages,trackLag);
     if (plan.master!=100) for(int i=0;i<frames*2;++i) out[i]*=plan.master*.01f;
     auto& meter = levels.bus[Master];
     measure(meter, out, frames);
+    history=std::min(history+frames,latency+1);
+    chase=false;
+    input+=frames;
+    if(looping && input==bounds.end) {
+        input=bounds.first;
+        // The delayed samples are already in flight. Feed the next pass
+        // continuously, with a timed panic/chase in each insert, not a
+        // second gap of startup silence. Keep legacy zero-latency loops.
+        if(!latency)resetChains();
+    }
+}
+
+int Player::quantum(int remaining) const noexcept {
+    const int limit=std::min(remaining,Block);
+    return input<bounds.end ? std::min(limit,bounds.end-input) : limit;
+}
+
+int Player::prime(const Plan& plan,int position,int budget,bool loop) noexcept {
+    if(position<0 || plan.frames<=0)return 0;
+    const auto range=plan.range(loop);
+    if(loop)position=range.wrap(position);
+    if(position>=range.end)return 0;
+    const bool movedBoundary=range.end!=bounds.end && (loop || input>std::min(range.end,bounds.end));
+    if(position!=next || (latency && (loop!=looping || range.first!=bounds.first || movedBoundary))) {
+        if(next>=0)resetChains();
+        next=input=position;
+        history=0;
+        chase=true;
+    }
+    looping=loop;
+    bounds=range;
+    const int total=std::max(0,std::min(budget,latency-history));
+    for(int left=total;left>0;) {
+        const int n=quantum(left);
+        std::fill_n(warm.data(),2*n,0.f);
+        process(plan,input,n,warm.data(),{});
+        left-=n;
+    }
+    return total;
 }
 
 void Player::render(const Plan& plan, int position, int frames, float* stereo, bool loop,
@@ -99,35 +334,38 @@ void Player::render(const Plan& plan, int position, int frames, float* stereo, b
     std::fill_n(stereo, size_t(frames) * 2, 0.f);
     for(auto tap:taps) if(tap) std::fill_n(tap,size_t(frames)*2,0.f);
     if (position < 0 || plan.frames <= 0) { reset(); return; }
-    if (loop) position %= plan.frames;
-    if (position != next) reset();
-    while (frames > 0 && position < plan.frames) {
-        const int n = std::min({frames, plan.frames - position, Block});
-        process(plan, position, n, stereo, taps);
+    const auto range=plan.range(loop);
+    if (loop) position=range.wrap(position);
+    prime(plan,position,latency,loop);
+    while (frames > 0 && position < range.end) {
+        const int n=quantum(std::min(frames,range.end-position));
+        process(plan,input,n,stereo,taps);
         for(auto& tap:taps) if(tap) tap+=n*2;
         stereo += 2 * n;
         frames -= n;
         position += n;
-        if (position == plan.frames && loop) {
-            position = 0;
-            resetChains();
-        }
+        if (position==range.end && loop)position=range.first;
     }
     next = position;
 }
 
 Cue::Cue(const Song& source, int track, int pitch, int velocity, int rate) {
-    if (track < 0 || track >= Master || pitch < 24 || pitch > 95 || velocity <= 0 ||
+    if (track < 0 || track >= Master || pitch < LowestKey || pitch > HighestKey || velocity <= 0 ||
         rate < 8000 || rate > 192000) return;
-    if(source.tracks[track].external.binding)return; // No stale built-in preview.
+    if(!source.tracks[track].active || source.tracks[track].external.binding || source.tracks[track].ay.binding ||
+       source.rack.instruments[track].midiPort)return; // No stale built-in preview.
     audio.resize(rate/5*2);
     if (source.rack == State{} && !source.tracks[track].sample.data && rate == Rate) {
-        audition(track,pitch,velocity,0,int(audio.size()/2),audio.data());
+        audition(source.tracks[track].source(track),pitch,velocity,0,int(audio.size()/2),audio.data());
         return;
     }
-    Song preview;
-    preview.rack = source.rack;
+    Song preview=Song::blank();
+    preview.activate(track);
+    preview.rack.instruments[track]=source.rack.instruments[track];
+    preview.rack.bus[track]=source.rack.bus[track];
+    preview.rack.bus[Master]=source.rack.bus[Master];
     auto& t = preview.tracks[track];
+    t.generator=source.tracks[track].generator;
     t.gain = 100;
     t.sample=source.tracks[track].sample;
     t.balance=source.tracks[track].balance;

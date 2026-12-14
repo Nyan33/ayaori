@@ -10,6 +10,10 @@ class Folders {
     std::array<QStringList,2> roots;
 public:
     static constexpr int limit=24;
+    // Custom folders remain user-removable; platform locations are an
+    // independent preference so a rescan can pick up a new installation.
+    bool systemVst3=true;
+    static QStringList vst3Locations();
     static QString normalized(QString path);
     static QString identity(QString path);
     const QStringList& paths(Source source) const {return roots[int(source)];}

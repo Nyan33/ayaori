@@ -3,6 +3,7 @@
 #include "player.hpp"
 #include <algorithm>
 #include <atomic>
+#include <memory>
 
 namespace ayaori::devices {
 
@@ -11,7 +12,9 @@ class MeterQueue {
     // Bounded SPSC: skip a meter update when the display is stalled. Never
     // stall the renderer. The UI drains all pending peaks in one refresh.
     static constexpr int Capacity = 128;
-    std::array<Meters,Capacity> queue{};
+    // 17 full mixer buses per packet; reserve once, not on a UI stack
+    // or in the audio callback.
+    std::unique_ptr<Meters[]> queue=std::make_unique<Meters[]>(Capacity);
     std::atomic<int> write{},read{};
 public:
     void post(const Meters& value) noexcept {
@@ -41,6 +44,7 @@ public:
                     target.left=std::max(target.left,m.left);
                     target.right=std::max(target.right,m.right);
                     target.reductionDb=std::max(target.reductionDb,m.reductionDb);
+                    target.voice=m.voice; // pitch is a position, not a peak
                 }
             }
             i=(i+1)%Capacity;

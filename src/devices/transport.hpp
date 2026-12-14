@@ -41,7 +41,9 @@ class Transport final {
     MeterQueue levelsForUi;
 public:
     explicit Transport(int sampleRate = Rate) : rate(sampleRate), age(rate) {}
-    void publish(const Song& song) { stream.publish(std::make_unique<Stream>(song,rate)); }
+    void publish(const Song& song, int minimumTicks = 0) {
+        stream.publish(std::make_unique<Stream>(song,rate,minimumTicks));
+    }
     void hit(const Song& song, int bus, int key, int velocity) {
         cue.publish(std::make_unique<Cue>(song,bus,key,velocity,rate));
     }
@@ -51,7 +53,7 @@ public:
     void setLoop(bool value) noexcept { repeat.store(value); }
     bool loops() const noexcept { return repeat.load(); }
     void stop() noexcept { run.store(false); seek.store(0); }
-    void jump(int tick) noexcept { seek.store(std::clamp(tick,0,SongTicks-1)); }
+    void jump(int tick) noexcept { seek.store(std::clamp(tick,0,MaxSongTicks-1)); }
     bool playing() const noexcept { return run.load(); }
     int tick() const noexcept { return head.load(); }
     Meters meters() noexcept { return levelsForUi.meters(); }
@@ -59,28 +61,35 @@ public:
     // Audio thread only, caller supplies 2*frames floats.
     void render(float* out, int frames) noexcept {
         if (frames<=0) return;
+        const bool looping=repeat.load();
         stream.accept([&](Stream* old, Stream& next) {
-            pos = old ? (pos==old->plan.frames ? next.plan.frames : next.continueFrom(*old,pos)) : 0;
+            if (!old) pos=0;
+            else if (!looping && pos==old->plan.frames) pos=next.plan.frames;
+            else pos=next.continueFrom(*old,pos);
         });
         Stream* now=stream.live;
         const int target=seek.exchange(-1);
         if (target>=0 && now) {
             now->player.reset();
-            pos=now->plan.clock.frame(target);
+            pos=now->plan.clock.frame(std::min(target,now->plan.clock.endTick-1));
             age=rate;
         }
         cue.accept([&](Cue*,Cue&){age=0;});
         Meters levels;
         if (now && run.load()) {
-            const bool looping=repeat.load();
-            if (pos>=now->plan.frames) pos=0;
-            now->render(pos,frames,out,looping);
-            levels=now->player.meters();
-            const auto future=int64_t(pos)+frames;
+            const auto range=now->plan.range(looping);
+            if (pos<range.first || pos>=range.end) pos=range.first;
+            const int cold=now->player.prime(now->plan,pos,frames,looping);
+            if(cold)std::fill_n(out,2*cold,0.f);
+            if(cold<frames) {
+                now->render(pos,frames-cold,out+2*cold,looping);
+                levels=now->player.meters();
+            }
+            const auto future=int64_t(pos)+frames-cold;
             if (!looping && future>=now->plan.frames) {
                 pos=now->plan.frames;
                 run.store(false);
-            } else pos=int(future%now->plan.frames);
+            } else pos=range.wrap(future);
         } else std::fill_n(out,size_t(frames)*2,0.f);
         if (cue.live && age<rate/5) {
             cue.live->add(age,frames,out);

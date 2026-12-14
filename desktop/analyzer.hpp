@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "monitor.hpp"
+#include "src/devices/state.hpp"
 #include <QWidget>
 #include <array>
 
@@ -10,7 +11,7 @@ class Analyzer final:public QWidget{
     std::array<float,N> l{},r{};
     std::array<double,N/2> energy{};
     int index=0,frames=0;
-    int bus=3;
+    int bus=ayaori::devices::Master;
     float rms[2]{},peak[2]{};
     bool dirty=false;
     void calculate();

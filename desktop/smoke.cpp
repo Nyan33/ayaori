@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "window.hpp"
+#include "export.hpp"
 #include "browser.hpp"
 #include <QElapsedTimer>
 #include <cmath>
@@ -26,6 +27,7 @@
 #include "smoke_input.hpp"
 
 namespace ui {
+int playlistSmoke(Window&,const QString&);
 int smoke(const QString& dir) {
     CHECK(!dir.isEmpty()&&QDir().mkpath(dir));
     CHECK(!QApplication::windowIcon().pixmap(32,32).isNull());
@@ -81,6 +83,10 @@ int smoke(const QString& dir) {
     w.resize(1440,900);w.show();w.activateWindow();QApplication::processEvents();
     auto capture=[&](QString view){QApplication::processEvents();return w.grab().save(dir+"/"+view+".png");};
     CHECK(w.mode==View::Arrange && w.arrange->isVisible() && !w.mixer->isVisible());
+    auto fresh=Song::blank(w.prefs.initialBpm);fresh.minimumTicks=0;
+    CHECK(w.song==fresh && !w.roll->isVisible());
+    CHECK(w.arrange->rows.empty() && capture("blank"));
+    CHECK(!playlistSmoke(w,dir));
     auto b=w.browser;
     auto visibleFile=[&](QString name)->QModelIndex{
         for(int i=0;i<b->filtered->rowCount(b->view->rootIndex());++i){
@@ -114,10 +120,13 @@ int smoke(const QString& dir) {
     CHECK(w.mode==View::Piano && w.track==2 && !w.arrange->isVisible()&&!b->isVisible());
     key(w,Qt::Key_F7);CHECK(w.mode==View::Arrange && w.arrange->isVisible());
     key(w,Qt::Key_N,Qt::ControlModifier);CHECK(w.song.bpm==120);
-    tap(w.arrange,w.arrange->cell(1,0).center());
-    CHECK(w.track==1&&w.slot==0 && !w.copy->isEnabled());
+    CHECK(w.arrange->rows.empty() && !w.rollBox->isVisible());
+    w.edit([&]{w.activateTrack(1,"Bass");});
+    sendMouse(w.arrange,w.arrange->cell(1,0).center(),QEvent::MouseButtonDblClick);
+    CHECK(w.mode==View::Piano && w.roll->isVisible());
+    CHECK(w.track==1&&w.slot==0 && !w.duplicateAction->isEnabled());
     for(int i=0;i<4;i++)tap(w.roll,w.roll->noteRect({0,i*16*Step,Step,39+i,96}).center());
-    auto four=w.clip();CHECK(four.notes.size()==4 && w.copy->isEnabled());
+    auto four=w.clip();CHECK(four.notes.size()==4 && w.duplicateAction->isEnabled());
     key(w,Qt::Key_D,Qt::ControlModifier);
     CHECK(w.slot==1 && w.clip().notes.size()==4 && w.clip().id!=four.id);
     for(int i=0;i<4;i++)CHECK(w.clip().notes[i].id!=four.notes[i].id);
@@ -135,7 +144,7 @@ int smoke(const QString& dir) {
     CHECK(!w.saveAs(damaged.fileName()) && w.file.endsWith("bass.ayaori"));
     CHECK(readSong(pathOf(w.file))==bass);
     w.openFile(library+"/Night shuttle.ayaori");
-    CHECK(w.song==demo());w.select(2,0);
+    CHECK(w.song==demo());w.select(2,0);w.changeView(View::Piano);
     auto before=w.song;
     auto where=w.roll->noteRect({0,5*Step,Step,55,96}).center();
     tap(w.roll,where);
@@ -145,12 +154,15 @@ int smoke(const QString& dir) {
     key(w,Qt::Key_Z,Qt::ControlModifier);CHECK(w.song==before);
     key(w,Qt::Key_Y,Qt::ControlModifier);CHECK(w.song==changed);
     CHECK(w.saveAs(dir+"/night.ayaori"));
-    w.load(Song{});w.openFile(dir+"/night.ayaori");CHECK(w.song==changed);
+    w.load(Song{});w.openFile(dir+"/night.ayaori");CHECK(w.song==changed && w.track==0);
+    w.select(2,0);
     tap(w.play,w.play->rect().center());CHECK(w.sound.playing());
     std::array<float,1024> audio{};
     w.sound.pull(audio.data(),512);CHECK(w.sound.position()==512&&w.sound.getPeak()>0);
     key(w,Qt::Key_Space);CHECK(!w.sound.playing());
+    w.changeView(View::Piano);
     w.seek(7*PPQ+Step);tap(w.roll,w.roll->noteRect(w.clip().notes[5]).center());
+    w.changeView(View::Arrange);
     w.sound.stop();w.sound.pull(audio.data(),512);w.seek(7*PPQ+Step);
     auto frozen=w.song;int frozenTick=w.tick();
     b->view->setCurrentIndex(visibleFile("Snare_dry.wav"));
@@ -175,6 +187,12 @@ int smoke(const QString& dir) {
     for(int i=0;i<33;i++)w.sound.pull(audio.data(),512);
     CHECK(!w.sound.previewing() && w.song==frozen && w.tick()==frozenTick);
     tap(b->assign,b->assign->rect().center());
+    CHECK(w.track==3 && w.song.tracks[3].sample.data && w.song.tracks[2]==frozen.tracks[2]);
+    w.undo();CHECK(w.song==frozen);
+    b->activate(visibleFile("Kick_03.WAV"));
+    CHECK(w.track==3 && w.song.tracks[3].sample.data && w.song.tracks[2]==frozen.tracks[2]);
+    w.undo();CHECK(w.song==frozen);
+    b->attach(2); // An explicit existing destination, as in a confirmed drop.
     CHECK(w.song.tracks[2].sample.data && w.history.canUndo());
     auto sampled=w.song;
     key(w,Qt::Key_Z,Qt::ControlModifier);CHECK(w.song==frozen);
@@ -192,13 +210,13 @@ int smoke(const QString& dir) {
     CHECK(expected==actual && std::any_of(actual.begin(),actual.end(),[](float v){return v!=0.f;}));
     w.load(changed);w.seek(7*PPQ+Step);
     key(w,Qt::Key_F7);CHECK(w.mode==View::Piano && capture("piano"));
-    key(w,Qt::Key_F8);CHECK(w.mode==View::Automation&&w.lanes->isVisible());
+    key(w,Qt::Key_F6);CHECK(w.mode==View::Arrange&&w.arrange->isVisible());
     key(w,Qt::Key_F9);CHECK(w.mode==View::Mixer&&w.mixer->isVisible()&& !w.roll->isVisible());
     auto gain=w.findChild<QSlider*>("gain0");
     auto balance=w.findChild<QSlider*>("balance2");
-    auto master=w.findChild<QSlider*>("gain3");
+    auto master=w.findChild<QSlider*>("gain"+QString::number(devices::Master));
     CHECK(gain&&balance&&master&&gain->isVisible()&&master->isVisible());
-    CHECK(w.sound.monitor.focus==3 && w.mixer->selectedBus()==3);
+    CHECK(w.sound.monitor.focus==devices::Master && w.mixer->selectedBus()==devices::Master);
     auto centre=[](QWidget* x){return x->rect().center();};
     auto railAt=[](QWidget* x,int amount){return QPoint(x->width()/2,x->height()*amount/100);};
     drag(gain,railAt(gain,20),railAt(gain,34));
@@ -226,7 +244,7 @@ int smoke(const QString& dir) {
         w.sound.pull(audio.data(),512);if(i%3==2)w.refresh();
     }
     w.refresh();
-    for(int i=0;i<4;i++)CHECK(w.mixer->peak(i,0)>0 && w.mixer->peak(i,1)>0);
+    for(int i:{0,1,2,devices::Master})CHECK(w.mixer->peak(i,0)>0 && w.mixer->peak(i,1)>0);
     auto scope=w.findChild<QToolButton*>("showAnalysis");
     CHECK(scope && scope->isVisible());
     scope->click();QApplication::processEvents();
@@ -241,7 +259,7 @@ int smoke(const QString& dir) {
     auto hold=w.findChild<QCheckBox*>("holdAnalyzer");
     CHECK(hold);hold->click();CHECK(hold->isChecked());
     w.stop();auto reset=w.findChild<QPushButton*>("resetPeaks");CHECK(reset);reset->click();
-    CHECK(w.mixer->peak(3,0)==0 && w.mixer->peak(3,1)==0);
+    CHECK(w.mixer->peak(devices::Master,0)==0 && w.mixer->peak(devices::Master,1)==0);
     w.undo();CHECK(w.song==wider);w.undo();CHECK(w.song==quieter);w.undo();CHECK(w.song==changed);
     w.activateWindow();w.setFocus();QApplication::processEvents();
     key(w,Qt::Key_Escape);CHECK(w.mode==View::Arrange);
@@ -264,13 +282,16 @@ int smoke(const QString& dir) {
     meterEdit(false,3,4);CHECK(w.song.meter.points.size()==2 && w.song.meter.at(ClipTicks).numerator==3);
     CHECK(capture("markers"));
     key(w,Qt::Key_Z,Qt::ControlModifier);key(w,Qt::Key_Z,Qt::ControlModifier);
-    CHECK(w.song==changed);
-    key(w,Qt::Key_F7);CHECK(w.mode==View::Piano);
+    CHECK(w.song==changed && w.track==1);
+    // Inspecting a mixer channel selects its source. Return to the Lead
+    // we started editing instead of using the Bass selected above.
+    tap(w.arrange,w.arrange->cell(2,0).center());
+    key(w,Qt::Key_F7);CHECK(w.mode==View::Piano && w.track==2);
     auto note=w.clip().notes.back();
     auto r=w.roll->noteRect(note);auto dx=w.roll->gridRect().width()/64;
     auto press=r.center();
     drag(w.roll,press,press+QPoint(dx*2,0));CHECK(w.clip().notes.back().tick==note.tick+2*Step);
-    CHECK(!w.roll->cursor().pixmap().isNull());
+    CHECK(w.roll->cursor().shape()==Qt::ArrowCursor);
     key(w,Qt::Key_Z,Qt::ControlModifier);CHECK(w.song==changed);
     auto edge=QPoint(r.right()-1,r.center().y());
     drag(w.roll,edge,edge+QPoint(dx*2,0));CHECK(w.clip().notes.back().length==note.length+2*Step);
@@ -286,23 +307,25 @@ int smoke(const QString& dir) {
     key(w,Qt::Key_Z,Qt::ControlModifier);CHECK(w.song==changed);
     key(w,Qt::Key_C,Qt::ControlModifier);w.seek(8*PPQ);key(w,Qt::Key_V,Qt::ControlModifier);
     CHECK(w.clip().notes.back().tick==8*PPQ);key(w,Qt::Key_Z,Qt::ControlModifier);CHECK(w.song==changed);
-    QPixmap sheet(960,136);sheet.fill(deck);
-    {
-        QPainter p(&sheet);
-        QStringList names={"Pick","Draw","Erase","Move","Resize","Velocity","Audition","Seek","Curve"};
-        for(int i=0;i<int(Pointer::Count);++i){
-            auto art=pointerArt(Pointer(i),2.);CHECK(art.size()==QSize(64,64));
-            art.setDevicePixelRatio(1);
-            p.drawPixmap(20+106*i,15,art);
-            text(p,QRect(106*i,90,106,27),names[i],dim,13,true,Qt::AlignCenter);
-        }
+    // Idle tools are the system pointer; only a real editing affordance
+    // such as a note edge or velocity handle can change its shape.
+    for(const auto tool:{Roll::Select,Roll::Draw,Roll::Erase,Roll::Glide}){
+        w.roll->changeTool(tool);
+        w.roll->updatePointer(w.roll->gridRect().center());
+        CHECK(w.roll->cursor().shape()==Qt::ArrowCursor);
     }
-    CHECK(sheet.save(dir+"/cursors.png"));
-    key(w,Qt::Key_F7);
-    tap(w.arrange,w.arrange->cell(2,0).center());
+    w.roll->changeTool(Roll::Draw);
+    w.roll->updatePointer(edge);CHECK(w.roll->cursor().shape()==Qt::SizeHorCursor);
+    for(auto mod:{Qt::ControlModifier,Qt::ShiftModifier}){
+        w.roll->updatePointer(edge,mod);CHECK(w.roll->cursor().shape()==Qt::ArrowCursor);
+    }
+    w.roll->updatePointer(QPoint(vx,w.roll->height()-52));CHECK(w.roll->cursor().shape()==Qt::SizeVerCursor);
+    w.roll->updatePointer(press);CHECK(w.roll->cursor().shape()==Qt::ArrowCursor);
+    w.select(2,0);
     auto sourceRect=w.roll->gridRect();
     tap(w.roll,QPoint(sourceRect.left()+sourceRect.width()/2,9),Qt::RightButton);
     CHECK(w.song.tracks[2].placements[0].source==8*PPQ);
+    key(w,Qt::Key_F7);
     auto area=w.arrange->cell(2,0);
     int endX=w.arrange->left()+(w.arrange->width()-w.arrange->left())*5/8;
     drag(w.arrange,QPoint(area.right()-1,area.center().y()),QPoint(endX,area.center().y()));
@@ -315,8 +338,11 @@ int smoke(const QString& dir) {
     auto cyclePath=isolated.filePath("cycles.ayaori");
     CHECK(w.saveAs(cyclePath));w.load(Song{});w.openFile(cyclePath);CHECK(w.song==cycled);
     w.seek(17*PPQ);CHECK(capture("patterns"));
-    w.load(changed);key(w,Qt::Key_F8);
+    w.load(changed);
     auto editCurve=[&](int lane,int middle,bool accept){
+        const auto target=lane==0?Tempo:Target{Param::Gain,(lane+1)/2};
+        w.automation(target);
+        auto id=w.song.find(target)->id;
         QTimer::singleShot(0,&w,[&,middle,accept]{
             auto d=qobject_cast<QDialog*>(QApplication::activeModalWidget());
             if(!d)return;
@@ -325,17 +351,18 @@ int smoke(const QString& dir) {
             d->findChild<QPushButton*>("add")->click();
             d->findChild<QDialogButtonBox*>()->button(accept?QDialogButtonBox::Ok:QDialogButtonBox::Cancel)->click();
         });
-        QPoint p(410,32+(w.lanes->height()-32)*(2*lane+1)/14);
-        sendMouse(w.lanes,p,QEvent::MouseButtonDblClick);
+        sendMouse(w.arrange,w.arrange->automationRect(id).center(),QEvent::MouseButtonDblClick);
         w.activateWindow();w.setFocus();QApplication::processEvents();
     };
-    editCurve(0,143,false);CHECK(w.song==changed);
+    editCurve(0,143,false);CHECK(w.song.find(Tempo)->keys.size()==2);
+    w.undo();CHECK(w.song==changed);
     editCurve(0,143,true);CHECK(w.song.value(Tempo,ClipTicks)==143);
     editCurve(1,38,true);editCurve(3,60,true);editCurve(5,93,true);
     auto curveBefore=w.song;
-    auto p0=w.lanes->keyPoint(0,w.song.find(Tempo)->keys[1]).toPoint();
-    auto p1=w.lanes->keyPoint(0,{12*PPQ,167,false}).toPoint();
-    drag(w.lanes,p0,p1);
+    const auto* tempoCurve=w.song.find(Tempo);
+    auto p0=w.arrange->automationPoint(tempoCurve->id,tempoCurve->keys[1]);
+    auto p1=w.arrange->automationPoint(tempoCurve->id,{12*PPQ,167,false});
+    drag(w.arrange,p0,p1);
     CHECK(w.song.find(Tempo)->keys[1].tick==12*PPQ && std::abs(w.song.find(Tempo)->keys[1].value-167)<2);
     key(w,Qt::Key_Z,Qt::ControlModifier);CHECK(w.song==curveBefore);
     w.seek(7*PPQ);CHECK(capture("automation"));w.load(changed);w.changeView(View::Arrange);
@@ -380,7 +407,7 @@ int smoke(const QString& dir) {
         auto source=d->findChild<QComboBox*>("source");
         source->setCurrentIndex(1);format->setCurrentIndex(3);
         d->adjustSize();QApplication::processEvents();
-        bool correct=source->currentData().toInt()==-1 && source->findData(3)<0
+        bool correct=source->currentData().toInt()==-1 && source->findData(int(ayaori::Bus::Stems))<0
             && !d->findChild<QComboBox*>("sampleRate")->isVisible()
             && !d->findChild<QComboBox*>("channels")->isVisible();
         d->findChild<QLineEdit*>("destination")->setText("Night shuttle.mid");
@@ -430,7 +457,7 @@ int smoke(const QString& dir) {
     int end=w.arrange->left()+(w.arrange->width()-w.arrange->left())*5/8;
     drag(w.arrange,{tile.right()-14,tile.center().y()},{end,tile.center().y()});
     CHECK(w.song.tracks[2].placements[0].length==20*PPQ);
-    w.undoButton->click();CHECK(w.song==changed);
+    key(w,Qt::Key_Z,Qt::ControlModifier);CHECK(w.song==changed);
     sendMouse(w.arrange,w.arrange->cell(2,0).center(),QEvent::MouseButtonDblClick);
     QApplication::processEvents();
     CHECK(w.roll->isVisible() && w.roll->rows==16 && !w.arrange->isVisible() && !b->isVisible());
@@ -470,9 +497,9 @@ int smoke(const QString& dir) {
     CHECK(send(QEvent::TouchBegin,{contact(1,mark,State::Pressed)}));
     CHECK(send(QEvent::TouchEnd,{contact(1,mark,State::Released)}));
     CHECK(w.clip().notes.size()==changed.tracks[2].clips[0].notes.size()+1);
-    w.undoButton->click();CHECK(w.song==changed);
+    key(w,Qt::Key_Z,Qt::ControlModifier);CHECK(w.song==changed);
     w.resize(820,520);QApplication::processEvents();
-    CHECK(w.touchMenu->isVisible() && !w.menus->isVisible() && w.touchMenu->menu()->actions().size()==4);
+    CHECK(w.touchMenu->isVisible() && !w.menus->isVisible() && w.touchMenu->menu()->actions().size()==5);
     CHECK(w.views[3]->mapTo(&w,w.views[3]->rect().topRight()).x()<w.width());
     w.views[0]->click();QApplication::processEvents();
     CHECK(w.arrange->isVisible() && !w.roll->isVisible());
@@ -483,10 +510,10 @@ int smoke(const QString& dir) {
         auto& restarted=*reopenedWindow;
         CHECK(restarted.browser->stars.contains(library));
         CHECK(restarted.prefs==w.prefs && restarted.roll->step==2 && !restarted.roll->ghost);
-        CHECK(restarted.sound.requestedBuffer()==512 && restarted.song.bpm==120);
+        CHECK(restarted.sound.requestedBuffer()==512 && restarted.song.bpm==143);
         CHECK(restarted.prefs.touch && restarted.rollBox->isHidden());
         restarted.applyPreferences(Preferences{});
-        CHECK(restarted.roll->rows==25 && !restarted.rollBox->isHidden() && restarted.play->size()==QSize(42,32));
+        CHECK(restarted.roll->rows==25 && restarted.rollBox->isHidden() && !restarted.play->isHidden());
     }
     QFile settingsFile(prefsPath);
     auto replace=[&](QByteArray bytes){
@@ -544,6 +571,9 @@ int slidesSmoke(const QString& dir){
     drag(w.roll,QPoint(edge.right()-2,edge.center().y()),point(15,66));
     CHECK(w.clip().notes[0].slides[0].length==10*Step);
     CHECK(w.clip().notes[0].tick==0 && w.clip().notes[0].length==16*Step && w.clip().notes[1]==notes[1]);
+    const auto stretched=w.song;
+    tap(w.roll,point(7,66),Qt::RightButton);CHECK(w.song==stretched);
+    key(*w.roll,Qt::Key_B);
     tap(w.roll,point(7,66),Qt::RightButton);CHECK(w.song==song);
     key(w,Qt::Key_Z,Qt::ControlModifier);CHECK(w.clip().notes[0].slides.size()==1);
     key(w,Qt::Key_Z,Qt::ControlModifier);key(w,Qt::Key_Z,Qt::ControlModifier);CHECK(w.song==saved);

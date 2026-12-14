@@ -75,6 +75,9 @@ def main():
         command = [worker, "live", linked, "3", dexed, "--confirmed"]
         musical_test(command, False)
         musical_test([*command[:2], mono, *command[3:]], True)
+        last = Path(tmp) / "track16.ayaori"
+        run(worker, "bind", project, 16, dexed, "auto", last)
+        musical_test([worker, "live", last, "16", dexed, "--confirmed"], False)
         bad = [b"", request(0)[:7], request(4), request(0, op=99), request(0, [(128, 77)]),
                request(0, [(60, 128)]), request(0, [(60, 100)], 3),
                request(0, [(1, 80)]) * 2, request(0, [(60, 111)]) + request(1)[:-1]]

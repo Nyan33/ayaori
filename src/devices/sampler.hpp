@@ -9,7 +9,7 @@ namespace ayaori::devices {
 class Sampler {
 public:
     void prepare(const Plan&, int track);
-    void render(const GainMap&, int first, int frames, float* stereo) const noexcept;
+    void render(const GainMap&, const ClockMap&, int first, int frames, float* stereo) const noexcept;
     static constexpr int Polyphony = 64, LayerLimit = 8;
 private:
     struct Voice {
@@ -22,7 +22,7 @@ private:
         double atDelay{};
         double envelope(int age) const noexcept;
         double cursor(int age, double phase) const noexcept;
-        void mix(const SoundFont& font, const GainMap&, int first, int frames,
+        void mix(const SoundFont& font, GainCursor, int first, int frames,
                  float* stereo) const noexcept;
     };
     SoundFont::Ptr font;

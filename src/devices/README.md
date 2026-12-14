@@ -73,8 +73,9 @@ rack on compact screens. Arrow back returns to the list.
 
 The optional standalone `AyaoriRack` executable uses the same components
 and opens *Thread Studies*, an editable eight-bar project.
-These are the prototype's fixed three tracks and a stereo master, not an
-extra mixer drawn over the piano roll. Select a track, then an instrument or
+That example starts with three tracks and a stereo master. Studio supports
+up to **16 independent instrument tracks** plus Master, including gaps after
+deletion. Select a track, then an instrument or
 effect. Amber highlights the selection. The power switch controls bypass.
 The reset arrow restores the open processor's parameters without changing
 its power, host Mix or position. In
@@ -131,16 +132,22 @@ enables some so the effects can be heard.
 
 ## Effect slots
 
-Select a track or **Master**. **+ Add FX** appends an instance. Click the
-row name to open its inspector. The chain runs from top to bottom. Row
+In Studio press **F9**, choose an audio channel and click **+ Add FX**.
+On **Master**, click the next numbered empty slot instead. Click a filled
+row’s **name** to open its editor in a separate window. Click it again to
+focus that window, including when minimized. You can compare two delays
+or keep a master EQ beside the piano roll. Closing an editor does not
+remove or bypass its effect. The chain runs from top to bottom. Row
 numbers on the left show position. A name suffix such as **#8** identifies
 a particular instance on that bus and stays with it after reordering.
 Reordering is audible: for example, gain before a limiter is not the same
 as gain afterwards.
 
-- Expand or collapse the chain with **FX n / 16**. In the compact view,
-  scroll over the names. On smaller displays an expanded chain can take the
-  inspector's place; selecting a row returns to editing.
+- **FX n / 16** focuses the chain. Scroll over the names. Moving a row
+  preserves an open window’s identity. Replacing or removing the effect
+  closes that window. Undo can restore the settings; click the restored
+  name to reopen it. Opening a project closes the previous project’s editors.
+  The separate Rack lab keeps its embedded control surface.
 - Drag a grip or name to move a row. Shift + wheel over a row moves it one
   position. The **…** or right-click menu lets you insert before, replace,
   duplicate, move or remove. A duplicate inherits parameters, power and Mix,
@@ -153,7 +160,8 @@ as gain afterwards.
   Dry and Wet settings. At 30% the result is 0.70 × input + 0.30 × output.
   To blend only the delayed return, first set the delay's Dry to 0 and
   Wet to 100. **Power off** bypasses DSP and clears that instance's tail.
-- With list focus, Up/Down selects and Shift + Up/Down moves. B toggles
+- With list focus, Up/Down selects, Enter opens the editor and Shift +
+  Up/Down moves. B toggles
   bypass; Left/Right changes Mix; Ctrl+D duplicates; Delete removes.
   Edit → Undo and Redo include whole gestures and structural edits.
 - A limiter is an ordinary insert, not a hidden safety stage. Put it last
@@ -161,18 +169,18 @@ as gain afterwards.
   Dry blend, subsequent gain or summing can otherwise exceed that level.
   Start monitoring at a low volume.
 
-The catalog in [fx.hpp](fx.hpp) admits six registered stereo effects:
-Utility, EQ, Delay, Room, Compressor and Limiter. SoundFont is a source.
-The separate Nessie and Ginny instruments do not process incoming stereo
-audio. This build does not scan or execute external VST or .ayplug FX.
+The catalog in [fx.hpp](fx.hpp) admits seven built-in stereo effects:
+Utility, EQ, Delay, Room, Compressor, Limiter and
+[Neptunia](../../desktop/NEPTUNIA.md). SoundFont is a source.
+The [optional VST3 worker](../../desktop/LIBRARY.md#load-a-vst3) uses a
+separate slot before the native chain and does not host vendor GUIs.
 Registration requires a real processor, unique stable key, validatable
 settings and serialization, an editor, and verified playback and export.
-All admitted processors currently report zero processing latency. Echo
-time and reverb pre-delay are intentional musical effects, so no dry-path
-compensation is used. Nonzero-latency processors are rejected until a host
-implements and verifies delay compensation.
+Neptunia’s analysis latency is compensated. Echo time and reverb pre-delay
+are intentional musical effects, not processing latency.
 
-Each of the four buses holds up to **16** inserts, including bypassed ones.
+Each active track and Master hold up to **16** inserts apiece, including
+bypassed ones.
 The fixed bound limits processing, meter storage and history; the seventeenth
 addition is disabled and never silently replaces another effect. The loader
 rejects an oversized chain. On a given bus, slot IDs are positive integers
@@ -181,7 +189,7 @@ allocates a fresh ID. Prepare processors off the audio thread. An active
 four-beat delay reserves up to four seconds of stereo float samples at the
 slowest supported tempo (about 1.54 MB at 48 kHz). Memory and CPU costs
 scale with active instances and concurrent streams. The cap is not a
-guarantee that every device can meet its audio deadline with 64 inserts.
+guarantee that every device can meet its audio deadline with a full rack.
 
 ## Project files and audio
 
@@ -192,11 +200,15 @@ missing or changed content, not authorship. Missing, linked or altered banks
 are rejected rather than substituted. A failed load does not install a
 partially read project. The generated factory bank needs no external file.
 
-[The shared codec](../../desktop/FORMAT.md) reads v1 through v6. A project
-without Studio extensions writes v2 when dry and v6 with device data.
-The corresponding versions with Studio extensions are v3 and v5. The
-device payload in v5 and v6 saves instruments followed by
-four ordered chains in track order, Master last. A chain stores its next ID,
+[The shared codec](../../desktop/FORMAT.md) reads v1 through v11. Three-track
+projects keep their original wire layouts unless a newer feature is used.
+The device payload in v5 and v6 saves three instruments and four ordered
+chains. Kinu uses v7/v8, external bindings v9. The v10 playlist stores
+16 instruments and 17 chains, including default entries for vacant slots.
+Version 11 keeps these addresses and separates source loops, movable
+placements, automation spans, song length and the playback loop.
+Master is always last: the old fourth chain never becomes track 4.
+A chain stores its next ID,
 count, then rows of [ID, catalog key, host Mix, processor parameters]. Power
 is the first processor parameter. Unknown keys, bad counts, duplicate IDs
 and out-of-range values are rejected. The loader never resolves a key as a
@@ -208,7 +220,8 @@ Untouched disabled v4 placeholders disappear. Work on copies.
 individual wet stems. In the standalone lab, **File → Export WAV** renders a separate immutable copy of the current
 song, not whatever reaches the sound card. It writes stereo PCM16 at the
 selected 44.1/48 kHz rate, 48 kHz if no output is available. The file stops
-at the end of bar eight. Loops and explicit seeks clear effect history.
+at the end of the arrangement, not the current loop. Loops and explicit
+seeks clear effect history.
 Volume/pan and pitch automation attached to a held note can be reconstructed
 at any position. Unchanged audio lines keep their tails across compatible
 live edits. Changing the delay length or sample rate can clear affected
@@ -217,6 +230,9 @@ storage; arbitrary edits are not guaranteed click-free.
 ## Implementation and limits
 
 - `State` in `Song` and `Plan` owns value settings and shared immutable banks.
+  Rack arrays and processor banks are allocated away from the stack before
+  playback. Empty slots are not processed. The Master tap follows the 16
+  track taps, not the last currently occupied track.
   `Stream` pairs the immutable plan with mutable processor state. Render
   through it or `Player`; the legacy free `render` function is intentionally
   a dry, stateless generator and cannot run a feedback chain.

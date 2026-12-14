@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include "../src/devices/state.hpp"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -10,16 +11,17 @@ namespace ui {
 // the analyzer. A busy UI may lose scope samples but never delays playback.
 struct Monitor {
     static constexpr int Block=512;
+    static constexpr int Buses=ayaori::devices::Master+1;
     static constexpr unsigned Slots=16;
     struct Packet{int bus,frames;float samples[Block*2];};
     static_assert(std::atomic<unsigned>::is_always_lock_free && std::atomic<int>::is_always_lock_free);
     std::atomic<int> focus{-1};
-    std::array<std::atomic<int>,8> peak{};
+    std::array<std::atomic<int>,Buses*2> peak{};
     std::array<Packet,Slots> buffer;
     std::atomic<unsigned> head{0},tail{0};
-    void push(int bus,std::array<const float*,4> taps,int frames) noexcept {
-        if(bus<0 || bus>3 || frames<1 || frames>Block)return;
-        for(int i=0;i<4;i++)for(int c=0;c<2;++c){
+    void push(int bus,std::array<const float*,Buses> taps,int frames) noexcept {
+        if(bus<0 || bus>=Buses || !taps[bus] || frames<1 || frames>Block)return;
+        for(int i=0;i<Buses;i++)if(taps[i])for(int c=0;c<2;++c){
             float value=0;
             for(int j=0;j<frames;++j)value=std::max(value,std::abs(taps[i][2*j+c]));
             int level=int(std::min(16.f,value)*100000.f+.5f);

@@ -17,7 +17,9 @@ public:
     void sync(FxBus* model,int id,int heightBudget);
     void reveal(int id);
     QRect bounds(int id,Part part) const;
-    std::function<void(int)> choose, power, remove, duplicate;
+    // Arrow keys and the handle select a row. Only a deliberate name
+    // click or Return invokes the optional host editor.
+    std::function<void(int)> choose, activate, power, remove, duplicate;
     std::function<void(int,int)> reorder;
     std::function<void(int,QPoint)> menu;
 private:
@@ -28,7 +30,7 @@ private:
     QPoint origin, last;
     QScrollBar* bar;
     QTimer scroll;
-    QPixmap dial,on,off;
+    QPixmap dial,on,off,onDown,offDown;
     int right() const;
     int at(QPoint pos) const;
     int current() const;
@@ -36,6 +38,7 @@ private:
     void exact(int id);
     void drop(bool apply);
     void trackMove(QPoint pos);
+    void updateHover(QPoint pos);
     void paintEvent(QPaintEvent*) override;
     void resizeEvent(QResizeEvent*) override;
     void mousePressEvent(QMouseEvent*) override;

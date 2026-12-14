@@ -13,8 +13,23 @@ namespace ayaori::devices::ui {
 inline const QColor panel("#24282e"), text("#eef0f3"), muted("#aab1bb"),
     amber("#ffb85a"), teal("#78cbb6"), blue("#83b9de"), lilac("#c1a6f1"),
     line("#414850"), recess("#191c20"), shadow("#111417"), steel("#333942");
-inline const std::array<QColor,4> busColors{blue,teal,lilac,amber};
-inline const std::array<QString,4> busNames{"Drums","Bass","Lead","Master"};
+inline const auto busColors=[] {
+    std::array<QColor,Master+1> colors;
+    const QColor tracks[]{blue,teal,lilac};
+    for (int i=0;i<Master;++i) colors[i]=tracks[i%3];
+    colors[Master]=amber;
+    return colors;
+}();
+inline const auto busNames=[] {
+    std::array<QString,Master+1> names{"Drums","Bass","Lead"};
+    for (int i=3;i<Master;++i) names[i]=QString("Track %1").arg(i+1);
+    names[Master]="Master";
+    return names;
+}();
+// A standalone rack keeps its own graphite palette. Embedded in Studio,
+// pick up the current theme and accent without changing the saved project.
+QColor rackAccent();
+QColor rackBase();
 QFont type(int px, QFont::Weight weight = QFont::Normal, bool mono = false);
 void label(QPainter&, QRectF, const QString&, QColor color = text, int px = 13,
            int alignment = Qt::AlignCenter, QFont::Weight weight = QFont::Normal,
@@ -31,7 +46,7 @@ struct Edits {
 
 class Button final : public QAbstractButton {
 public:
-    enum Style { Key, Tab, Power, Switch, Reset, Open, Audition, Stop, ArrowLeft, ArrowRight };
+    enum Style { Key, Tab, Available, Power, Switch, Reset, Open, Audition, Stop, ArrowLeft, ArrowRight };
     Button(QString title, Style, QWidget* parent = nullptr);
     void light(bool on, bool current = false);
     QSize sizeHint() const override;
@@ -39,7 +54,7 @@ private:
     void paintEvent(QPaintEvent*) override;
     Style style;
     bool enabledLight{}, selected{};
-    QPixmap onArt, offArt;
+    QPixmap onArt, offArt, onDownArt, offDownArt;
 };
 
 struct DialSpec {

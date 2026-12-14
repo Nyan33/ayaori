@@ -1,0 +1,28 @@
+Neptunia 1.0.0 — Ayaori native stereo effect
+
+Neptunia's original engine, plug-in adapter, host editor, tests, build
+scripts and documentation are AGPL-3.0-only. See LICENSE. These components
+are supplied without warranty.
+
+The unmodified AyPlug 2 C headers and package tools under sdk/vendor are
+GPL-3.0-only; see LICENSES/GPL-3.0-only.txt and sdk/vendor/ORIGIN.md.
+Source: https://github.com/Nyan33/ayaori-plugin-sdk/tree/de7101030157652eaa97f754b31d0857cce4505e
+
+Section 13 of each license permits the combination; each part keeps its
+own license. The AGPL section 13 requirements concerning interaction over
+a network apply to the combination as such. Neither these notices nor
+the module relicense Ayaori Studio. When conveying binaries provide the
+matching Corresponding Source, including the build scripts and the source
+of any linked covered components, in a manner permitted by the licenses.
+The build output directory by itself is not a source distribution.
+
+The .ayplug has no Qt dependency and contains no artwork. The optional
+host-side editor uses Qt Widgets under the terms of the Qt distribution
+chosen by the builder. Keep Qt notices and the applicable source/relinking
+rights when redistributing a host with Qt.
+
+The four independent PNG decorations in resources/neptunia/ are original
+work by Ayaori contributors (2026) under CC BY-SA 4.0, not AGPL. See the
+separate LICENSE-assets and NOTICE alongside the images. These external
+resources can be replaced or omitted without losing editor functionality.
+No third-party plug-in, recording, game asset or proprietary DSP is included.

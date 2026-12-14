@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "window.hpp"
 #include "smoke_input.hpp"
+#include "fx_workflow.hpp"
 #include "src/devices/ui/insert_list.hpp"
 #include <QDialog>
 #include <QDir>
@@ -34,6 +35,7 @@ int fxSmoke(const QString& dir){
     // QWidget::grab captures this widget directly, never a scaled bitmap.
     QScrollArea viewport;
     Window w(true,tmp.filePath("preferences.json"),tmp.path());
+    w.load(demo());
     const QSize desktop(1440,900);
     w.resize(desktop);w.show();w.activateWindow();pump();
     std::printf("Native client: %d x %d\\n",w.width(),w.height());
@@ -75,14 +77,19 @@ int fxSmoke(const QString& dir){
     auto* list=dynamic_cast<InsertList*>(rack->findChild<QWidget*>("insertList"));
     CHECK(list && list->isVisible());
     auto point=[&](int id,InsertList::Part part){return list->bounds(id,part).center();};
-    CHECK(click("delaySync") && click("delayTime",Qt::RightButton));
-    auto* editor=rack->findChild<QDoubleSpinBox*>("typeValue");
+    CHECK(!rack->findChild<QWidget*>("delayTime") && w.effectEditors.isEmpty());
+    tap(list,point(10,InsertList::Name));pump();
+    auto* tenth=workflow::effectDialog(w,1,10);
+    CHECK(tenth && !tenth->isModal() && click("delaySync") && click("delayTime",Qt::RightButton));
+    auto* editor=tenth->findChild<QDoubleSpinBox*>("typeValue");
     CHECK(editor && editor->isVisible());
     editor->setValue(164);key(*editor,Qt::Key_Return);pump();
     CHECK(fx.get<Delay>(10).ms==164 && !fx.get<Delay>(10).sync);
     CHECK(!list->bounds(7,InsertList::Power).isEmpty());
     tap(list,point(9,InsertList::Name));pump();
-    auto* feedback=rack->findChild<QWidget*>("feedback");
+    auto* ninth=workflow::effectDialog(w,1,9);
+    CHECK(ninth && tenth!=ninth && tenth->isVisible());
+    auto* feedback=ninth->findChild<QWidget*>("feedback");
     CHECK(feedback && feedback->isVisible());
     drag(feedback,feedback->rect().center(),feedback->rect().center()-QPoint(0,35));
     CHECK(fx.get<Delay>(9).feedback>28 && fx.get<Delay>(10).feedback==28);
@@ -91,13 +98,14 @@ int fxSmoke(const QString& dir){
     auto knob=point(8,InsertList::Mix);
     drag(list,knob,knob+QPoint(0,70));CHECK(fx.find(8)->mix==30);
     const auto mixed=w.song;
+    w.window()->activateWindow();list->setFocus();pump();
     key(w,Qt::Key_Z,Qt::ControlModifier);CHECK(w.song==beforeMix);
     key(w,Qt::Key_Y,Qt::ControlModifier);CHECK(w.song==mixed);
     drag(list,point(10,InsertList::Grip),point(8,InsertList::Grip));pump();
     CHECK(fx.index(10)==7 && fx.index(8)==8 && fx.index(9)==9);
     CHECK(fx.find(8)->mix==30 && !fx.find(7)->enabled());
     for(int i=1;i<=6;++i)CHECK(fx.get<Delay>(i)==Delay{true} && fx.index(i)==i-1 && fx.find(i)->mix==100);
-    for(int i:{0,2,3})CHECK(w.song.rack.bus[i]==empty.rack.bus[i]);
+    for(int i:{0,2,devices::Master})CHECK(w.song.rack.bus[i]==empty.rack.bus[i]);
     const auto ordered=w.song;
     key(w,Qt::Key_Z,Qt::ControlModifier);CHECK(w.song==mixed);
     key(w,Qt::Key_Y,Qt::ControlModifier);CHECK(w.song==ordered);
@@ -115,7 +123,9 @@ int fxSmoke(const QString& dir){
         target->setFocus();
         sendMouse(target,pos,QEvent::MouseButtonPress);
         sendMouse(target,pos+QPoint(0,20),QEvent::MouseMove);
-        if(w.song==ordered)return false;
+        // The detached knob auditions its own draft and the chain Mix
+        // control edits in place. Escape must leave neither change behind.
+        if(target==list ? w.song==ordered : w.song!=ordered)return false;
         key(*target,Qt::Key_Escape);
         sendMouse(target,pos+QPoint(0,30),QEvent::MouseMove);
         sendMouse(target,pos+QPoint(0,30),QEvent::MouseButtonRelease);
@@ -123,8 +133,11 @@ int fxSmoke(const QString& dir){
     };
     CHECK(!list->bounds(10,InsertList::Mix).isEmpty());
     CHECK(cancel(list,point(10,InsertList::Mix)));
-    auto* delayKnob=rack->findChild<QWidget*>("delayTime");
-    CHECK(delayKnob && cancel(delayKnob,delayKnob->rect().center()));
+    CHECK(workflow::effectDialog(w,1,10)==tenth);
+    auto* delayKnob=tenth->findChild<QWidget*>("delayTime");
+    tenth->activateWindow();pump();
+    CHECK(delayKnob && cancel(delayKnob,delayKnob->rect().center()) && tenth->isVisible());
+    w.window()->activateWindow();pump();
     auto project=QDir(dir).absoluteFilePath("Ten-Delays.ayaori");
     CHECK(w.saveAs(project));
     int schema=0;CHECK(readSong(pathOf(project),&schema)==ordered && schema==6);
@@ -138,12 +151,16 @@ int fxSmoke(const QString& dir){
     CHECK(readSong(pathOf(combined),&schema)==wanted && schema==5);
     w.load(Song{});w.openFile(project);CHECK(w.song==ordered && !w.history.canUndo());
     w.openFile(combined);CHECK(w.song==wanted && !w.history.canUndo());
+    CHECK(w.effectEditors.isEmpty());
+    w.window()->activateWindow();w.setFocus();pump();
     key(w,Qt::Key_F9);pump();
     CHECK(click("bus1") && click("fxView"));
     CHECK(!list->bounds(1,InsertList::Name).isEmpty() && !list->bounds(10,InsertList::Name).isEmpty());
     tap(list,point(10,InsertList::Name));pump();
-    CHECK(rack->selectedInsert()==10 && click("fxView"));
-    auto* time=rack->findChild<QWidget*>("delayTime");
+    tenth=workflow::effectDialog(w,1,10);
+    CHECK(rack->selectedInsert()==10 && tenth);
+    auto* time=tenth->findChild<QWidget*>("delayTime");
+    w.window()->activateWindow();w.setFocus();pump();
     std::printf("Window %d x %d, rack %d x %d, list height %d, inspector visible %d\n",
                 w.width(),w.height(),rack->width(),rack->height(),list->height(),time && time->isVisible());
     CHECK(w.size()==QSize(1440,900) && time && time->isVisible());
@@ -161,7 +178,7 @@ int fxSmoke(const QString& dir){
         if(i%8==0)w.refresh();
         if(!captured && w.sound.position()>=3*Rate){
             w.refresh();
-            CHECK(w.mixer->peak(1,0)>0 && w.mixer->peak(3,1)>0);
+            CHECK(w.mixer->peak(1,0)>0 && w.mixer->peak(devices::Master,1)>0);
             CHECK(w.grab().save(dir+"/Studio-10-Delay.png"));
             captured=true;
         }
@@ -203,7 +220,7 @@ int fxSmoke(const QString& dir){
     CHECK(w.grab().save(dir+"/Studio-compact.png"));
     CHECK(click("showAnalysis") && click("showRack") && w.song==wanted);
     CHECK(click("fxView") && time->isVisible());
-    CHECK(w.grab().save(dir+"/Studio-inspector.png"));
+    CHECK(tenth->grab().save(dir+"/Studio-inspector.png"));
     w.resize(800,680);pump();
     CHECK(click("backToChannels") && !rack->isVisible() && click("bus1") && rack->isVisible());
     CHECK(w.song==wanted);

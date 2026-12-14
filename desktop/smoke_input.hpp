@@ -4,9 +4,15 @@
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QWidget>
+#include <QAbstractButton>
 #include <cstdio>
 
 namespace ui {
+struct Window;
+namespace workflow {
+void pump();
+bool choose(Window&,QAbstractButton*,const QString&);
+}
 inline void sendMouse(QWidget* widget,QPoint p,QEvent::Type type,Qt::MouseButton b=Qt::LeftButton){
     QMouseEvent event(type,p,widget->mapToGlobal(p),b,type==QEvent::MouseButtonRelease?Qt::NoButton:b,Qt::NoModifier);
     QApplication::sendEvent(widget,&event);

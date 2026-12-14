@@ -24,15 +24,38 @@ public:
     void continueFrom(Player& old, int position) noexcept;
     void render(const Plan& plan, int position, int frames, float* stereo,
                 bool loop = false, std::array<float*,Master> taps = {}) noexcept;
+    // For a real-time sink use at most one callback's budget for warm-up.
+    // Return this many silent frames, then render the rest at the SAME
+    // position. Direct/offline render() drains startup delay synchronously.
+    int prime(const Plan&,int position,int budget,bool loop=false) noexcept;
+    int latencyFrames() const noexcept { return latency; }
     const Meters& meters() const noexcept { return levels; }
 private:
     void process(const Plan& plan, int position, int frames, float* out,
                  std::array<float*,Master> taps) noexcept;
     std::array<float, 2 * Block> scratch{};
-    std::array<Sampler, Master> sampler;
-    std::array<KinuPlayer, Master> kinu;
-    std::array<KinuChain, Master> instrumentFx;
-    std::array<FxChain, Master + 1> chain;
+    RackRows<Sampler, Master> sampler;
+    RackRows<KinuPlayer, Master> kinu;
+    RackRows<KinuChain, Master> instrumentFx;
+    RackRows<FxChain, Master + 1> chain;
+    // One stereo line with two read heads per active audio track. The
+    // earlier read feeds Master, the later read keeps taps on output time
+    // without actually running captured stems through the master chain.
+    struct Alignment {
+        std::vector<float> line;
+        std::size_t mix{},cursor{},available{};
+        void route(float* audio,int frames,float* tap,Meters::Bus& meter) noexcept;
+    };
+    std::array<Alignment,Master> alignment;
+    std::vector<std::pair<int,int>> delayedSlots;
+    std::vector<int> receivers;
+    MidiSchedule gates; // immutable control-side snapshot for legato handoff
+    std::optional<MidiBlock> midi;
+    std::array<float,2*Block> warm{};
+    Plan::Range bounds{};
+    int trackLag{},latency{},input{},history{},rate{};
+    bool looping{},chase=true;
+    int quantum(int remaining) const noexcept;
     void resetChains() noexcept;
     bool dryTracks = true;
     Meters levels;
@@ -44,7 +67,8 @@ private:
 struct Stream {
     const Plan plan;
     Player player;
-    explicit Stream(const Song& song, int rate = Rate) : plan(compile(song,rate)), player(plan) {}
+    explicit Stream(const Song& song, int rate = Rate, int minimumTicks = 0)
+        : plan(compile(song,rate,minimumTicks)), player(plan) {}
     // Map the clock phase and transfer tails; the old stream is consumed.
     int continueFrom(Stream& old, int position) noexcept;
     void render(int position, int frames, float* stereo, bool loop = false) noexcept {

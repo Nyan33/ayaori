@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include "../engine.hpp"
+#include "../third_party/ayplug/host.hpp"
+#include <QByteArray>
+#include <QString>
+#include <atomic>
+
+namespace ui::native {
+using namespace ayaori;
+struct Package {
+    QString path,id,name,pin,module,editor,editorPin,asset,assetPin;
+    bool operator==(const Package&) const=default;
+};
+// Inspection and pinning are passive. Opening an approved binary is separate.
+Package inspect(const QString& path,const QString& id,const QString& expected);
+QByteArray verifiedFile(const QString& name,const QString& pin);
+struct Image;
+struct Program {
+    std::shared_ptr<Image> image;
+    std::shared_ptr<const sdk::Module> module;
+    Package pkg;
+    explicit Program(const Package& approved);
+    AyBinding binding(const sdk::State& state) const;
+    void checkInstallation() const;
+    void verify(const AyBinding& binding) const;
+};
+struct Snapshot {
+    int lastFrame=0;
+    uint32_t count=0;
+    std::array<uint8_t,AY_METER_MAX_V1> bytes{};
+};
+struct Result {
+    std::shared_ptr<const AyStem> stem;
+    std::vector<Snapshot> meters;
+    uint32_t read(int frame,uint8_t* out,uint32_t cap) const noexcept;
+};
+using Stop=std::shared_ptr<std::atomic_bool>;
+using Events=std::vector<AyEvent>;
+Events sequence(const Song&,int track,const ClockMap&);
+Result synthesize(const Program&,const AyBinding&,int rate,int frames,Events events,
+                  bool meters=true,const Stop& stop={});
+Result render(const Program&,const Song&,int track,int rate,int minimumTicks=0,
+              bool meters=true,const Stop& stop={});
+} // namespace ui::native

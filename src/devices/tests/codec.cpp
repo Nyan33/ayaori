@@ -62,6 +62,29 @@ int main(int argc, char** argv) {
     CHECK(restored == s);
     CHECK(restored.rack.instruments[0].font == restored.rack.instruments[2].font);
     CHECK(std::distance(fs::directory_iterator(dir),fs::directory_iterator()) == 2);
+
+    // Every track can use a separate program without duplicating bank files
+    // or loading another SF2 for each channel when reopening the playlist.
+    auto layered = Song::blank();
+    for (int i=0;i<MaxTracks;++i) {
+        CHECK(layered.activate(i));
+        const auto& preset=bank->presets()[i%bank->presets().size()];
+        layered.rack.instruments[i]={true,bank,preset.bank,preset.program};
+        layered.tracks[i].clips[0].notes.push_back({layered.nextId++,0,PPQ,48+i,92});
+    }
+    const auto fullPath=dir/"layers.ayaori";
+    saveSong(layered,fullPath);
+    const auto full=readSong(fullPath,&schema);
+    CHECK(schema==10 && full==layered);
+    for(const auto& item:full.rack.instruments)
+        CHECK(item.font==full.rack.instruments[0].font);
+    CHECK(std::distance(fs::directory_iterator(dir),fs::directory_iterator())==3);
+    auto originalPlan=compile(layered),restoredPlan=compile(full);
+    Player(originalPlan).render(originalPlan,0,Rate,a.data());
+    Player(restoredPlan).render(restoredPlan,0,Rate,b.data());
+    CHECK(a==b);
+    if(argc==1) CHECK(std::any_of(a.begin(),a.end(),[](float v){return v!=0.f;}));
+    CHECK(fs::remove(fullPath));
     auto original = read(path);
     CHECK(original.find(bank->digest()) != std::string::npos);
     CHECK(original.find(dir.string()) == std::string::npos);

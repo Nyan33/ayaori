@@ -7,6 +7,7 @@
 #include <charconv>
 #include <cstdio>
 #include <map>
+#include <set>
 #include <stdexcept>
 
 namespace ayaori::devices {
@@ -109,17 +110,18 @@ void row(IO& io, T& head, Fields&... fields) {
 }
 
 template<class IO, class Config>
-void instruments(IO& io, Config& state) {
+void instruments(IO& io, Config& state,int tracks,bool routing=false) {
     io.token("{\"instruments\":[");
-    for (int i=0;i<Master;++i) {
+    for (int i=0;i<tracks;++i) {
         if (i) io.token(",");
         auto& p=state.instruments[i];
-        row(io,p.enabled,p.font,p.bank,p.program,p.levelDb10);
+        if(routing)row(io,p.enabled,p.font,p.bank,p.program,p.levelDb10,p.midiPort);
+        else row(io,p.enabled,p.font,p.bank,p.program,p.levelDb10);
     }
 }
 
 template<class IO, class P>
-void parameters(IO& io,P& p) {
+void parameters(IO& io,P& p,int schema=4) {
     using T=std::remove_cvref_t<P>;
     if constexpr (std::is_same_v<T,Utility>) row(io,p.enabled,p.mono,p.gainDb10,p.balance,p.width);
     else if constexpr (std::is_same_v<T,Equalizer>) {
@@ -134,14 +136,21 @@ void parameters(IO& io,P& p) {
         row(io,p.enabled,p.preMs,p.decayMs,p.damping,p.mix);
     else if constexpr (std::is_same_v<T,Compressor>)
         row(io,p.enabled,p.thresholdDb10,p.ratio10,p.attackMs10,p.releaseMs,p.kneeDb10,p.makeupDb10);
-    else {
+    else if constexpr (std::is_same_v<T,Neptunia>) {
+        if(schema>=13)
+            row(io,p.enabled,p.transposeCents,p.formantCents,p.correction,p.speedMs,p.glideMs,
+                p.chromatic,p.port,p.tonic,p.scale);
+        else
+            row(io,p.enabled,p.transposeCents,p.formantCents,p.correction,p.speedMs,p.glideMs,p.chromatic,p.port);
+    } else {
         static_assert(std::is_same_v<T,Limiter>);
         row(io,p.enabled,p.inputDb10,p.ceilingDb10,p.releaseMs);
     }
 }
 
 void migrate4(Reader& io, State& state) {
-    instruments(io,state);
+    constexpr int tracks = LegacyTracks;
+    instruments(io,state,tracks);
     // Keep every enabled or customized insert in the exact former order.
     // Untouched bypass defaults were placeholders, not user instances.
     auto take=[&](FxBus& bus,auto p) {
@@ -156,9 +165,9 @@ void migrate4(Reader& io, State& state) {
         if (p!=placeholder) require(bus.append(p)!=0);
     };
     io.token("],\"buses\":[");
-    for (int i=0;i<=Master;++i) {
+    for (int i=0;i<=tracks;++i) {
         if (i) io.token(",");
-        auto& bus=state.bus[i];
+        auto& bus=state.bus[i==tracks ? Master : i];
         io.token("{\"utility\":"); take(bus,Utility{});
         io.token(",\"eq\":"); take(bus,Equalizer{});
         io.token(",\"delay\":"); take(bus,Delay{});
@@ -205,12 +214,12 @@ void onePatch(IO& io,I& instrument){
 }
 
 template<class IO, class Config>
-void orderedRack(IO& io, Config& state,int schema) {
-    instruments(io,state);
+void orderedRack(IO& io, Config& state,int schema,int tracks) {
+    instruments(io,state,tracks,schema>=12);
     io.token("],\"chains\":[");
-    for (int i=0;i<=Master;++i) {
+    for (int i=0;i<=tracks;++i) {
         if (i) io.token(",");
-        auto& bus=state.bus[i];
+        auto& bus=state.bus[i==tracks ? Master : i];
         io.token("["); io.field(bus.nextId); io.token(","); io.field(bus.count);
         require(bus.count>=0 && bus.count<=MaxFx);
         for (int j=0;j<bus.count;++j) {
@@ -220,12 +229,12 @@ void orderedRack(IO& io, Config& state,int schema) {
                 const auto n=io.in.find('"');
                 require(n<=32);
                 const auto* entry=describeFx(io.in.substr(0,n));
-                require(entry && entry->latencyFrames==0);
+                require(entry && (entry->type!=Fx::Neptunia || schema>=12));
                 item.settings=entry->make();
                 io.in.remove_prefix(n);
             } else io.token(describeFx(item.type())->key);
             io.token("\","); io.field(item.mix); io.token(",");
-            std::visit([&](auto& p){parameters(io,p);},item.settings);
+            std::visit([&](auto& p){parameters(io,p,schema);},item.settings);
             io.token("]");
         }
         io.token("]");
@@ -233,7 +242,7 @@ void orderedRack(IO& io, Config& state,int schema) {
     }
     if(schema>=7){
         io.token("],\"kinu\":[");
-        for(int i=0;i<Master;++i){
+        for(int i=0;i<tracks;++i){
             if(i)io.token(",");
             auto& opt=state.instruments[i].kinu;
             if constexpr(std::is_same_v<IO,Reader>){
@@ -243,10 +252,10 @@ void orderedRack(IO& io, Config& state,int schema) {
             if(!opt){io.token("null");continue;}
             synthKnobs(io,*opt);
         }
-        require(state.hasKinu());
+        require(schema>=12 || state.hasKinu());
         if(schema>=8){
             io.token("],\"layers\":[");
-            for(int i=0;i<Master;++i){
+            for(int i=0;i<tracks;++i){
                 if(i)io.token(",");
                 auto& opt=state.instruments[i].kinu;
                 if(opt)layers(io,*opt);
@@ -272,26 +281,39 @@ Instrument decodePatch(std::string_view in){
     onePatch(reader,result);reader.space();
     require(in.empty()&&result.valid());return result;
 }
-std::string encodeRack(const State& state,bool extended) {
+std::string encodeRack(const State& state,bool extended,int tracks) {
     Writer writer;
-    require(state.valid());
-    orderedRack(writer,state,(extended||state.hasExtendedKinu())?8:state.hasKinu()?7:6);
+    require(state.valid() && (tracks==LegacyTracks || tracks==MaxTracks));
+    for(int t=tracks;t<Master;++t)
+        require(state.instruments[t]==Instrument{} && state.bus[t]==FxBus{});
+    const bool routed=state.hasMidiRouting();
+    require(!routed || tracks==MaxTracks);
+    orderedRack(writer,state,routed?(state.hasVoiceKey()?13:12):(extended||state.hasExtendedKinu())?8:state.hasKinu()?7:6,tracks);
     return std::move(writer.out);
 }
 
-State decodeRack(std::string_view& in, const fs::path* project, int schema) {
+State decodeRack(std::string_view& in, const fs::path* project, int schema,int tracks) {
+    require(tracks==LegacyTracks || (tracks==MaxTracks && schema!=4));
     State state;
     Reader reader{in,project,{}};
     if (schema==4) migrate4(reader,state);
-    else { require(schema>=6&&schema<=8); orderedRack(reader,state,schema); }
+    else {
+        require((schema>=6 && schema<=8) || ((schema==12 || schema==13) && tracks==MaxTracks));
+        orderedRack(reader,state,schema,tracks);
+        require((schema>=12)==state.hasMidiRouting());
+        require((schema==13)==state.hasVoiceKey());
+    }
     require(state.valid());
     return state;
 }
 
 void saveBanks(const State& state, const fs::path& project) {
+    // Layering one large SoundFont across 16 channels must not reopen and
+    // hash the same companion file 16 times. Revalidate on every new save.
+    std::set<std::string> seen;
     for (auto& instrument : state.instruments) {
         const auto id = identifier(instrument.font);
-        if (id.empty() || id == "studies-1") continue;
+        if (id.empty() || id == "studies-1" || !seen.insert(id).second) continue;
         const auto path = location(project,id);
         if (fs::exists(fs::symlink_status(path))) {
             // Existing assets are immutable; never truncate even a damaged file.

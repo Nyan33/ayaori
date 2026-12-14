@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "window.hpp"
+#include "../portable/drive_save.hpp"
 #include "browser.hpp"
 #include "kinu_region.hpp"
 #include "library.hpp"
@@ -73,7 +74,7 @@ Song hybridStudy(const Song& source){
     song.automation.push_back({song.nextId++,{Param::Cutoff,2},
         {{0,300,false},{9*PPQ,1120,false},{ClipTicks,460,false},{26*PPQ,1640,false},{SongTicks,270,false}}});
     song.rack.bus[1].append(devices::Compressor{true,-175,28,60,117,60,5});
-    song.rack.bus[3].append(devices::Limiter{true,30,-25,120});
+    song.rack.bus[devices::Master].append(devices::Limiter{true,30,-25,120});
     return song;
 }
 void makeAudio(const QString& path,int key,int rate){
@@ -81,7 +82,7 @@ void makeAudio(const QString& path,int key,int rate){
     lead.levelDb10=40;lead.kinu->sustain=42;
     lead.kinu->attack=13;lead.kinu->decay=680;lead.kinu->release=730;
     // Record a healthy transient without clipping, just as a close mic would.
-    f.rack.bus[3].append(devices::Utility{true,false,80,0,100});
+    f.rack.bus[devices::Master].append(devices::Utility{true,false,80,0,100});
     f.tracks[2].clips[0].notes.push_back({f.nextId++,0,PPQ,key,112});
     auto plan=compile(f,rate);plan.frames=rate*6/5;
     writeWav(plan,pathOf(path));
@@ -91,7 +92,7 @@ void makeAudio(const QString& path,int key,int rate){
 int kinuSmoke(const QString& dir) try{
     auto mark=[](const char* title){std::puts(title);std::fflush(stdout);};
     CHECK(!dir.isEmpty()&&QDir().mkpath(dir));
-    QTemporaryDir tmp;CHECK(tmp.isValid());
+    QTemporaryDir tmp(QDir(dir).absoluteFilePath("temporary-XXXXXX"));CHECK(tmp.isValid());
     const QString a=tmp.filePath("Reed_C4.wav"),b=tmp.filePath("Forêt_D#4.wav"),bad=tmp.filePath("Silent.wav");
     makeAudio(a,60,44100);makeAudio(b,63,32000);
     QFile corrupt(bad);CHECK(corrupt.open(QIODevice::WriteOnly)&&corrupt.write("not wave")==8);corrupt.close();
@@ -103,7 +104,7 @@ int kinuSmoke(const QString& dir) try{
     notes.push_back({study.nextId++,PPQ*6,2*PPQ,65,112});
     CHECK(study.valid());
     QScrollArea viewport;
-    Window w(true,tmp.filePath("preferences.json"),tmp.path());w.load(study);
+    Window w(true,tmp.filePath("preferences.json"),tmp.path());w.load(study);w.select(2,0);
     w.resize(1440,900);w.show();w.activateWindow();pumpK();
     if(w.size()!=QSize(1440,900)||qEnvironmentVariableIsSet("AYAORI_SMOKE_VIEWPORT")){
         viewport.resize(960,660);viewport.setWidgetResizable(false);viewport.setWidget(&w);
@@ -116,7 +117,10 @@ int kinuSmoke(const QString& dir) try{
     auto* results=browser->findChild<QListView*>("catalogResults");
     auto* query=browser->findChild<QLineEdit*>("catalogSearch");
     CHECK(tabs&&results&&query&&tabs->isVisible());
-    tap(tabs,tabs->tabRect(1).center());query->setText("Kinu");key(*query,Qt::Key_Return);pumpK();
+    tap(tabs,tabs->tabRect(1).center());query->setText("Kinu");
+    auto* swap=browser->findChild<QPushButton*>("catalogReplace");
+    CHECK(swap && swap->isVisible() && swap->accessibleName()=="Replace · Lead");
+    swap->click();pumpK();
     auto& inst=w.song.rack.instruments[2];
     CHECK(inst.enabled&&inst.kinu);
     auto* editor=w.findChild<QDialog*>("kinuEditor");CHECK(editor&&editor->isVisible());
@@ -233,10 +237,13 @@ int kinuSmoke(const QString& dir) try{
     CHECK(excerpt(w.song)!=modulated);pumpK();
     CHECK(editor->grab().save(dir+"/Kinu-matrix.png"));
     tap(pages,pages->tabRect(0).center());CHECK(widget("AWave")->isVisible());
-    mark("Kinu / F8 controls the macro at playback and bypasses manual editing");
+    mark("Kinu / inline automation controls the macro at playback and bypasses manual editing");
     auto* target=editor->findChild<QComboBox*>("kinuTarget");CHECK(target);
     auto manual=w.song;
     target->setCurrentIndex(4);CHECK(target->currentText()=="Macro 1");
+    CHECK(click("Automate"));
+    auto* automation=w.song.find({Param::Macro1,3});
+    CHECK(w.mode==View::Arrange && automation);
     QTimer::singleShot(0,editor,[&]{
         auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
         if(!dialog)return;
@@ -248,8 +255,7 @@ int kinuSmoke(const QString& dir) try{
         bar->setValue(2);value->setValue(89);add->click();
         buttons->button(QDialogButtonBox::Ok)->click();
     });
-    CHECK(click("Automate"));
-    CHECK(w.mode==View::Automation&&w.lanes->group==3&&w.lanes->rows()==8);
+    sendMouse(w.arrange,w.arrange->automationRect(automation->id).center(),QEvent::MouseButtonDblClick);
     CHECK(w.song.value({Param::Macro1,3},4*PPQ)==89);
     CHECK(excerpt(w.song,Rate*3)!=excerpt(manual,Rate*3));
     CHECK(w.grab().save(dir+"/Kinu-macro-lane.png"));
@@ -301,7 +307,9 @@ int kinuSmoke(const QString& dir) try{
     CHECK(exact("Level",4.5)&&inst.levelDb10==45);
     CHECK(editor->grab().save(dir+"/Kinu-sound.png"));
     mark("Kinu / save project and portable patch");
-    auto patchPath=tmp.filePath("Nacre.kinu");
+    const auto builtIn=QString("/Ayaori.data/Plugins/org.ayaori.kinu/Presets");
+    const auto patchPath=tmp.path()+builtIn+"/Nacre.kinu";
+    CHECK(!QFileInfo::exists(patchPath));
     auto patchAction=[&](bool save){
         QTimer guard;guard.setSingleShot(true);
         QObject::connect(&guard,&QTimer::timeout,editor,[]{
@@ -309,6 +317,13 @@ int kinuSmoke(const QString& dir) try{
         });
         QObject local;bool ok=false;
         QTimer::singleShot(0,&local,[&]{
+            if(save){
+                auto* d=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                ok=ayaori::portable::test::save(d,QCoreApplication::applicationDirPath()+builtIn,"Nacre",tmp.path(),
+                                               dir+"/Kinu-save.png");
+                if(!ok&&d)d->reject();
+                return;
+            }
             auto* dialog=qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
             if(!dialog||dialog->objectName()!="kinuFile")return;
             dialog->selectFile(patchPath);
@@ -318,6 +333,8 @@ int kinuSmoke(const QString& dir) try{
         return clicked&&ok;
     };
     CHECK(patchAction(true)&&QFileInfo(patchPath).size()>10000);
+    CHECK(!QFileInfo::exists(tmp.filePath("Nacre.kinu")));
+    mark("Kinu / Save New proposed application sibling; explicit portable data folder selected");
     CHECK(w.saveAs(tmp.filePath("Kinu-samples.ayaori")));
     auto path=w.file;auto archived=w.song;
     QFile project(path);CHECK(project.open(QIODevice::ReadOnly));

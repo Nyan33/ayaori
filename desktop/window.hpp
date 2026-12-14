@@ -1,47 +1,162 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "controls.hpp"
-#include "cursors.hpp"
+#include <QCursor>
+#include "scale.hpp"
+#include "timeline_view.hpp"
 #include "sound.hpp"
 #include "preferences.hpp"
 #include "project.hpp"
 #include <QComboBox>
 #include <QMenuBar>
+#include <QHash>
 #include <QSplitter>
+#include <QScrollBar>
 #include <QTimer>
 #include <QSpinBox>
+#include <QPushButton>
 #include <optional>
 
 namespace ui {
 using namespace ayaori;
 enum class View {Arrange,Piano,Automation,Mixer};
+enum class SettingsPage {Audio,Editing,Plugins,Samples,Theme};
+class LoadMeter;
 struct Window;
+namespace native { struct Host; }
+QString tonicName(int root,int mode);
 struct Browser;
 struct Entry;
 class Library;
 class KinuEditor;
+class EffectEditor;
 
 struct Pane:QWidget {
     Window& w;
     explicit Pane(Window& window):w(window){}
     virtual void sync(){update();}
 };
-struct Arrangement:Pane {
+// An editing tool never owns a middle-button drag. Both editors use
+// tick-precise horizontal navigation and keep their own vertical units.
+struct TimelinePane:Pane {
     using Pane::Pane;
-    void dragEnterEvent(QDragEnterEvent*) override;
-    void dropEvent(QDropEvent*) override;
-    int resizeTrack=-1,resizeSlot=0,resizeLength=0;
+    TimelineView page{MaxSongTicks};
+    struct Axis {
+        int value;
+        double unitsPerPixel;
+        int width;
+    };
+    struct Hand {
+        QPoint origin;
+        int first,extent;
+        double ticksPerPixel;
+        Axis axis;
+        bool moved=false;
+    };
+    std::optional<Hand> hand;
+    void cancelHand();
+    bool panEvent(QEvent*,bool busy);
+    virtual Axis panAxis() const=0;
+    virtual void setPanY(int)=0;
+    virtual void pan(int)=0;
+    virtual void updatePointer(QPoint,Qt::KeyboardModifiers)=0;
+};
+struct Arrangement:TimelinePane {
+    explicit Arrangement(Window&);
+    struct Row {
+        int track;
+        std::optional<Target> target;
+    };
+    struct RangeDrag {
+        enum Kind {Select,Move,Start,End} kind;
+        int anchor;
+        Cycle draft;
+        Qt::MouseButton button;
+        bool moved=false;
+    };
+    struct CurveDrag {
+        enum Kind {Move,Start,End,Point} kind;
+        Automation original,draft;
+        int anchor,point;
+        bool moved=false,allowed=true;
+    };
+    QPushButton* addTrack;
+    Button* addCurve;
+    QScrollBar *scroll,*horizontal;
+    double scrollResidual=0.;
+    int lastPlaying=-1;
+    QPoint pointer;
+    struct PlacementDrag {
+        int track,slot,anchor;
+        Placement original,draft;
+        bool resize,moved=false,allowed=true;
+    };
+    std::optional<PlacementDrag> block;
+    std::vector<Row> rows;
+    QPoint press;
+    std::optional<RangeDrag> range;
+    std::optional<CurveDrag> curve;
+    int selectedId=0;
+    int dropRow=-1,dropEntry=-1;
+    QMetaObject::Connection dropRelease;
     int left() const;
-    int tickAt(int x) const;
-    void mouseReleaseEvent(QMouseEvent*) override;
+    int head() const;
+    int lineHeight() const;
+    int span() const;
+    int bottom() const;
+    void bindTimeline();
+    void syncTimeline();
+    void pan(int first) override;
+    Axis panAxis() const override;
+    void setPanY(int) override;
+    void ensureTime(int tick);
+    void follow(int tick);
+    void fitSong();
+    void goToBar();
+    int slotAt(int track,int x) const;
+    bool placeAt(int track,int slot,Placement placement);
+    void adjustSpan(int track,int slot,bool repeat);
+    int tickAt(int x,int unit=Step) const;
+    int xAt(int tick) const;
+    int rowAt(int y) const;
+    int rowFor(int track,std::optional<Target> target={}) const;
+    QRect band(int row) const;
     QRect cell(int track,int slot) const;
+    QRect automationRect(int id) const;
+    QPoint automationPoint(int id,const Key& key) const;
+    void sync() override;
+    void reveal(int track,int id=0);
+    void cancel();
+    void chooseAutomation(int track,int first=-1);
+    void editCycle(Cycle);
+    void removeSelected();
+    bool event(QEvent*) override;
+    void dragEnterEvent(QDragEnterEvent*) override;
+    void dragMoveEvent(QDragMoveEvent*) override;
+    void dragLeaveEvent(QDragLeaveEvent*) override;
+    void dropEvent(QDropEvent*) override;
     void paintEvent(QPaintEvent*) override;
+    void resizeEvent(QResizeEvent*) override;
+    void wheelEvent(QWheelEvent*) override;
     void mousePressEvent(QMouseEvent*) override;
     void mouseDoubleClickEvent(QMouseEvent*) override;
     void mouseMoveEvent(QMouseEvent*) override;
+    void mouseReleaseEvent(QMouseEvent*) override;
+private:
+    void drawClip(QPainter&,const Track&,int track,int slot);
+    void drawAutomation(QPainter&,const Automation&,QRect);
+    void drawRuler(QPainter&);
+    void updatePointer(QPoint,Qt::KeyboardModifiers) override;
+    void trackMenu(int track,int first,QPoint screen);
+    void curveMenu(const Automation&,QPoint);
+    int hitPoint(const Automation&,QPoint) const;
+    void updateDraft(QPoint,Qt::KeyboardModifiers);
+    void beginCurve(const Automation&,QPoint);
+    void changePoint(Automation&,int,QPoint,Qt::KeyboardModifiers) const;
+    QRect muteRect(int row) const;
 };
-struct Roll:Pane {
-    using Pane::Pane;
+struct Roll:TimelinePane {
+    using TimelinePane::TimelinePane;
     struct Keys {
         int track=-1,base=60,pointer=0,preview=0;
         unsigned serial=0;
@@ -67,9 +182,54 @@ struct Roll:Pane {
     std::optional<Pinch> pinch;
     bool finger=false;
     bool event(QEvent*) override;
-    int bases[3]={25,29,49};
+    std::array<int,devices::Master> bases=[] {
+        std::array<int,devices::Master> rows{};
+        rows.fill(49);rows[0]=25;rows[1]=29;
+        return rows;
+    }();
+    Scale scale() const;
+    void fitPitchRange(int track,int slot,bool reset);
+    bool velocityLane=true;
+    QString hoverText(QPoint) const;
+    void drawEditHint(QPainter&) const;
     int activeSlide=-1;
-    int selected=-1,velocity=96,length=4,step=1;
+    int selected=-1,velocity=96,step=1;
+    // Editing defaults belong to the phrase, not the last unrelated track.
+    std::array<std::array<int,2>,devices::Master> lengths{};
+    int referenceTick=-1;
+    bool fullLength=false;
+    // Independent of the transport, arrangement viewport and repeat marker.
+    QScrollBar* horizontal=nullptr;
+    int pageClip=-1,lastPlaying=-1;
+    double residual=0;
+    bool customZoom=false;
+    void bindTimeline();
+    void syncTimeline();
+    void pan(int localTick) override;
+    Axis panAxis() const override;
+    void setPanY(int) override;
+    void revealTime(int localTick);
+    void revealNotes(int localTick);
+    void followTime();
+    void goToBar();
+    void fitSource();
+    int xAt(int localTick) const;
+    int contentEnd() const;
+    bool extendThrough(int end,bool wholeBar=true);
+    int spanTicks() const;
+    int cellAt(int x) const;
+    struct Passage {
+        int origin,first,end,index,count;
+        bool placed() const {return first<end;}
+    };
+    Passage passage() const;
+    struct Guide {int track,tick,length,pitch;};
+    std::vector<Guide> guides;
+    void refreshGuides();
+    QString pitchName(int pitch) const;
+    bool gesture() const {
+        return hand || drag || seeking || keyScroll || pinch || sourcePreview>0 || keys.pointer;
+    }
     enum Tool {Select,Draw,Erase,Glide};
     enum class Action {Move,Draw,Erase,Trim,Velocity,Copy,Slide};
     struct Drag {
@@ -78,13 +238,14 @@ struct Roll:Pane {
         int track,slot,nextId;
         Note anchor;
         QPoint press;
+        QPoint last=press;
+        int pageOnPress=0;
 #ifdef AYAORI_HAS_NOTE_SLIDES
         enum SlideOp { Add,Move,Resize } slideOp=Add;
         int slideIndex=-1;
 #endif
     };
     Tool tool=Draw;
-    Pointer hover=Pointer::Count;
     std::optional<Drag> drag;
     std::optional<Note> copied;
     bool seeking=false,ghost=true;
@@ -94,7 +255,7 @@ struct Roll:Pane {
     int pitchAt(QPoint) const;
     int hit(QPoint,bool velocity=false) const;
     void changeTool(Tool);
-    void updatePointer(QPoint);
+    void updatePointer(QPoint,Qt::KeyboardModifiers modifiers=Qt::NoModifier) override;
     void cancel();
     void changeSelected(int deltaTick,int deltaPitch);
     void copySelected(bool cut);
@@ -115,28 +276,10 @@ struct Roll:Pane {
     std::optional<SlideHit> hitSlide(QPoint) const;
     void mouseDoubleClickEvent(QMouseEvent*) override;
     void slideProperties(int note,int index);
-    void updateSlideReadout(const Note&);
     void paintSlides(QPainter&,const Clip&);
     bool startSlide(QPoint,bool remove);
     void updateSlide(QPoint);
 #endif
-};
-struct Lanes:Pane {
-    explicit Lanes(Window&);
-    QComboBox* groups;
-    int group=0,available=-1;
-    void sync() override;
-    void switchGroup(int owner);
-    int rows() const;
-    Target targetAt(int i) const;
-    std::optional<Automation> draft;
-    int lane=-1,point=-1;
-    QPointF keyPoint(int lane,Key key) const;
-    void mouseMoveEvent(QMouseEvent*) override;
-    void mouseReleaseEvent(QMouseEvent*) override;
-    void paintEvent(QPaintEvent*) override;
-    void mouseDoubleClickEvent(QMouseEvent*) override;
-    void mousePressEvent(QMouseEvent*) override;
 };
 struct Mixer:Pane {
     explicit Mixer(Window&);
@@ -163,80 +306,97 @@ struct Window final:QWidget {
     Song& song=history.song;
     ClockMap clock;
     Sound sound;
+    std::unique_ptr<native::Host> ay;
     QString file;
     int track=2,slot=0;
     View mode=View::Arrange;
     Arrangement* arrange;
     Roll* roll;
-    Lanes* lanes;
     Mixer* mixer;
     QWidget *rollBox,*workspace;
     QSplitter *split,*body;
     QMenuBar* menus;
-    QMenu *fileMenu,*editMenu,*projectMenu,*viewMenu;
+    QMenu *fileMenu,*editMenu,*optionsMenu,*projectMenu,*viewMenu;
+    LoadMeter* audioMeter;
     QHBoxLayout *transport,*tools;
-    Button *play,*loop,*expand,*selectTool,*pencil,*rubber,*ghost,*undoButton,*redoButton,*copy;
-    Button* views[4];
+    Button *play,*loop,*selectTool,*pencil,*rubber,*ghost,*scaleSnap;
+    Button* views[4]{};
 #ifdef AYAORI_HAS_NOTE_SLIDES
     Button* slide;
 #endif
     QSpinBox* tempo;
-    QComboBox *clips,*gridSnap;
-    QLabel *time,*elapsed,*status=nullptr,*values;
+    QComboBox *gridSnap,*scaleRoot,*scaleMode;
+    QLabel *time,*elapsed,*phraseTitle;
+    Notice *status=nullptr;
     Browser* browser;
     Library* library;
-    std::array<quint64,3> libraryTicket{};
+    std::array<quint64,devices::Master> libraryTicket{};
     KinuEditor* instrumentEditor=nullptr;
+    // Owned by the window. An insert ID is stable only inside its bus.
+    QList<EffectEditor*> effectEditors;
+    void editEffect(int target,int id);
+    void syncEffects(bool close=false);
+    bool cancelEffectGesture();
+    void feedEffects(const devices::Meters&);
+    void midiOutPort(int target);
     struct ExternalSlot {
         QString selectedBundle;
-        std::optional<Song> source;
+        std::shared_ptr<const Song> source;
         SamplePtr audio;
         bool rendering=false;
     };
-    std::array<ExternalSlot,3> vstSlots, vstFxSlots;
+    std::array<ExternalSlot,devices::Master> vstSlots, vstFxSlots;
     Button* keyButton=nullptr;
     QAction* keyAction=nullptr;
     void toggleKeys();
     void stopKeys();
     void syncKeys();
     void keyHint();
+    // Session-local approvals, keyed by class + binary identity. Never load a
+    // path from a project; undo may restore an already-approved instrument.
+    QHash<QString,QString> trustedVst;
     void chooseVst(int target=-1);
     void editVst(int target=-1);
     void chooseVstFx(int target=-1);
-    void attachVstFx(int target,const QString& path);
+    void attachVstFx(int target,const QString& path,QString classId={},bool replace=false);
     void refreshVstFx();
     ExternalAudio vstWetSnapshot() const;
     void setVstParameter(int target,quint32 id,double value);
-    void attachVst(int target,const QString& path);
+    void attachVst(int target,const QString& path,QString classId={},bool replace=false,QString name={});
     void refreshVst();
     void rebuildLive(bool keepTime);
     Plan compileLive(const Song&) const;
     ExternalAudio vstSnapshot() const;
     void editKinu(int target);
     void syncKinu(bool close=false);
-    void install(const Entry&,int target,int anchor=0,bool replace=false);
-    void picker(bool effects,int target,int anchor=0,bool replace=false);
+    void install(const Entry&,int target,int anchor=0,bool replace=false,bool relink=false);
+    void picker(bool effects,int target,int anchor=0,bool replace=false,bool vstOnly=false);
     Button *browseButton,*touchMenu;
     bool browserOpen[4]={true,false,false,false};
     QTimer pulse;
-    QWidget* peakDisplay;
-    int level=0;
+    int meterTail=0;
     QAction *undoAction,*redoAction,*duplicateAction;
     bool compact=false;
     void applyPreferences(const Preferences&);
     void applyDensity();
     void arrangeTransport();
-    void settings(bool openLibrary=false);
+    void settings(SettingsPage page=SettingsPage::Audio);
     void signature(int tick);
     void buildMenus();
     void buildTransport(QBoxLayout*);
     void buildTools(QBoxLayout*);
-    void changeView(View);
+    void syncRollTools();
+    void changeView(View,int at=-1);
     void toggleBrowser();
     void select(int track,int slot);
+    int freeTrack() const {return song.freeTrack();}
+    void activateTrack(int target,const QString& name);
+    QString trackTitle(int target) const;
+    bool addInstrument();
+    void newProject();
     Clip& clip(){return song.tracks[track].clips[slot];}
     int tick() const{return clock.tick(sound.position());}
-    void seek(int tick){if(roll->armed())roll->releaseKeys();sound.seek(clock.frame(tick));refresh();}
+    void seek(int tick);
     void togglePlay();
     void stop();
     void preview(int pitch,int velocity);
@@ -249,6 +409,9 @@ struct Window final:QWidget {
     void duplicate();
     void mute(int index);
     void automation(Target);
+    int placeAutomation(Target,int lane=-1,int first=-1,int end=-1);
+    void editAutomation(int clipId,int point=0);
+    void removeAutomation(int clipId);
     void automationMenu(QWidget*,Target);
     void exportFile();
     void error(const QString&);
@@ -264,7 +427,11 @@ std::filesystem::path pathOf(const QString&);
 void ruler(QPainter&,QRect,int first,int length,const Meter&);
 void cursorLine(QPainter&,QRect,int first,int length,int tick);
 int smoke(const QString& dir);
+int playlistDropSmoke(const QString& dir);
 int fxSmoke(const QString& dir);
+int fxWindowsSmoke(const QString& dir);
+int pianoRangeSmoke(const QString& dir);
+int chromeSmoke(const QString& dir);
 int kinuSmoke(const QString& dir);
 QString vstWorkerPath();
 void liveSmoke(Window&,const QString& directory);

@@ -5,8 +5,20 @@ folder and start AyaoriStudio.exe. Requires x64 Windows and the [Microsoft
 Visual C++ x64 Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe).
 No install of a DAW, Wine, Blender, instrument or plug-in is required.
 
-Ayaori, original bundled artwork and demo: GPL-3.0-only. See LICENSE and
-Ayaori-source.zip (same source as this build, including the asset scripts).
+Ayaori Studio and demo: GPL-3.0-only. See LICENSE and Ayaori-source.zip
+(the matching source and build scripts). Third-party components and optional
+decorations have separate terms.
+
+The desktop host includes GPL-3.0-only headers and reference code from
+the Ayaori plug-in SDK; see `third_party/ayplug/SOURCE.md` in the source
+archive. Downloaded AYPLUG instruments and their optional companion editors
+and models are not distributed as part of this package.
+
+The bundled Neptunia DSP and Qt panel are AGPL-3.0-only. See
+third_party/neptunia/LICENSE, NOTICE and SOURCE.md in the source archive.
+The four separately replaceable PNG files are distributed under CC BY-SA
+4.0 with their own resources/neptunia/LICENSE-assets and NOTICE. They are
+not part of either executable and can be omitted for vector controls.
 
 The application dynamically links the unmodified open-source Qt 6.8.3
 libraries by The Qt Company Ltd and other contributors. Qt is available

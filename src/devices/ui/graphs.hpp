@@ -42,7 +42,7 @@ private:
     void mouseReleaseEvent(QMouseEvent*) override;
     void wheelEvent(QWheelEvent*) override;
     void keyPressEvent(QKeyEvent*) override;
-    void focusOutEvent(QFocusEvent*) override;
+    bool event(QEvent*) override;
     void eq(QPainter&);
     void delay(QPainter&);
     void room(QPainter&);

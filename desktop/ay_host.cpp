@@ -1,0 +1,409 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "ay_host.hpp"
+#include "window.hpp"
+#include "library.hpp"
+#include "../portable/dialog.hpp"
+#include <QCheckBox>
+#include <QCryptographicHash>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QDir>
+#include <QFileDialog>
+#include <QFutureWatcher>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QMenu>
+#include <QMessageBox>
+#include <QPlainTextEdit>
+#include <QSaveFile>
+#include <QtConcurrentRun>
+#include <cmath>
+
+namespace ui::native {
+namespace {
+QString key(const AyBinding& b){return QString::fromStdString(b.id+":"+b.binarySha);}
+QString key(const Package& p){return p.id+":"+p.pin;}
+QString text(const std::exception& e){return QString::fromUtf8(e.what());}
+bool sameInput(const Song& a,const Song& b,int t){
+    const auto& x=a.tracks[t];const auto& y=b.tracks[t];
+    return x.ay==y.ay && x.clips==y.clips && x.placements==y.placements &&
+           a.endTick()==b.endTick() && a.bpm==b.bpm &&
+           ((!a.find(Tempo) && !b.find(Tempo)) || a.automation==b.automation);
+}
+struct Reply {std::shared_ptr<const Result> result; QString error;};
+struct Preview {SamplePtr sample;QString error;};
+}
+Host::Host(Window& window):w(window){readGrants();}
+Host::~Host(){reset();}
+void Host::Lane::clear(){
+    if(pending)pending->store(true,std::memory_order_relaxed);
+    pending.reset();panel.reset();code.reset();input.reset();audio.reset();error.clear();command=-1;
+}
+void Host::reset(){
+    stop();endPreview(previewTrack);
+    for(auto& lane:lanes)lane.clear();
+    // Reopening, even in this process, must revalidate the installed files.
+    for(auto& grant:grants){grant.code.reset();grant.error.clear();}
+}
+void Host::readGrants(){
+    if(w.settingsPath.isEmpty())return;
+    QFile f(w.settingsPath+".abi2.json");
+    if(!f.open(QIODevice::ReadOnly) || f.size()>1024*1024)return;
+    for(const auto item:QJsonDocument::fromJson(f.readAll()).array()){
+        const auto obj=item.toObject();Package p;
+        p.id=obj["id"].toString();p.pin=obj["sha256"].toString();p.path=obj["path"].toString();
+        p.name=obj["name"].toString();p.module=obj["module"].toString();
+        p.editor=obj["editor"].toString();p.editorPin=obj["editorSha256"].toString();
+        p.asset=obj["asset"].toString();p.assetPin=obj["assetSha256"].toString();
+        if(p.id.isEmpty() || p.pin.size()!=64 || p.path.isEmpty() || grants.size()>=256)continue;
+        grants.insert(key(p),Grant{p,true,{}});
+    }
+}
+void Host::remember(){
+    // Host-only approval, never copied with a project or a preset. Disabled
+    // by default; a session-only choice is not written to any location.
+    if(w.settingsPath.isEmpty())return;
+    QJsonArray rows;
+    for(const auto& grant:grants)if(grant.remember){
+        const auto& p=grant.pkg;
+        rows.push_back(QJsonObject{{"path",p.path},{"id",p.id},{"sha256",p.pin},{"module",p.module},
+                         {"name",p.name},{"editor",p.editor},{"editorSha256",p.editorPin},
+                         {"asset",p.asset},{"assetSha256",p.assetPin}});
+    }
+    const auto file=w.settingsPath+".abi2.json";
+    if(rows.isEmpty() && !QFileInfo::exists(file))return;
+    QSaveFile f(file);const auto bytes=QJsonDocument(rows).toJson(QJsonDocument::Compact);
+    if(!QDir().mkpath(QFileInfo(file).absolutePath()) || !f.open(QIODevice::WriteOnly) ||
+       f.write(bytes)!=bytes.size() || !f.commit())
+        w.error("Could not save plug-in permissions. Changes only apply to this session.");
+}
+void Host::attach(const Entry& e,int target){
+    if(target<0 || target>=MaxTracks || e.device!=Device::Ayplug || e.role!=Role::Instrument)return;
+    try{
+        const auto pkg=inspect(e.location,e.ayId,e.ayPin);
+        const auto& prior=w.song.tracks[target].ay.binding;
+        const bool keep=prior && QString::fromStdString(prior->id)==pkg.id;
+        consent(target,pkg,keep);
+    }catch(const std::exception& ex){w.error(text(ex));}
+}
+void Host::relink(int t){
+    if(t<0 || t>=MaxTracks || !w.song.tracks[t].ay.binding)return;
+    const auto id=QString::fromStdString(w.song.tracks[t].ay.binding->id);
+    QList<const Entry*> matches;
+    for(int i=0;i<w.library->rowCount();++i){
+        auto* e=w.library->entry(i);
+        if(e && e->available() && e->device==Device::Ayplug && e->ayId==id)matches.push_back(e);
+    }
+    if(matches.size()==1){attach(*matches.front(),t);return;}
+    const auto path=QFileDialog::getExistingDirectory(&w,"Locate "+id+" · choose its .ayplug folder");
+    if(path.isEmpty())return;
+    try{
+        auto info=sdk::inspect(portable::filePath(path));
+        if(info.status!=sdk::Status::ok || info.meta.id!=id.toStdString())
+            throw std::runtime_error("Select the original instrument ID. The project is unchanged.");
+        consent(t,inspect(path,id,QString::fromStdString(info.meta.sha256)),true);
+    }catch(const std::exception& ex){w.error(text(ex));}
+}
+void Host::consent(int t,const Package& pkg,bool keep){
+    const auto pending=++w.libraryTicket[t];
+    const auto snapshot=std::make_shared<const Song>(w.song);
+    auto* d=new QDialog(&w);d->setObjectName("ayTrust");d->setAttribute(Qt::WA_DeleteOnClose);
+    d->setWindowTitle(keep?"Relink AYPLUG instrument":"Load AYPLUG instrument");
+    auto* layout=new QVBoxLayout(d);
+    auto* title=new QLabel(pkg.name+"   ·   "+pkg.id,d);title->setTextFormat(Qt::PlainText);
+    auto font=title->font();font.setBold(true);title->setFont(font);layout->addWidget(title);
+    auto* warning=new QLabel("Native code runs inside Ayaori, not in a sandbox. Only continue if you trust "
+        "the publisher. Compare these fingerprints with an independently obtained release.",d);
+    warning->setWordWrap(true);layout->addWidget(warning);
+    auto* detail=new QPlainTextEdit(d);detail->setReadOnly(true);detail->setObjectName("ayPins");
+    auto info=QDir::toNativeSeparators(pkg.path)+"\n\nProcessor  ·  "+pkg.module+"\nSHA-256  "+pkg.pin;
+    if(!pkg.editor.isEmpty())info+="\n\nEditor  ·  "+pkg.editor+"\nSHA-256  "+pkg.editorPin+
+                                      "\nAsset  ·  "+pkg.asset+"\nSHA-256  "+pkg.assetPin;
+    if(keep){
+        const auto old=QString::fromStdString(w.song.tracks[t].ay.binding->binarySha);
+        if(old!=pkg.pin)info+="\n\nDifferent build. Only compatible stored state can be migrated.\nPrevious SHA-256  "+old;
+    }
+    detail->setPlainText(info);layout->addWidget(detail,1);
+    auto* ui=new QCheckBox("Also allow this editor and its artwork",d);
+    ui->setObjectName("allowAyEditor");ui->setVisible(!pkg.editor.isEmpty());layout->addWidget(ui);
+    auto* save=new QCheckBox("Remember this exact installation for future projects on this computer",d);
+    save->setObjectName("rememberAyBuild");save->setEnabled(!w.settingsPath.isEmpty());layout->addWidget(save);
+    auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel,d);
+    auto* ok=buttons->button(QDialogButtonBox::Ok);ok->setText(keep?"Trust and relink":"Trust and load");
+    ok->setObjectName("approveAyBuild");ok->setAutoDefault(false);
+    buttons->button(QDialogButtonBox::Cancel)->setDefault(true);
+    layout->addWidget(buttons);
+    connect(buttons,&QDialogButtonBox::rejected,d,&QDialog::reject);
+    connect(buttons,&QDialogButtonBox::accepted,d,&QDialog::accept);
+    connect(d,&QDialog::accepted,this,[this,t,pending,snapshot,save,ui,pkg,keep]{
+        if(w.libraryTicket[t]!=pending || *snapshot!=w.song){w.error("Project changed. Choose the instrument again.");return;}
+        auto grant=pkg;
+        if(!ui->isChecked()){grant.editor.clear();grant.editorPin.clear();grant.asset.clear();grant.assetPin.clear();}
+        accept(t,std::move(grant),save->isChecked(),keep);
+    });
+    d->resize(std::min(680,w.width()-36),std::min(pkg.editor.isEmpty()?326:436,w.height()-26));
+    d->open();buttons->button(QDialogButtonBox::Cancel)->setFocus();
+}
+void Host::accept(int t,Package pkg,bool persist,bool keep)try{
+    if(w.song.tracks[t].externalFx.source.binding)
+        throw std::runtime_error("Remove the VST3 print before attaching an AYPLUG instrument. Studio effects are supported.");
+    for(const auto& lane:w.song.automation)if(lane.target.owner==t+1 && isKinu(lane.target.param))
+        throw std::runtime_error("Remove the Kinu automation before replacing this instrument.");
+    const auto prior=grants.value(key(pkg));
+    Code code;
+    if(prior.code && prior.pkg==pkg){
+        // Recheck the new approval without tearing down the original
+        // instance's editor when a second track uses the same package.
+        prior.code->checkInstallation();
+        code=prior.code;
+    }else code=std::make_shared<Program>(pkg);
+    sdk::Instance control(*code->module,Rate);
+    if(keep && !control.load(w.song.tracks[t].ay.binding->state))
+        throw std::runtime_error("The new build rejected this preset. The original project is unchanged.");
+    auto source=std::make_shared<AyBinding>(code->binding(control.save()));
+    // Roll back before altering the UI if a callback or capability fails.
+    auto test=std::make_unique<Song>(w.song);
+    if(!test->activate(t))throw std::runtime_error("Cannot activate this track");
+    auto& tentative=test->tracks[t];tentative.ay.binding=source;tentative.generator=-1;
+    tentative.sample={};tentative.external={};test->rack.instruments[t]={};
+    if(!test->valid())throw std::runtime_error("This instrument cannot preserve the existing slides or expression. Use a new track.");
+    (void)synthesize(*code,*source,Rate,256,{},false);
+    auto before=std::make_unique<Song>(w.song);
+    if(w.roll->armed())w.stopKeys();
+    w.activateTrack(t,pkg.name);
+    auto& row=w.song.tracks[t];row.ay.binding=source;row.generator=-1;
+    row.sample={};row.external={};w.song.rack.instruments[t]={};
+    grants.insert(key(pkg),Grant{pkg,persist,code});
+    if(*before==w.song)w.publish();
+    else if(!w.commit(*before)){
+        if(prior.pkg.id.isEmpty())grants.remove(key(pkg));else grants.insert(key(pkg),prior);
+        throw std::runtime_error("AYPLUG instrument was not attached");
+    }
+    if(prior.remember || persist)remember();
+    w.sound.stopPreview();w.sound.stopAudition();
+    if(w.track!=t)w.select(t,w.slot);
+    w.mixer->inspect(t);
+    open(t);
+}catch(const std::exception& e){w.error(text(e));}
+void Host::refresh(){
+    for(int t=0;t<MaxTracks;++t){
+        auto& lane=lanes[t];
+        const auto& binding=w.song.tracks[t].ay.binding;
+        if(!binding){
+            if(previewTrack==t)endPreview(t);
+            lane.clear();continue;
+        }
+        auto grant=grants.find(key(*binding));
+        if(grant==grants.end()){
+            if(previewTrack==t)endPreview(t);
+            lane.clear();lane.error="Missing instrument. Relink a trusted .ayplug package.";continue;
+        }
+        try{
+            // Avoid retrying a failed load on each note edit. A fresh
+            // open or an explicit relink will revalidate the installation.
+            if(!grant->error.isEmpty()){lane.clear();lane.error=grant->error;continue;}
+            if(!grant->code)grant->code=std::make_shared<Program>(grant->pkg);
+            if(lane.code!=grant->code){
+                if(previewTrack==t)endPreview(t);
+                lane.clear();lane.code=grant->code;
+            }
+            if(lane.input && sameInput(*lane.input,w.song,t))continue;
+            lane.code->verify(*binding);
+            if(lane.panel)lane.panel->sync(*binding);
+            schedule(t);
+        }catch(const std::exception& e){
+            lane.clear();lane.error=text(e);
+            if(!grant->code)grant->error=lane.error;
+        }
+    }
+    if(playQueued && !waiting())playQueued=false;
+}
+void Host::schedule(int t){
+    auto& lane=lanes[t];
+    if(lane.pending)lane.pending->store(true,std::memory_order_relaxed);
+    lane.pending=std::make_shared<std::atomic_bool>(false);
+    lane.input=std::make_shared<const Song>(w.song);lane.audio.reset();lane.error.clear();
+    auto job=new QFutureWatcher<Reply>(this);
+    connect(job,&QFutureWatcher<Reply>::finished,this,[this,t,job,cancel=lane.pending]{
+        auto reply=job->result();job->deleteLater();
+        auto& current=lanes[t];
+        if(current.pending!=cancel)return;
+        current.pending.reset();
+        current.audio=std::move(reply.result);current.error=reply.error;
+        w.rebuildLive(true);
+        if(!current.error.isEmpty())w.status->setText(w.trackTitle(t)+": "+current.error);
+        if(playQueued && !waiting()){
+            playQueued=false;
+            if(!w.sound.playing() && current.error.isEmpty())w.togglePlay();
+        }
+    });
+    job->setFuture(QtConcurrent::run([song=lane.input,code=lane.code,t,cancel=lane.pending]()->Reply{
+        try{
+            if(cancel->load(std::memory_order_relaxed))return {};
+            return {std::make_shared<Result>(render(*code,*song,t,Rate,0,true,cancel)),{}};
+        }catch(const std::exception& e){return {{},text(e)};}
+    }));
+}
+bool Host::ready(int t) const{
+    return t>=0 && t<MaxTracks && lanes[t].audio && lanes[t].input && sameInput(*lanes[t].input,w.song,t);
+}
+bool Host::missing(int t) const{
+    return t>=0 && t<MaxTracks && w.song.tracks[t].ay.binding && (!lanes[t].code || !lanes[t].error.isEmpty());
+}
+bool Host::waiting() const{
+    return std::any_of(lanes.begin(),lanes.end(),[](const auto& lane){return bool(lane.pending);});
+}
+bool Host::queuePlay(){
+    if(!waiting())return false;
+    playQueued=!playQueued;
+    w.status->setText(playQueued?"Preparing instrument audio…":"Playback cancelled.");
+    return true;
+}
+AyAudio Host::snapshot(const Song& source) const{
+    AyAudio out{};
+    for(int t=0;t<MaxTracks;++t){
+        const auto& lane=lanes[t];
+        if(lane.audio && lane.input && sameInput(*lane.input,source,t))out[t]=lane.audio->stem;
+    }
+    return out;
+}
+Printer Host::printer() const{
+    Printer print;
+    for(int t=0;t<MaxTracks;++t)print.modules[t]=lanes[t].code;
+    return print;
+}
+AyAudio Printer::run(const Song& song,ExportSpec opts,ExportMonitor* monitor) const{
+    AyAudio audio{};
+    if(opts.encoding==Encoding::Midi1)return audio;
+    const int bus=int(opts.source);
+    Stop cancel;
+    if(monitor)cancel=Stop(&monitor->cancel,[](std::atomic_bool*){});
+    for(int t=0;t<MaxTracks;++t){
+        if(!song.tracks[t].ay.binding || (bus>=0 && opts.source!=Bus::Stems && bus!=t))continue;
+        if(!modules[t])throw std::runtime_error("Missing AYPLUG instrument. Relink it before exporting audio.");
+        try{audio[t]=render(*modules[t],song,t,opts.rate,opts.end,false,cancel).stem;}
+        catch(...){if(monitor)monitor->report(0);throw;}
+    }
+    return audio;
+}
+uint32_t Host::meters(int t,uint8_t* out,uint32_t cap) const noexcept{
+    if(t<0 || t>=MaxTracks || !w.sound.playing() || !lanes[t].audio)return 0;
+    return lanes[t].audio->read(w.sound.position(),out,cap);
+}
+void Host::endPreview(int t,uint32_t id){
+    if(t<0 || previewTrack!=t || (id && previewId!=id))return;
+    ++previewTicket;previewTrack=-1;previewId=0;
+    if(w.sound.previewGeneration()==previewGeneration)w.sound.stopPreview();
+}
+bool Host::preview(int t,uint32_t id,int midi,float velocity){
+    if(t<0 || t>=MaxTracks || midi<0 || midi>127 || !std::isfinite(velocity) || velocity<0 || velocity>1)return false;
+    if(velocity==0){endPreview(t,id);return true;}
+    auto& lane=lanes[t];const auto b=w.song.tracks[t].ay.binding;
+    if(!lane.code || !b){w.status->setText("Relink the missing AYPLUG instrument first.");return false;}
+    if(b->command(midi)){lane.command=midi;return true;}
+    endPreview(previewTrack);w.sound.stopAudition();w.sound.stopPreview();
+    previewGeneration=w.sound.previewGeneration();
+    const auto request=++previewTicket;
+    previewTrack=t;previewId=id;
+    auto* job=new QFutureWatcher<Preview>(this);
+    connect(job,&QFutureWatcher<Preview>::finished,this,[this,request,t,b,job]{
+        auto reply=job->result();job->deleteLater();
+        if(request!=previewTicket || w.sound.previewGeneration()!=previewGeneration || w.song.tracks[t].ay.binding!=b)return;
+        if(!reply.sample || !w.sound.previewSample(reply.sample))
+            w.status->setText(reply.error.isEmpty()?"Audio preview unavailable":reply.error);
+        else previewGeneration=w.sound.previewGeneration();
+    });
+    job->setFuture(QtConcurrent::run([code=lane.code,b,cmd=lane.command,midi,velocity]()->Preview{
+        try{
+            Events events;
+            if(cmd>=0)events.push_back({0,AY_ON,0,1,0,float(cmd),1,0});
+            events.push_back({0,AY_ON,0,2,0,float(midi),velocity,0});
+            events.push_back({Rate*2/5,AY_OFF,0,2,0,float(midi),0,0});
+            const auto result=synthesize(*code,*b,Rate,Rate*3/5,std::move(events),false);
+            auto sample=std::make_shared<Sample>();sample->channels=2;sample->rate=Rate;
+            sample->pcm.resize(2*result.stem->frames);
+            for(const auto& block:result.stem->chunks){
+                const size_t first=size_t(block.index)*2*AyStem::Block;
+                const size_t count=std::min(block.pcm.size(),sample->pcm.size()-first);
+                for(size_t i=0;i<count;++i)
+                    sample->pcm[first+i]=int16_t(std::clamp(block.pcm[i],-1.f,1.f)*32767.f);
+            }
+            return {std::move(sample),{}};
+        }catch(const std::exception& ex){return {{},text(ex)};}
+    }));
+    return true;
+}
+void Host::open(int t){
+    if(t<0 || t>=MaxTracks || !w.song.tracks[t].ay.binding)return;
+    auto& lane=lanes[t];
+    if(!lane.code){relink(t);return;}
+    try{
+        if(!lane.panel)lane.panel=createPanel(*this,t,lane.code,*w.song.tracks[t].ay.binding);
+        lane.panel->present();
+    }catch(const std::exception& ex){w.error(text(ex));}
+}
+bool Host::apply(int t,const sdk::State& bytes){
+    if(t<0 || t>=MaxTracks || !lanes[t].code || !w.song.tracks[t].ay.binding)return false;
+    auto value=lanes[t].code->binding(bytes);
+    if(value==*w.song.tracks[t].ay.binding)return true;
+    auto before=std::make_unique<Song>(w.song);
+    w.song.tracks[t].ay.binding=std::make_shared<const AyBinding>(std::move(value));
+    return w.commit(*before);
+}
+void Host::forget(int t){
+    if(t<0 || t>=MaxTracks || !w.song.tracks[t].ay.binding)return;
+    grants.remove(key(*w.song.tracks[t].ay.binding));remember();w.publish();
+}
+void Host::menu(QMenu* project){
+    auto* menu=project->addMenu("AYPLUG");menu->setObjectName("ayMenu");
+    auto* edit=menu->addAction("Open instrument…",this,[this]{open(w.track);});
+    auto* rebind=menu->addAction("Relink / review trust…",this,[this]{relink(w.track);});
+    auto* save=menu->addAction("Save new preset…",this,[this]{savePreset(w.track);});
+    auto* load=menu->addAction("Load preset…",this,[this]{loadPreset(w.track);});
+    menu->addSeparator();
+    auto* revoke=menu->addAction("Forget approval",this,[this]{forget(w.track);});
+    connect(menu,&QMenu::aboutToShow,this,[this,edit,rebind,save,load,revoke]{
+        const auto& b=w.song.tracks[w.track].ay.binding;
+        edit->setEnabled(bool(b));rebind->setEnabled(bool(b));
+        load->setEnabled(b && bool(lanes[w.track].code));save->setEnabled(load->isEnabled());
+        revoke->setEnabled(b && grants.contains(key(*b)));
+    });
+}
+namespace {
+QByteArray preset(const AyBinding& b){
+    auto bytes=QByteArray("AYP1\n")+QByteArray::fromStdString(b.id)+'\n';
+    bytes.append(reinterpret_cast<const char*>(b.state.data()),qsizetype(b.state.size()));
+    bytes+=QCryptographicHash::hash(bytes,QCryptographicHash::Sha256);
+    return bytes;
+}
+}
+void Host::savePreset(int t)try{
+    if(t<0 || t>=MaxTracks || !lanes[t].code || !w.song.tracks[t].ay.binding)return;
+    const auto& pkg=lanes[t].code->pkg;
+    auto home=portable::Location::external(portable::filePath(pkg.path),pkg.id.toStdString());
+    const auto bytes=preset(*w.song.tracks[t].ay.binding);
+    const auto result=portable::saveDialog(&w,home,"Save instrument preset","aypreset",
+            {reinterpret_cast<const unsigned char*>(bytes.constData()),size_t(bytes.size())});
+    if(!result.isEmpty())w.status->setText("Saved "+QFileInfo(result).fileName());
+}catch(const std::exception& e){w.error(text(e));}
+void Host::loadPreset(int t,QString file)try{
+    if(t<0 || t>=MaxTracks || !lanes[t].code || !w.song.tracks[t].ay.binding)return;
+    auto code=lanes[t].code;
+    auto home=portable::Location::external(portable::filePath(code->pkg.path),code->pkg.id.toStdString());
+    if(file.isEmpty())file=QFileDialog::getOpenFileName(&w,"Load instrument preset",
+            portable::initialFolder(home),"AYPLUG preset (*.aypreset)");
+    if(file.isEmpty() || lanes[t].code!=code)return;
+    QFile f(file);const auto prefix=QByteArray("AYP1\n")+code->pkg.id.toUtf8()+'\n';
+    if(!f.open(QIODevice::ReadOnly))throw std::runtime_error("Cannot read preset");
+    const auto limit=qsizetype(AY_MAX_STATE)+prefix.size()+32;
+    auto data=f.read(limit+1);
+    if(data.size()<=prefix.size()+32 || data.size()>limit || !data.startsWith(prefix) ||
+       QCryptographicHash::hash(data.first(data.size()-32),QCryptographicHash::Sha256)!=data.last(32))
+        throw std::runtime_error("Wrong instrument or damaged preset");
+    sdk::Instance verify(*code->module,Rate);
+    auto bytes=reinterpret_cast<const uint8_t*>(data.constData()+prefix.size());
+    if(!verify.load({bytes,size_t(data.size()-prefix.size()-32)}) || !apply(t,verify.save()))
+        throw std::runtime_error("Instrument rejected this preset");
+}catch(const std::exception& e){w.error(text(e));}
+} // namespace ui::native

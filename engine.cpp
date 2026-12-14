@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "engine.hpp"
+#include "src/devices/sampler.hpp"
 #include <algorithm>
 #include <cmath>
 #include <set>
@@ -8,10 +9,60 @@
 
 namespace ayaori {
 Song::Song() {
-    for (auto& track : tracks)
-        for (auto& clip : track.clips) clip.id = nextId++;
+    // Do not reserve IDs for extra slots: old songs can already use #7.
+    for (int t=0;t<LegacyTracks;++t) activate(t);
+}
+Song Song::blank(int tempo) {
+    Song empty;
+    empty.bpm=tempo;
+    for(auto& channel:empty.tracks)channel.active=false;
+    return empty;
+}
+int Song::contentTicks() const noexcept {
+    int last=0;
+    for(const auto& track:tracks) if(track.active)
+        for(int slot=0;slot<2;++slot)
+            if(!track.clips[slot].notes.empty() && track.placements[slot].valid(slot))
+                last=std::max(last,track.end(slot));
+    for(const auto& clip:automation)last=std::max(last,clip.end);
+    return last;
+}
+int Song::endTick() const noexcept {
+    const int end=std::max(minimumTicks,contentTicks());
+    return end>0 ? end : SongTicks;
+}
+bool Song::activate(int t) {
+    if(t<0 || t>=int(tracks.size()))return false;
+    auto& track=tracks[t];
+    if(track.active)return true;
+    const auto needed=std::count_if(track.clips.begin(),track.clips.end(),[](auto& c){return !c.id;});
+    if(nextId>1000000000-needed)return false;
+    for(auto& c:track.clips)if(!c.id)c.id=nextId++;
+    track.active=true;
+    return true;
+}
+bool Song::removeTrack(int t) {
+    if (t<0 || t>=MaxTracks || !tracks[t].active) return false;
+    Track empty;
+    // Keep the original three pairs of reserved IDs. Extra slots are
+    // unallocated again; their IDs are retired rather than recycled.
+    if (t<LegacyTracks)
+        for (int i=0;i<2;++i) empty.clips[i].id=tracks[t].clips[i].id;
+    tracks[t]=std::move(empty);
+    rack.instruments[t]={};
+    rack.bus[t]={};
+    // A clip's physical playlist row can differ from its parameter owner.
+    // Preserve foreign automation, returning it to its implicit owner row.
+    std::erase_if(automation,[t](const auto& clip){return clip.target.owner==t+1;});
+    for (auto& clip:automation) if (clip.lane==t) clip.lane=-1;
+    return true;
+}
+int Song::freeTrack() const noexcept {
+    for(int t=0;t<int(tracks.size());++t)if(!tracks[t].active)return t;
+    return -1;
 }
 void Song::duplicate(int track, int from) {
+    if (!tracks.at(track).active) throw std::invalid_argument("Inactive track");
     auto& clips = tracks.at(track).clips;
     auto copy = clips.at(from);
     copy.id = nextId++;
@@ -20,10 +71,12 @@ void Song::duplicate(int track, int from) {
     tracks[track].placements[1-from].source=tracks[track].placements[from].source;
 }
 SlideCapabilities slideCapabilities(const Song& s, int track) noexcept {
-    if (track < 0 || track >= devices::Master || s.tracks[track].external.binding) return {};
+    if (track < 0 || track >= MaxTracks || !s.tracks[track].active || s.tracks[track].external.binding ||
+        s.rack.instruments[track].midiPort) return {};
+    if(const auto& a=s.tracks[track].ay.binding)return {a->glide,false,false,false};
     // The percussion generator has no sustained pitched oscillator. External
     // plug-ins must opt in via a proven per-note backend, never channel bend.
-    if (s.rack.instruments[track].enabled || s.tracks[track].sample.data || track == 1 || track == 2)
+    if (s.rack.instruments[track].enabled || s.tracks[track].sample.data || s.tracks[track].source(track)!=0)
         return {true,true,true,true};
     return {};
 }
@@ -31,47 +84,177 @@ bool supportsSlides(const Song& s, int track) noexcept {
     return slideCapabilities(s,track).pitch;
 }
 
+// Labels cross the Qt/core boundary as UTF-8. Reject broken sequences,
+// surrogates and control bytes rather than changing a name on reopen.
+static bool validLabel(std::string_view text) noexcept {
+    if (text.size()>192) return false;
+    while (!text.empty()) {
+        const auto first=static_cast<unsigned char>(text.front());
+        text.remove_prefix(1);
+        if (first<32 || first==127) return false;
+        if (first<128) continue;
+        if (first<0xc2 || first>0xf4) return false;
+        const int remaining=first<0xe0 ? 1 : first<0xf0 ? 2 : 3;
+        if (text.size()<std::size_t(remaining)) return false;
+        const auto second=static_cast<unsigned char>(text.front());
+        if ((first==0xe0 && second<0xa0) || (first==0xed && second>=0xa0) ||
+            (first==0xf0 && second<0x90) || (first==0xf4 && second>=0x90)) return false;
+        for (int i=0;i<remaining;++i)
+            if ((text[i]&0xc0)!=0x80) return false;
+        text.remove_prefix(remaining);
+    }
+    return true;
+}
+
+namespace {
+// A tiny manifest can encode millions of repeated attacks. Charge only
+// occupied notes, active layers and actual slide spans; empty time is free.
+// Stable scheduling units (not sizeof/STL-dependent wire validation) model
+// the plan and prepared voice lanes, not process RSS or imported sample PCM.
+constexpr uint64_t MaxScheduleBytes=384ull*1024*1024;
+struct ScheduleCost {
+    uint64_t bytes=0;
+    size_t attacks=0,sends=0;
+};
+int slideSegments(const Note& n,int played,bool tempo) noexcept {
+    int segments=0;
+    for(const auto& g:n.slides) {
+        if(g.offset<0 || g.offset>=played || g.length<=0)break;
+        const int span=std::min(g.length,played-g.offset);
+        segments+=tempo ? span/(Step/4) : 1;
+    }
+    return segments;
+}
+ScheduleCost estimate(const Song& s) noexcept {
+    ScheduleCost cost;
+    const bool tempo=s.find(Tempo)!=nullptr;
+    for(int t=0;t<MaxTracks;++t) {
+        const auto& row=s.tracks[t];
+        if(!row.active || !row.placements[0].valid(0) || !row.placements[1].valid(1))continue;
+        const auto& inst=s.rack.instruments[t];
+        const auto* preset=inst.enabled && inst.font ? inst.font->find(inst.bank,inst.program) : nullptr;
+        const bool scheduled=!row.external.binding && (!row.mute || s.find({Param::Mute,t+1}));
+        // Every change can re-open at most 12 held notes, even in a dense
+        // stepped envelope. Charge the allocation bound before expanding.
+        if(inst.midiPort && inst.enabled)
+            for(const auto& clip:s.automation)
+                if(clip.target==Target{Param::Mute,t+1})cost.bytes+=96ull*12*clip.keys.size();
+        for(int slot=0;slot<2;++slot) {
+            const int period=row.placements[slot].source;
+            const int visible=row.visibleStart(slot),end=row.end(slot);
+            for(const auto& note:row.clips[slot].notes) {
+                if(note.tick<0 || note.tick>=period || note.length<=0)continue;
+                int first=row.start(slot)+note.tick;
+                if(first<visible)first+=((visible-first+period-1)/period)*period;
+                if(first>=end)continue;
+                const int count=1+(end-1-first)/period;
+                if(scheduled) {
+                    if(!inst.midiPort)cost.attacks+=count;
+                    else if(inst.enabled)cost.sends+=count;
+                }
+                // Tone, on/off pair, index; then synth or matching SF2 lanes,
+                // including a temporary preparation copy and lane growth.
+                uint64_t unit=128;
+                if(inst.enabled && inst.kinu)unit+=512;
+                if(preset) {
+                    int layers=0;
+                    for(const auto& zone:preset->zones)
+                        if(zone.matches(note.pitch,note.velocity) && ++layers==devices::Sampler::LayerLimit)break;
+                    unit+=96+320*layers;
+                }
+                if(note.pan || note.fine || !note.slides.empty())unit+=96;
+                cost.bytes+=unit*count;
+                if(!note.slides.empty()) {
+                    const int played=std::min(period-note.tick,note.length);
+                    const int last=std::min(played,end-first-(count-1)*period);
+                    cost.bytes+=96ull*((count-1)*uint64_t(slideSegments(note,played,tempo))+
+                                       slideSegments(note,last,tempo));
+                }
+                if(cost.bytes>MaxScheduleBytes)return cost;
+            }
+        }
+    }
+    return cost;
+}
+}
+bool Song::withinRenderBudget() const noexcept {
+    return estimate(*this).bytes<=MaxScheduleBytes;
+}
 bool Song::valid() const {
-    if (!meter.valid() || master<0 || master>100 || !rack.valid() || bpm < 60 || bpm > 200 || nextId < 1 || nextId > 1000000000) return false;
+    if(scaleRoot<0 || scaleRoot>=12 || scaleMode<0 || scaleMode>15)return false;
+    if(minimumTicks<0 || minimumTicks>MaxSongTicks || minimumTicks%Step)return false;
+    if ((cycle!=Cycle{} && !cycle.valid()) || !meter.valid() || master<0 || master>100 || !rack.valid() || bpm < 60 || bpm > 200 || nextId < 1 || nextId > 1000000000) return false;
     std::set<int> ids;
     auto fresh = [&](int id) { return id > 0 && id < nextId && ids.insert(id).second; };
-    if (automation.size() > MaxAutomation) return false;
+    if (automation.size() > MaxPlaylistClips) return false;
     for (auto& clip : automation) {
-        if (!fresh(clip.id) || !clip.valid() || find(clip.target) != &clip) return false;
+        if (!fresh(clip.id) || !accepts(clip)) return false;
         if (isKinu(clip.target.param)&&!rack.instruments[clip.target.owner-1].kinu)return false;
     }
     for (int t = 0; t < int(tracks.size()); ++t) {
         const auto& track = tracks[t];
+        if(track.generator < -1 || track.generator>2)return false;
+        if(!validLabel(track.name))return false;
+        if (!track.active) {
+            // An unoccupied slot cannot hide notes, media, disabled devices,
+            // mixer edits or inserts. Only the original slots reserve clip IDs.
+            Track empty;
+            if (t<LegacyTracks) {
+                for (int i=0;i<2;++i) {
+                    const int id=track.clips[i].id;
+                    if (!fresh(id)) return false;
+                    empty.clips[i].id=id;
+                }
+            }
+            if (track!=empty || rack.instruments[t]!=devices::Instrument{} ||
+                rack.bus[t]!=devices::FxBus{}) return false;
+            continue;
+        }
         if (!track.sample.valid() || !track.external.valid() || !track.externalFx.valid() || track.balance<0 || track.balance>100 ||
-            !track.placements[0].valid(0) || !track.placements[1].valid(1)) return false;
+            !track.validPlacements()) return false;
+        if (const auto& a=track.ay.binding; a && (!a->valid() || track.sample.data ||
+            track.external.binding || track.externalFx.source.binding || rack.instruments[t]!=devices::Instrument{}))return false;
+        if (rack.instruments[t].midiPort && (track.sample.data || track.external.binding ||
+            track.externalFx.source.binding))return false;
         if (track.gain < 0 || track.gain > 100) return false;
         for (auto& clip : track.clips) {
             if (!fresh(clip.id) || clip.notes.size() > MaxNotes) return false;
-            std::array<int, 64> voices{};
+            // Sort note endpoints, not time cells. A rest of a thousand bars
+            // costs nothing; note-offs precede attacks at a shared tick.
+            std::vector<std::pair<int,int>> changes;
+            changes.reserve(2*clip.notes.size());
             for (auto& n : clip.notes) {
-                if (!fresh(n.id) || n.pitch < 24 || n.pitch > 95 || n.velocity < 1 ||
-                    n.velocity > 127 || n.tick < 0 || n.tick >= ClipTicks || n.tick % Step ||
-                    n.length < Step || n.length % Step || n.length > ClipTicks - n.tick) return false;
+                if (!fresh(n.id) || n.pitch < LowestKey || n.pitch > HighestKey || n.velocity < 1 ||
+                    n.velocity > 127 || n.tick < 0 || n.tick >= MaxSongTicks || n.tick % Step ||
+                    n.length < Step || n.length % Step || n.length > MaxSongTicks - n.tick ||
+                    n.slides.size() > MaxSlides) return false;
                 const auto caps = slideCapabilities(*this,t);
+                if(track.ay.command(n.pitch) && !n.slides.empty())return false;
                 if ((n.fine && !caps.fine) || n.fine < -1200 || n.fine > 1200 ||
                     (n.pan && !caps.pan) || n.pan < -100 || n.pan > 100) return false;
                 int after = 0;
                 for (const auto& g : n.slides) {
                     if (g.offset < after || g.offset > n.length || g.offset % Step ||
                         g.length < Step || g.length > n.length-g.offset || g.length % Step ||
-                        (g.pitch != -1 && (!caps.pitch || g.pitch < 24 || g.pitch > 95)) ||
+                        (g.pitch != -1 && (!caps.pitch || track.ay.command(g.pitch) || g.pitch < LowestKey || g.pitch > HighestKey)) ||
                         (g.fine && (!caps.fine || *g.fine < -1200 || *g.fine > 1200)) ||
                         (g.pan && (!caps.pan || *g.pan < -100 || *g.pan > 100)) ||
                         (g.volume && (!caps.volume || *g.volume < 0 || *g.volume > 127)) ||
                         (g.pitch == -1 && !g.fine && !g.pan && !g.volume)) return false;
                     after = g.offset + g.length;
                 }
-                for (int i = n.tick / Step; i < (n.tick + n.length) / Step; ++i)
-                    if (++voices[i] > 12) return false;
+                changes.emplace_back(n.tick,1);
+                changes.emplace_back(n.tick+n.length,-1);
+            }
+            std::sort(changes.begin(),changes.end());
+            int held=0;
+            for(const auto& change:changes){
+                held+=change.second;
+                if(held>12)return false;
             }
         }
     }
-    return true;
+    return withinRenderBudget();
 }
 bool History::commit(const Song& before) {
     if (before == song) return false;
@@ -80,7 +263,7 @@ bool History::commit(const Song& before) {
     past.push_back(before);
     // Control thread only: adjacent knob edits share the immutable bank.
     // Avoid retaining 100 distinct large imports. Always keep the latest edit
-    // undoable even if its three former banks exceed the history budget.
+    // undoable even if its former banks exceed the history budget.
     std::set<const devices::SoundFont*> kept;
     for (auto& i : song.rack.instruments) if (i.font) kept.insert(i.font.get());
     size_t bytes = 0;
@@ -125,7 +308,7 @@ Song demo() {
         for (int j = 0; j < 5; ++j)
             add(2, base+rhythm[j], length[j], lead[bar][j], 105 - ((j*17+bar*7)%41));
     }
-    for (int i = 0; i < 3; ++i) s.duplicate(i, 0);
+    for (int i = 0; i < LegacyTracks; ++i) s.duplicate(i, 0);
     s.tracks[1].clips[1].notes.back().pitch = 41;
     auto& ending = s.tracks[2].clips[1].notes;
     ending.back().pitch = 65;
@@ -174,6 +357,7 @@ double PitchCurve::at(int age) const noexcept { return position(age).phase; }
 static std::shared_ptr<const PitchCurve> glide(const Note& n, int tick, int played, const ClockMap& clock) {
     if (n.slides.empty() && !n.fine && !n.pan) return {};
     auto curve = std::make_shared<PitchCurve>();
+    curve->segments.reserve(slideSegments(n,played,!clock.boundaries.empty()));
     const int first = clock.frame(tick);
     int key = n.pitch, fine = n.fine, pan = n.pan, volume = n.velocity;
     curve->initialRatio = std::exp2(fine / 1200.);
@@ -213,24 +397,95 @@ static std::shared_ptr<const PitchCurve> glide(const Note& n, int tick, int play
     return curve;
 }
 
-Plan compile(const Song& s, int rate) {
-    if (!s.valid() || rate < 8000 || rate > 192000) throw std::invalid_argument("Invalid song or rate");
+namespace devices {
+void MidiSchedule::finish(Records steps) {
+    // All tracks feed one immutable schedule. A source after the receiving
+    // bus is therefore no different from a source before it. If a mute lifts
+    // during a chord, restore the original note order, not drawing order.
+    std::sort(steps.begin(),steps.end(),[](const Stamp& a,const Stamp& b) {
+        const auto& x=a.message;
+        const auto& y=b.message;
+        return std::tie(x.offset,x.kind,a.onset,x.track,x.id) <
+               std::tie(y.offset,y.kind,b.onset,y.track,y.id);
+    });
+    peak=0;
+    int through=0;
+    std::size_t first=0;
+    for(std::size_t i=0;i<steps.size();++i) {
+        auto& step=steps[i];
+        step.through=through=std::max(through,step.end);
+        while(steps[first].message.offset<=step.message.offset-MidiBlockFrames)++first;
+        peak=std::max(peak,int(i-first+1));
+    }
+    if(!steps.empty())records=std::make_shared<const Records>(std::move(steps));
+    else records.reset();
+}
+} // namespace devices
+
+// The fader does not scale MIDI velocity. Only actual Mute changes gate
+// attacks. Reopen notes still held when Mute is lifted; a held final key
+// also applies in a gap before the next automation clip.
+template<class Emit>
+static void midiGates(const Song& song,int t,const GainMap& map,Emit emit) {
+    const auto& keys=map.mute;
+    forEachPlacedNote(song,t,[&](const Note& n,int tick,int length) {
+        const int stop=tick+length;
+        auto it=std::upper_bound(keys.begin(),keys.end(),tick,
+                                 [](int v,const Key& k){return v<k.tick;});
+        bool muted=(it==keys.begin() ? song.tracks[t].mute : (it-1)->value!=0);
+        int start=tick;
+        while(it!=keys.end() && it->tick<stop) {
+            const int edge=it->tick;
+            do {++it;} while(it!=keys.end() && it->tick==edge);
+            if(muted==((it-1)->value!=0))continue;
+            if(!muted)emit(n,tick,start,edge);
+            start=edge;
+            muted=!muted;
+        }
+        if(!muted)emit(n,tick,start,stop);
+    });
+}
+
+Plan compile(const Song& s, int rate, int minimumTicks) {
+    if (!s.valid() || rate < 8000 || rate > 192000 || minimumTicks<0 || minimumTicks>MaxSongTicks) throw std::invalid_argument("Invalid song or rate");
     Plan plan{};
     plan.rate = rate;
     plan.master=s.master;
     plan.rack=s.rack;
-    plan.clock = timeline(s,rate);
-    plan.frames = plan.clock.frame(SongTicks);
-    for (int t = 0; t < 3; ++t) {
-        auto& track = s.tracks[t];
+    plan.endTick=std::max(s.endTick(),minimumTicks);
+    const bool routed=s.rack.hasMidiRouting();
+    if(plan.endTick>SongTicks || routed) {
+        const auto cost=estimate(s);
+        if(cost.attacks>Plan::TrackIndex::Width)plan.tones.reserve(cost.attacks);
+        if(cost.attacks+cost.sends>Plan::TrackIndex::Width)plan.events.reserve((cost.attacks+cost.sends)*2);
+    }
+    plan.clock = timeline(s,rate,plan.endTick);
+    plan.frames = plan.clock.frame(plan.endTick);
+    plan.cycleFirst=plan.clock.frame(s.cycle.first);
+    plan.cycleEnd=s.cycle==Cycle{} ? plan.frames : plan.clock.frame(s.cycle.end);
+    for (int t = 0; t < MaxTracks; ++t) {
+        const auto& track = s.tracks[t];
+        if (!track.active) continue;
+        plan.active[t]=true;
+        plan.generator[t]=track.source(t);
         plan.samples[t] = track.sample;
+        plan.usesAy[t]=bool(track.ay.binding);
         plan.usesVst[t]=bool(track.external.binding);
         plan.vstMix[t]=track.externalFx.enabled()?track.externalFx.mix:0;
         plan.vstGain[t]=track.mute?0:track.gain;
         plan.balance[t] = track.balance;
         if (track.mute && !s.find({Param::Mute,t+1})) continue;
         plan.gains[t] = levels(s,t,plan.clock);
-        if(plan.usesVst[t])continue;
+        if(plan.usesVst[t] || plan.usesAy[t])continue;
+        if(const auto& inst=plan.rack.instruments[t];inst.midiPort) {
+            if(inst.enabled)forEachPlacedNote(s,t,[&](const Note& n,int tick,int length) {
+                // Keep chronological note markers for offline pre-roll, but
+                // do not allocate Tone, glide or synthesizer voices.
+                plan.events.push_back({plan.clock.frame(tick),t,n.pitch,n.id,true});
+                plan.events.push_back({plan.clock.frame(tick+length),t,n.pitch,n.id,false});
+            });
+            continue;
+        }
         if(plan.rack.instruments[t].kinu)plan.controls[t]=controls(s,t,plan.clock);
         forEachPlacedNote(s,t,[&](const Note& n,int tick,int length){
             int first=plan.clock.frame(tick),end=plan.clock.frame(tick+length);
@@ -241,32 +496,89 @@ Plan compile(const Song& s, int rate) {
             plan.tones.back().glide=glide(n,tick,length,plan.clock);
         });
     }
+    if(routed) {
+        // Count actual gated intervals rather than reserving the worst case
+        // for every mute key. Blank time never allocates a timeline buffer.
+        std::size_t gates=0;
+        for(int t=0;t<MaxTracks;++t) {
+            const auto& inst=plan.rack.instruments[t];
+            if(inst.midiPort && inst.enabled)
+                midiGates(s,t,plan.gains[t],[&](const Note&,int,int,int){++gates;});
+        }
+        devices::MidiSchedule::Records steps;
+        steps.reserve(2*gates);
+        for(int t=0;t<MaxTracks;++t) {
+            const auto& inst=plan.rack.instruments[t];
+            if(inst.midiPort && inst.enabled)
+                midiGates(s,t,plan.gains[t],[&](const Note& n,int onset,int start,int stop) {
+                    const int a=plan.clock.frame(start),b=plan.clock.frame(stop);
+                    const int port=inst.midiPort;
+                    steps.push_back({{devices::MidiKind::NoteOn,a,port,t,n.id,n.pitch,n.velocity},b,0,onset});
+                    steps.push_back({{devices::MidiKind::NoteOff,b,port,t,n.id,n.pitch,0},0,0,onset});
+                });
+        }
+        plan.midi.finish(std::move(steps));
+    }
+    plan.indexTones();
     std::sort(plan.events.begin(), plan.events.end(), [](const Event& a, const Event& b) {
         return std::tie(a.frame, a.on, a.id) < std::tie(b.frame, b.on, b.id);
     });
     return plan;
 }
+void Plan::indexTones() {
+    // A group can overlap its neighbours and a chord may have been entered
+    // backwards. Use a prefix maximum of ends and a suffix minimum of starts
+    // to skip the left and right sides safely, without reordering voices.
+    size_t i=0;
+    for(int t=0;t<MaxTracks;++t) {
+        auto& row=index[t];
+        row.offset=i;
+        while(i<tones.size() && tones[i].track==t)++i;
+        row.count=i-row.offset;
+        row.groups.clear();
+        if(row.count<=TrackIndex::Width)continue;
+        row.groups.reserve((row.count+TrackIndex::Width-1)/TrackIndex::Width);
+        int through=0;
+        for(size_t start=row.offset;start<i;start+=TrackIndex::Width) {
+            int from=tones[start].first;
+            for(size_t j=start;j<std::min(i,start+TrackIndex::Width);++j) {
+                from=std::min(from,tones[j].first);
+                through=std::max(through,tones[j].end);
+            }
+            row.groups.push_back({from,through});
+        }
+        for(size_t j=row.groups.size()-1;j>0;--j)
+            row.groups[j-1].first=std::min(row.groups[j-1].first,row.groups[j].first);
+    }
+}
+std::span<const Tone> Plan::voices(int track,int first,int end) const noexcept {
+    const auto& row=index[track];
+    if(!row.count || first>=end)return {};
+    const auto all=std::span(tones).subspan(row.offset,row.count);
+    if(row.groups.empty())return all;
+    const auto lo=std::upper_bound(row.groups.begin(),row.groups.end(),first,
+        [](int f,const auto& group){return f<group.end;});
+    const auto hi=std::lower_bound(lo,row.groups.end(),end,
+        [](const auto& group,int f){return group.first<f;});
+    if(lo==hi)return {};
+    const auto offset=size_t(lo-row.groups.begin())*TrackIndex::Width;
+    return all.subspan(offset,std::min(row.count-offset,size_t(hi-lo)*TrackIndex::Width));
+}
 // Each tone is a closed-form function of its age. Rendering the intersection
 // [first,end) cannot accumulate phase drift, even across arbitrary partitions.
-static void mix(const Tone& n, int pos, int count, float* out, int rate, const GainMap* gain=nullptr,
+static void mix(const Tone& n, int generator, int pos, int count, float* out, int rate, GainCursor gain={},
                 const SampleSlot* instrument=nullptr, int balance=50, float* tap=nullptr) noexcept {
     float left=std::min(1.f,(100-balance)/50.f),right=std::min(1.f,balance/50.f);
     const int first = std::max(pos, n.first), end = std::min(pos + count, n.end);
     const double inv = 1.0 / rate;
     const Sample* sample=instrument ? instrument->data.get() : nullptr;
     const double ratio=sample?std::exp2((n.pitch-instrument->rootKey)/12.)*sample->rate/rate:1.;
-    const GainTick* segment = nullptr;
-    if (gain && !gain->empty()) {
-        auto after = std::upper_bound(gain->begin(),gain->end(),first,
-            [](int frame,const GainTick& g){return frame < g.first;});
-        segment = &*(after-1);
-    }
     for (int i = first; i < end; ++i) {
         uint32_t age = uint32_t(i - n.first);
         double t = age * inv, phase = t * n.radians;
         double sampleAge=age;
-        double panL=(!sample && n.track==2) ? .82f : 1.f;
-        double panR=(!sample && n.track==1) ? .92f : 1.f;
+        double panL=(!sample && generator==2) ? .82f : 1.f;
+        double panR=(!sample && generator==1) ? .92f : 1.f;
         if (n.glide) {
             const auto expr=n.glide->position(int(age));
             sampleAge=expr.phase;
@@ -276,7 +588,7 @@ static void mix(const Tone& n, int pos, int count, float* out, int rate, const G
         double x=0;
         if(sample) {
             if(sampleAge*ratio>=sample->frames())break;
-        } else if (n.track == 0) {
+        } else if (generator == 0) {
             uint32_t r = age * 0x9e3779b9u;
             r = (r ^ (r >> 16)) * 0x85ebca6bu;
             double noise = double(r >> 8) / 8388608.0 - 1.0;
@@ -285,18 +597,14 @@ static void mix(const Tone& n, int pos, int count, float* out, int rate, const G
             else if (n.pitch <= 40)
                 x = (.46*noise + .22*std::sin(Tau*186*t)) * std::exp(-24*t);
             else x = .34 * noise * std::exp(-78*t);
-        } else if (n.track == 1) {
+        } else if (generator == 1) {
             x = (.43 * std::sin(phase) + .11 * std::sin(phase*2)) * std::exp(-1.9*t);
         } else {
             x = (.31 * std::sin(phase) + .1 * std::sin(phase*2.002) + .052 * std::sin(phase*3))
                 * (.24 + .76*std::exp(-6*t));
         }
-        double envelope = std::min({1.0, t * (n.track == 0 ? 1500 : 240), (n.end-i)*inv*70});
-        float scale=1.f;
-        if (segment) {
-            if (i >= segment[1].first) ++segment; // One sentinel at song end.
-            scale = segment->gain + (i-segment->first)*segment->slope;
-        }
+        double envelope = std::min({1.0, t * (generator == 0 ? 1500 : 240), (n.end-i)*inv*70});
+        const float scale=gain ? gain.at(i) : 1.f;
         float l,r;
         if(sample){
             float value=scale*float(n.level*std::min(1.,(n.end-i)*inv*200));
@@ -313,22 +621,33 @@ static void mix(const Tone& n, int pos, int count, float* out, int rate, const G
 }
 // Cached worker output is an absolute timeline, not a pitched sample instrument.
 static void mixExternal(const Plan& p,int t,int pos,int count,float* out,float* tap) noexcept {
-    const auto* pcm=p.vstAudio[t].get();if(!pcm)return;
-    const auto& g=p.gains[t];
-    const GainTick* seg=nullptr;
-    if(!g.empty()){
-        const auto after=std::upper_bound(g.begin(),g.end(),pos,[](int frame,const GainTick& v){return frame<v.first;});
-        seg=&*(after-1);
+    if(p.usesAy[t]){
+        const auto* ay=p.ayAudio[t].get();
+        if(!ay || ay->rate!=p.rate || pos>=ay->frames)return;
+        const int end=std::min(pos+count,ay->frames);
+        auto it=std::lower_bound(ay->chunks.begin(),ay->chunks.end(),pos/AyStem::Block,
+                [](const AyStem::Chunk& c,int i){return c.index<i;});
+        GainCursor level(p.gains[t],p.clock);
+        const float l=std::min(1.f,(100-p.balance[t])/50.f),r=std::min(1.f,p.balance[t]/50.f);
+        for(;it!=ay->chunks.end() && it->index*AyStem::Block<end;++it){
+            const int start=it->index*AyStem::Block;
+            for(int f=std::max(pos,start);f<std::min(end,start+AyStem::Block);++f){
+                const float gain=level ? level.at(f) : p.vstGain[t]*.01f;
+                const float left=it->pcm[2*(f-start)]*gain*l,right=it->pcm[2*(f-start)+1]*gain*r;
+                const int i=2*(f-pos);
+                out[i]+=left;out[i+1]+=right;
+                if(tap){tap[i]+=left;tap[i+1]+=right;}
+            }
+        }
+        return;
     }
+    const auto* pcm=p.vstAudio[t].get();if(!pcm)return;
+    GainCursor level(p.gains[t],p.clock);
     const float l=std::min(1.f,(100-p.balance[t])/50.f),r=std::min(1.f,p.balance[t]/50.f);
     const double ratio=double(pcm->rate)/p.rate;
     for(int i=0;i<count;++i){
         const int frame=pos+i;
-        float gain=p.vstGain[t]*.01f;
-        if(seg){
-            while(seg+1<g.data()+g.size() && frame>=(seg+1)->first)++seg;
-            gain=seg->gain+(frame-seg->first)*seg->slope;
-        }
+        const float gain=level ? level.at(frame) : p.vstGain[t]*.01f;
         const float left=pcm->at(frame*ratio,0)*gain*l,right=pcm->at(frame*ratio,1)*gain*r;
         out[2*i]+=left;out[2*i+1]+=right;
         if(tap){tap[2*i]+=left;tap[2*i+1]+=right;}
@@ -337,38 +656,42 @@ static void mixExternal(const Plan& p,int t,int pos,int count,float* out,float* 
 void render(const Plan& p, int pos, int frames, float* out, bool loop) noexcept {
     renderBuses(p,pos,frames,out,{},loop);
 }
-void renderBuses(const Plan& p,int pos,int frames,float* out,std::array<float*,3> taps,bool loop) noexcept {
+void renderBuses(const Plan& p,int pos,int frames,float* out,std::array<float*,MaxTracks> taps,bool loop) noexcept {
     if(frames<=0)return;
     std::fill_n(out, 2 * frames, 0.f);
     for(auto tap:taps)if(tap)std::fill_n(tap,2*frames,0.f);
     if (pos < 0 || p.frames <= 0) return;
-    if (loop) pos %= p.frames;
-    while (frames > 0 && pos < p.frames) {
-        int count = std::min(p.frames - pos, frames);
-        for (auto& n : p.tones)
-            if (n.first < pos + count && n.end > pos) mix(n,pos,count,out,p.rate,&p.gains[n.track],&p.samples[n.track],p.balance[n.track],taps[n.track]);
-        for(int t=0;t<3;++t)if(p.usesVst[t])mixExternal(p,t,pos,count,out,taps[t]);
+    const auto range=p.range(loop);
+    if (loop) pos=range.wrap(pos);
+    while (frames > 0 && pos < range.end) {
+        int count = std::min(range.end - pos, frames);
+        for(int t=0;t<MaxTracks;++t)if(p.active[t])
+            for(const auto& n:p.voices(t,pos,pos+count))
+                if(n.first<pos+count && n.end>pos)
+                    mix(n,p.generator[t],pos,count,out,p.rate,{p.gains[t],p.clock},&p.samples[t],p.balance[t],taps[t]);
+        for(int t=0;t<MaxTracks;++t)if(p.usesVst[t] || p.usesAy[t])mixExternal(p,t,pos,count,out,taps[t]);
         if(p.master!=100)for(int i=0;i<2*count;++i)out[i]*=p.master*.01f;
         if (!loop) break;
-        pos = 0; out += count * 2; frames -= count;
+        pos = range.first; out += count * 2; frames -= count;
         for(auto& tap:taps)if(tap)tap+=2*count;
     }
 }
 void renderTrack(const Plan& p,int track,int pos,int frames,float* out,float* drySum) noexcept {
     if(frames<=0)return;
     std::fill_n(out,2*frames,0.f);
-    if(track<0 || track>=3 || pos<0 || pos>=p.frames)return;
+    if(track<0 || track>=MaxTracks || !p.active[track] || pos<0 || pos>=p.frames)return;
     int count=std::min(p.frames-pos,frames);
-    if(p.usesVst[track]){mixExternal(p,track,pos,count,out,drySum);return;}
-    for(const auto& n:p.tones)if(n.track==track && n.first<pos+count && n.end>pos)
-        mix(n,pos,count,out,p.rate,&p.gains[track],&p.samples[track],p.balance[track],drySum);
+    if(p.usesVst[track] || p.usesAy[track]){mixExternal(p,track,pos,count,out,drySum);return;}
+    for(const auto& n:p.voices(track,pos,pos+count))
+        if(n.first<pos+count && n.end>pos)
+            mix(n,p.generator[track],pos,count,out,p.rate,{p.gains[track],p.clock},&p.samples[track],p.balance[track],drySum);
 }
 void audition(const Plan& p,int track,int pitch,int vel,int age,int count,float* stereo) noexcept {
-    if(track>=0 && track<3 && !p.usesVst[track])
-        mix(tone(0,p.rate/5,track,pitch,vel/160.),age,count,stereo,p.rate,nullptr,&p.samples[track]);
+    if(track>=0 && track<MaxTracks && p.active[track] && !p.usesVst[track] && !p.usesAy[track] && !p.rack.instruments[track].midiPort)
+        mix(tone(0,p.rate/5,track,pitch,vel/160.),p.generator[track],age,count,stereo,p.rate,{},&p.samples[track]);
 }
 void audition(int track, int pitch, int vel, int age, int count, float* stereo) noexcept {
-    mix(tone(0, Rate/5, track, pitch, vel/160.0), age, count, stereo, Rate);
+    mix(tone(0, Rate/5, track, pitch, vel/160.0), std::min(track,2), age, count, stereo, Rate);
 }
 int16_t quantize(float sample) noexcept {
     return int16_t(std::clamp(sample, -1.f, 1.f) * 32767.f);

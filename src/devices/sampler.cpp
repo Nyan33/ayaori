@@ -16,11 +16,11 @@ void Sampler::prepare(const Plan& plan, int track) {
     lanes.clear();
     const auto& instrument = plan.rack.instruments[track];
     font = instrument.font;
-    if (!instrument.enabled || instrument.kinu) return;
+    if (!instrument.enabled || !font) return;
     const auto& patch = *font->find(instrument.bank, instrument.program);
     std::vector<Tone> notes;
-    for (const auto& n : plan.tones)
-        if (n.track == track && n.level > 0) notes.push_back(n);
+    for (const auto& n : plan.voices(track,0,plan.frames))
+        if (n.level > 0) notes.push_back(n);
     std::stable_sort(notes.begin(), notes.end(), [](const auto& a, const auto& b) {
         return a.first < b.first;
     });
@@ -93,16 +93,10 @@ double Sampler::Voice::cursor(int age, double phase) const noexcept {
     return z.loopMode & 1 ? wrap(offset) : offset;
 }
 
-void Sampler::Voice::mix(const SoundFont& font, const GainMap& gains, int pos, int count,
+void Sampler::Voice::mix(const SoundFont& font, GainCursor level, int pos, int count,
                          float* stereo) const noexcept {
     const int start = std::max(first + delay, pos), last = std::min(end, pos + count);
     if (start >= last || first + delay >= off) return;
-    const GainTick* segment = nullptr;
-    if (!gains.empty()) {
-        auto after = std::upper_bound(gains.begin(), gains.end(), start,
-            [](int i, const auto& g) { return i < g.first; });
-        segment = &*(after - 1);
-    }
     for (int i = start; i < last; ++i) {
         const int age = i - first;
         double l = left, r = right, phase = age;
@@ -119,23 +113,20 @@ void Sampler::Voice::mix(const SoundFont& font, const GainMap& gains, int pos, i
             ? zone->loopFirst : std::min(a + 1, zone->end - 1);
         // Release from the value at key-up, even during attack.
         double gain = i < off ? envelope(age) : atOff * std::exp(-11.513 * (i - off) / release);
-        if (segment) {
-            if (i >= segment[1].first) ++segment;
-            gain *= segment->gain + (i - segment->first) * segment->slope;
-        }
+        if (level) gain *= level.at(i);
         const double value = gain * std::lerp(double(font.sample(a)), double(font.sample(b)), at - a);
         stereo[2*(i-pos)] += float(value * l);
         stereo[2*(i-pos)+1] += float(value * r);
     }
 }
 
-void Sampler::render(const GainMap& gains, int first, int frames, float* stereo) const noexcept {
+void Sampler::render(const GainMap& gains, const ClockMap& clock, int first, int frames, float* stereo) const noexcept {
     std::fill_n(stereo, size_t(frames) * 2, 0.f);
     for (const auto& lane : lanes) {
         auto it = std::lower_bound(lane.begin(), lane.end(), first,
             [](const Voice& v, int f) { return v.end <= f; });
         while (it != lane.end() && it->first < first + frames)
-            (it++)->mix(*font, gains, first, frames, stereo);
+            (it++)->mix(*font, {gains,clock}, first, frames, stereo);
     }
 }
 } // namespace ayaori::devices

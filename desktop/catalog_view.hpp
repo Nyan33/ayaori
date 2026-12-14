@@ -8,6 +8,7 @@ class QComboBox;
 class QListView;
 class QPushButton;
 class QLabel;
+class QToolButton;
 
 namespace ui {
 struct Window;
@@ -18,23 +19,31 @@ class CatalogView final : public QWidget {
     CatalogUse use;
     int fixedBus;
     bool replace;
+    QString relinkClass;
     QComboBox* filter;
     QLineEdit* search;
     QListView* results;
     Filter* proxy;
     QPushButton* action;
+    QPushButton* recover=nullptr;
     QLabel* empty;
     QWidget* refresh;
+    QToolButton* vstFilter=nullptr;
+    QPushButton* replaceTrack=nullptr;
+    bool composing=false,dragging=false;
     int bus() const;
     const Entry* selected() const;
-    void activate();
+    bool asEffect(const Entry&) const;
+    void activate(bool explicitReplacement=false);
     void resetList();
     bool eventFilter(QObject*,QEvent*) override;
 public:
-    CatalogView(Window&,CatalogUse,int fixedBus=-1,bool replace=false);
+    CatalogView(Window&,CatalogUse,int fixedBus=-1,bool replace=false,bool allowExternal=true);
     std::function<void(Entry,int)> choose;
     void focusSearch();
+    void showVst3(QString expectedClass={});
     void applyDensity();
+    void previewDrop(bool active);
     void sync();
 };
 } // namespace ui

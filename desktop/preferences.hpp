@@ -5,7 +5,11 @@
 #include <QString>
 
 namespace ui {
+enum class Theme { Graphite, Midnight, Olive };
+enum class Accent { Automatic, Amber, Sky, Mint, Lilac, Rose };
 struct Preferences {
+    Theme theme=Theme::Graphite;
+    Accent accent=Accent::Automatic;
     Folders folders;
     static constexpr int frameChoices[]={128,256,512,1024,2048,4096};
     QByteArray outputId;

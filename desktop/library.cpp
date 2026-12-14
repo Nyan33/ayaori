@@ -10,26 +10,33 @@ namespace ui {
 QList<Entry> builtins(){
     QList<Entry> out;
     out.append({"kinu","Kinu","Synth","Wavetable · Sample · Filter · LFO",{},Role::Instrument,Device::Kinu,{}});
+    out.append({"drums","Drums","Instrument","Built-in drum kit",{},Role::Instrument,Device::Native,{}});
+    out.append({"bass","Bass","Instrument","Built-in bass",{},Role::Instrument,Device::Native,{}});
+    out.append({"lead","Lead","Instrument","Built-in lead",{},Role::Instrument,Device::Native,{}});
+    out.append({"midi-out","MIDI Out","Routing","Silent notes for effects on the same internal MIDI port",{},Role::Instrument,Device::MidiOut,{}});
     out.append({"native","Track source","Instrument","Restore the original track sound",{},Role::Instrument,Device::Native,{}});
     out.append({"factory","Thread Studies","SoundFont","Two factory patches",{},Role::Instrument,Device::Factory,{}});
     auto asText=[](std::string_view s){return QString::fromUtf8(s.data(),qsizetype(s.size()));};
     for(const auto& item:ayaori::devices::FxCatalog){
-        if(!item.latencyFrames)out.append({asText(item.key),asText(item.name),asText(item.category),
+        if(!item.latencyFrames || item.type==ayaori::devices::Fx::Neptunia)out.append({asText(item.key),asText(item.name),asText(item.category),
                                           asText(item.detail),{},Role::Effect,Device::Insert,{}});
     }
     return out;
 }
-Library::Library(QObject* parent):QAbstractListModel(parent),items(builtins()){}
+Library::Library(QObject* parent,ScanConfig options):QAbstractListModel(parent),config(options),items(builtins()){}
 Library::~Library(){if(running)running->store(true);}
 Qt::ItemFlags Library::flags(const QModelIndex& idx) const{
     auto base=QAbstractListModel::flags(idx);
     auto e=entry(idx.row());
-    return e&&e->available()&&e->device==Device::Wave?base|Qt::ItemIsDragEnabled:base;
+    base&=~Qt::ItemIsDragEnabled;
+    return e&&e->available()&&e->role!=Role::Effect&&e->key!="native"?base|Qt::ItemIsDragEnabled:base;
 }
 QMimeData* Library::mimeData(const QModelIndexList& indexes) const {
     if(indexes.size()!=1||!flags(indexes.front()).testFlag(Qt::ItemIsDragEnabled))return nullptr;
     auto data=new QMimeData;
-    data->setUrls({QUrl::fromLocalFile(entry(indexes.front().row())->location)});
+    const auto* item=entry(indexes.front().row());
+    data->setData("application/x-ayaori-catalog",item->key.toUtf8());
+    if(item->device==Device::Wave)data->setUrls({QUrl::fromLocalFile(item->location)});
     return data;
 }
 QVariant Library::data(const QModelIndex& idx,int role) const {
@@ -68,8 +75,8 @@ void Library::start(){
         finished=ticket;
         reset(watcher->result());
     });
-    watcher->setFuture(QtConcurrent::run([dirs=roots,stop=running]{
-        try{return discover(dirs,stop);}
+    watcher->setFuture(QtConcurrent::run([dirs=roots,stop=running,options=config]{
+        try{return discover(dirs,stop,options);}
         catch(...){Scan error;error.warnings.append("Could not read the selected folders");return error;}
     }));
 }

@@ -1,15 +1,32 @@
 find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Multimedia Concurrent)
-add_library(studio_library STATIC folders.cpp preference_store.cpp discovery.cpp library.cpp)
+add_library(studio_library STATIC folders.cpp preference_store.cpp discovery.cpp discovery_vst3.cpp library.cpp)
 target_link_libraries(studio_library PUBLIC Qt6::Core Qt6::Concurrent)
 target_compile_definitions(studio_library PRIVATE NOMINMAX)
+target_sources(studio_library PRIVATE ../third_party/ayplug/catalog.cpp)
+target_include_directories(studio_library PUBLIC ../third_party/ayplug/include/ayaori)
+find_package(Threads REQUIRED)
+add_executable(portable_data_test ../portable/test.cpp)
+target_link_libraries(portable_data_test PRIVATE Threads::Threads)
+add_test(NAME portable_data COMMAND portable_data_test "${CMAKE_CURRENT_BINARY_DIR}")
+add_executable(portable_dialog_test ../portable/qt_test.cpp)
+target_link_libraries(portable_dialog_test PRIVATE Qt6::Widgets)
+add_test(NAME portable_dialog COMMAND portable_dialog_test)
+set_tests_properties(portable_dialog PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 35)
 add_executable(catalog_test catalog_test.cpp)
 target_link_libraries(catalog_test PRIVATE studio_library)
 add_test(NAME catalog_paths COMMAND catalog_test paths)
 add_test(NAME catalog_persistence COMMAND catalog_test storage)
 
 add_test(NAME catalog_discovery COMMAND catalog_test discover)
+add_test(NAME catalog_vst3 COMMAND catalog_test vst3)
 add_test(NAME catalog_async COMMAND catalog_test async)
 add_test(NAME catalog_registry COMMAND catalog_test registry)
+
+add_library(studio_native STATIC ay_runtime.cpp ../third_party/ayplug/host.cpp)
+target_link_libraries(studio_native PUBLIC studio_library ayaori_core PRIVATE ${CMAKE_DL_LIBS})
+target_compile_definitions(studio_native PRIVATE NOMINMAX)
+add_executable(ay_runtime_test ay_runtime_test.cpp)
+target_link_libraries(ay_runtime_test PRIVATE studio_native)
 
 add_library(studio_sound STATIC sound.cpp live_monitor.cpp)
 target_include_directories(studio_sound PUBLIC ..)
@@ -24,8 +41,16 @@ target_link_libraries(studio_live_test PRIVATE studio_sound)
 add_test(NAME desktop_live_faults COMMAND studio_live_test)
 set_tests_properties(desktop_live_faults PROPERTIES TIMEOUT 30)
 add_executable(AyaoriStudio WIN32
-    main.cpp window.cpp vst_track.cpp vst_smoke.cpp live_input.cpp live_smoke.cpp catalog_view.cpp catalog_actions.cpp kinu_editor.cpp kinu_region.cpp kinu_matrix.cpp kinu_fx_panel.cpp export_dialog.cpp slides.cpp cursors.cpp signature.cpp browser.cpp preferences.cpp controls.cpp arrangement.cpp roll.cpp lanes.cpp mixer.cpp console.cpp analyzer.cpp smoke.cpp fx_smoke.cpp library_smoke.cpp kinu_smoke.cpp)
+    main.cpp window.cpp vst_track.cpp vst_smoke.cpp live_input.cpp live_smoke.cpp catalog_view.cpp catalog_actions.cpp kinu_editor.cpp kinu_region.cpp kinu_matrix.cpp kinu_fx_panel.cpp export_dialog.cpp slides.cpp signature.cpp browser.cpp preferences.cpp controls.cpp arrangement.cpp roll.cpp lanes.cpp mixer.cpp console.cpp analyzer.cpp smoke.cpp fx_smoke.cpp library_smoke.cpp kinu_smoke.cpp)
+target_sources(AyaoriStudio PRIVATE neptunia_editor.cpp neptunia_smoke.cpp effect_editor.cpp fx_windows_smoke.cpp)
+add_test(NAME desktop_neptunia COMMAND AyaoriStudio --smoke-neptunia "${CMAKE_CURRENT_BINARY_DIR}/proof-neptunia")
+set_tests_properties(desktop_neptunia PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 150)
 target_include_directories(AyaoriStudio PRIVATE .. ../branding)
+# The live diagnostic uses the engine's __FILE__-based assertions. Keep
+# build-machine paths out of the shipped application and error messages.
+if(NOT MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
+    set_property(SOURCE live_smoke.cpp APPEND PROPERTY COMPILE_OPTIONS "-fmacro-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}=desktop")
+endif()
 qt_add_resources(AyaoriStudio studio_icons
     PREFIX "/studio" BASE "${CMAKE_CURRENT_SOURCE_DIR}/../branding"
     FILES "${CMAKE_CURRENT_SOURCE_DIR}/../branding/ayaori.png"
@@ -38,7 +63,8 @@ qt_add_resources(AyaoriStudio console_art
 if(WIN32)
     target_sources(AyaoriStudio PRIVATE ../branding/ayaori.rc)
 endif()
-target_link_libraries(AyaoriStudio PRIVATE studio_library studio_sound ayaori_core ayaori_rack Qt6::Widgets Qt6::Multimedia Qt6::Concurrent)
+neptunia_copy_art(AyaoriStudio)
+target_link_libraries(AyaoriStudio PRIVATE neptunia_ui studio_native studio_library studio_sound ayaori_core ayaori_rack Qt6::Widgets Qt6::Multimedia Qt6::Concurrent)
 target_compile_definitions(AyaoriStudio PRIVATE NOMINMAX)
 if(TARGET ayaori-vst3-worker)
     add_dependencies(AyaoriStudio ayaori-vst3-worker)
@@ -61,8 +87,13 @@ add_test(NAME desktop_kinu_viewport COMMAND AyaoriStudio --smoke-kinu "${CMAKE_C
 set_tests_properties(desktop_kinu_viewport PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;AYAORI_SMOKE_VIEWPORT=1" TIMEOUT 90)
 add_test(NAME desktop_library COMMAND AyaoriStudio --smoke-library "${CMAKE_CURRENT_BINARY_DIR}/proof-library")
 set_tests_properties(desktop_library PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
+target_sources(AyaoriStudio PRIVATE chrome_smoke.cpp)
+add_test(NAME desktop_chrome COMMAND AyaoriStudio --smoke-chrome "${CMAKE_CURRENT_BINARY_DIR}/proof-chrome")
+set_tests_properties(desktop_chrome PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
 add_test(NAME desktop_fx COMMAND AyaoriStudio --smoke-fx "proof-fx")
 set_tests_properties(desktop_fx PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
+add_test(NAME desktop_fx_windows COMMAND AyaoriStudio --smoke-fx-windows "proof-fx-windows")
+set_tests_properties(desktop_fx_windows PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
 add_test(NAME desktop_fx_viewport COMMAND AyaoriStudio --smoke-fx "proof-viewport")
 set_tests_properties(desktop_fx_viewport PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;AYAORI_SMOKE_VIEWPORT=1" TIMEOUT 90)
 add_test(NAME desktop_slides COMMAND AyaoriStudio --smoke-slides "${CMAKE_CURRENT_BINARY_DIR}/proof-slides")
@@ -76,3 +107,70 @@ target_link_libraries(studio_audio_test PRIVATE studio_sound)
 target_compile_definitions(studio_audio_test PRIVATE NOMINMAX)
 add_test(NAME desktop_audio COMMAND studio_audio_test)
 set_tests_properties(desktop_audio PROPERTIES WORKING_DIRECTORY "${CMAKE_BINARY_DIR}")
+
+target_sources(AyaoriStudio PRIVATE roll_tools.cpp roll_navigation.cpp phrase.cpp scale_smoke.cpp)
+add_executable(studio_scale_test scale_test.cpp)
+add_test(NAME desktop_scales COMMAND studio_scale_test)
+
+add_test(NAME desktop_scale_workflow COMMAND AyaoriStudio --smoke-scale "${CMAKE_CURRENT_BINARY_DIR}/proof-scale")
+set_tests_properties(desktop_scale_workflow PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
+
+target_sources(AyaoriStudio PRIVATE playlist_smoke.cpp timeline.cpp timeline_smoke.cpp)
+target_sources(AyaoriStudio PRIVATE ay_host.cpp ay_editor.cpp ay_smoke.cpp)
+add_executable(studio_playlist_test playlist_test.cpp)
+target_link_libraries(studio_playlist_test PRIVATE studio_sound)
+add_test(NAME desktop_playlist_audio COMMAND studio_playlist_test)
+set_tests_properties(desktop_playlist_audio PROPERTIES WORKING_DIRECTORY "${CMAKE_BINARY_DIR}")
+
+target_sources(AyaoriStudio PRIVATE session_smoke.cpp)
+add_test(NAME desktop_session COMMAND AyaoriStudio --smoke-session "${CMAKE_CURRENT_BINARY_DIR}/proof-session")
+set_tests_properties(desktop_session PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
+add_test(NAME desktop_session_viewport COMMAND AyaoriStudio --smoke-session "${CMAKE_CURRENT_BINARY_DIR}/proof-session-viewport")
+set_tests_properties(desktop_session_viewport PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;AYAORI_SMOKE_VIEWPORT=1" TIMEOUT 90)
+
+target_sources(AyaoriStudio PRIVATE phrase_smoke.cpp piano_range_smoke.cpp)
+add_test(NAME desktop_piano_range COMMAND AyaoriStudio --smoke-piano-range "${CMAKE_CURRENT_BINARY_DIR}/proof-piano-range")
+set_tests_properties(desktop_piano_range PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
+add_test(NAME desktop_timeline COMMAND AyaoriStudio --smoke-timeline "${CMAKE_CURRENT_BINARY_DIR}/proof-timeline")
+set_tests_properties(desktop_timeline PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 150)
+add_test(NAME desktop_phrase COMMAND AyaoriStudio --smoke-phrase "${CMAKE_CURRENT_BINARY_DIR}/proof-phrase")
+set_tests_properties(desktop_phrase PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
+
+# The minimal QPA plugin routes real QDrag transactions. Offscreen does not.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET Qt6::QMinimalIntegrationPlugin)
+    add_test(NAME desktop_playlist_drop COMMAND AyaoriStudio --smoke-drop "${CMAKE_CURRENT_BINARY_DIR}/drop-proof")
+    set_tests_properties(desktop_playlist_drop PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=minimal:enable_fonts"
+                         SKIP_RETURN_CODE 77 TIMEOUT 60)
+endif()
+
+target_sources(AyaoriStudio PRIVATE icon_smoke.cpp)
+foreach(dpi IN ITEMS 1 1.25 1.5 1.75 2)
+    add_test(NAME desktop_icons_${dpi} COMMAND AyaoriStudio --smoke-icons "${CMAKE_CURRENT_BINARY_DIR}/proof-icons-${dpi}")
+    set_tests_properties(desktop_icons_${dpi} PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=${dpi}" TIMEOUT 90)
+endforeach()
+
+add_executable(studio_timeline_view_test timeline_view_test.cpp)
+add_test(NAME desktop_timeline_view COMMAND studio_timeline_view_test)
+
+# Keep the fixture out of the production module search path and deployment.
+if(WIN32 OR (CMAKE_SYSTEM_NAME STREQUAL "Linux"))
+    if(WIN32)
+        set(ay_target windows-x86_64)
+    elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64)$")
+        set(ay_target linux-arm64)
+    else()
+        set(ay_target linux-x86_64)
+    endif()
+    add_library(ay_test_probe MODULE tests/ay_probe.cpp)
+    target_include_directories(ay_test_probe PRIVATE ../third_party/ayplug/include/ayaori)
+    set_target_properties(ay_test_probe PROPERTIES PREFIX "" OUTPUT_NAME "Probe"
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/test-modules"
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/test-modules")
+    add_test(NAME desktop_ayplug COMMAND "${CMAKE_COMMAND}"
+        "-DMODULE=$<TARGET_FILE:ay_test_probe>" "-DCORE=$<TARGET_FILE:ay_runtime_test>"
+        "-DSTUDIO=$<TARGET_FILE:AyaoriStudio>" "-DTARGET=${ay_target}"
+        "-DROOT=${CMAKE_CURRENT_BINARY_DIR}/proof-ayplug"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/ayplug.cmake")
+    set_tests_properties(desktop_ayplug PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 150)
+endif()

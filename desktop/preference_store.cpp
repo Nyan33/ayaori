@@ -13,7 +13,7 @@ namespace ui {
 static constexpr int limitBytes=512*1024;
 static bool supported(const QJsonObject& o){
     auto version=o.value("version").toInt();
-    return version==1 || version==2;
+    return version>=1 && version<=3;
 }
 static QJsonObject preferencesObject(const QString& path) {
     QFile f(path);
@@ -41,7 +41,12 @@ Preferences readPreferences(const QString& path){
     p.touch=o.value("touch").toBool(defaults.touch);
     auto id=o.value("outputId").toString().toLatin1();
     if(id.size()<=2048)p.outputId=QByteArray::fromBase64(id,QByteArray::AbortOnBase64DecodingErrors);
-    if(o.value("version").toInt()==2){
+    if(o.value("version").toInt()>=3){
+        p.theme=Theme(bounded("theme",0,int(Theme::Olive),int(defaults.theme)));
+        p.accent=Accent(bounded("accent",0,int(Accent::Rose),int(defaults.accent)));
+        p.folders.systemVst3=o.value("systemVst3").toBool(defaults.folders.systemVst3);
+    }
+    if(o.value("version").toInt()>=2){
         for(const auto& item:o.value("plugins").toArray())p.folders.add(Source::Plugins,item.toString());
         for(const auto& item:o.value("samples").toArray())p.folders.add(Source::Samples,item.toString());
     }
@@ -53,7 +58,8 @@ bool writePreferences(const QString& path,const Preferences& p) {
     if(!QDir().mkpath(QFileInfo(path).absolutePath()))return false;
     QSaveFile f(path);
     if(!f.open(QIODevice::WriteOnly))return false;
-    QJsonObject o{{"version",2},
+    QJsonObject o{{"version",3},{"theme",int(p.theme)},{"accent",int(p.accent)},
+                  {"systemVst3",p.folders.systemVst3},
                   {"plugins",QJsonArray::fromStringList(p.folders.paths(Source::Plugins))},
                   {"samples",QJsonArray::fromStringList(p.folders.paths(Source::Samples))},
                   {"outputId",QString::fromLatin1(p.outputId.toBase64())},

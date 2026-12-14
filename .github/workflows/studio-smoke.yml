@@ -74,6 +74,19 @@ jobs:
           if (Test-Path "$dest/avcodec*.dll") { throw 'Unexpected codec distribution' }
           $licenses = New-Item -ItemType Directory -Force "$dest/LICENSES"
           Copy-Item upstream/LICENSE.txt "$dest/LICENSES/VST3-SDK-MIT.txt"
+          # The host contains the voice DSP and panel, not the SDK module.
+          # The optional skin is a set of replaceable files with its own notice.
+          Copy-Item desktop/NEPTUNIA.md,desktop/AYPLUG.md $dest
+          Copy-Item third_party/neptunia/LICENSE "$dest/LICENSES/Neptunia-AGPL-3.0-only.txt"
+          Copy-Item third_party/neptunia/NOTICE "$dest/LICENSES/Neptunia-NOTICE.txt"
+          $art = (New-Item -ItemType Directory -Force "$dest/resources/neptunia").FullName
+          foreach ($item in 'encoder.png','key.png','shell.png','switch.png','LICENSE-assets','NOTICE') {
+            $inputFile = "build/desktop/Release/resources/neptunia/$item"
+            if ((Get-FileHash $inputFile).Hash -ne (Get-FileHash "resources/neptunia/$item").Hash) {
+              throw "Unexpected Neptunia runtime file: $item"
+            }
+            Copy-Item $inputFile $art
+          }
           Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/qt/qtbase/v6.8.3/LICENSES/LGPL-3.0-only.txt' -OutFile "$($licenses.FullName)/LGPL-3.0-only.txt"
           git archive --format=zip --output="$dest/Ayaori-source.zip" HEAD
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -146,6 +159,27 @@ jobs:
           }
           if ((Get-Item "$proof/Kinu-Hybrid.wav").Length -ne 3072044) { throw 'Incorrect stereo master length' }
           Copy-Item "$proof/Nacre.kinu","$proof/Kinu-Hybrid.ayaori" "$folder/Examples"
+      - name: Check packaged MIDI routing and capture the playable vocal project
+        shell: pwsh
+        run: |
+          $env:PATH = "$env:SystemRoot\system32;$env:SystemRoot"
+          $env:QT_PLUGIN_PATH = ''
+          $env:QT_QPA_PLATFORM = 'windows'
+          $env:QT_MEDIA_BACKEND = 'windows'
+          $folder = (Resolve-Path AyaoriStudio).Path
+          $proof = (New-Item -ItemType Directory -Force proof-neptunia).FullName
+          $p = Start-Process -FilePath "$folder/AyaoriStudio.exe" -ArgumentList '--smoke-neptunia proof-neptunia' -WorkingDirectory $PWD -PassThru -RedirectStandardOutput "$proof/workflow.log" -RedirectStandardError "$proof/errors.log"
+          if (!$p.WaitForExit(150000)) { $p.Kill(); throw 'Neptunia routing smoke timeout' }
+          Get-Content "$proof/workflow.log","$proof/errors.log"
+          if ($p.ExitCode) { throw "Neptunia routing smoke exited $($p.ExitCode)" }
+          foreach ($item in 'Vocal-Routing.ayaori','Auto-Scale.ayaori','Neptunia.png','Routing.png','Mixer.png','Reopened.wav','Scale-Auto.png','Scale-Override.png','Scale-MIDI.wav','Scale-Reopened.wav') {
+            if ((Get-Item "$proof/$item").Length -lt 64) { throw "Missing proof: $item" }
+          }
+          if ((Get-FileHash "$proof/Scale-MIDI.wav").Hash -ne (Get-FileHash "$proof/Scale-Reopened.wav").Hash) {
+            throw 'Pitch correction changed on project reload'
+          }
+          Copy-Item "$proof/Vocal-Routing.ayaori" "$folder/Examples"
+          Copy-Item "$proof/Auto-Scale.ayaori" "$folder/Examples"
       - name: Check packaged worker, instrument state, keyboard and bounce without SDK paths
         shell: pwsh
         run: |
@@ -162,6 +196,8 @@ jobs:
           if ($process.ExitCode) { throw "External instrument smoke exited $($process.ExitCode)" }
           if (!(Get-ChildItem $proof -Recurse -Filter 'vst-live-desktop.png')) { throw 'Worker smoke produced no desktop capture' }
           if (Get-ChildItem $folder -Recurse -Include '*.vst3','Dexed*') { throw 'Test plug-in must not be shipped' }
+      - name: Test the packaged Studio with the pinned Noire Six v1.0.0 instrument and editor
+        run: python -I -B .github/scripts/noire_fixture.py
       - name: Keep Kinu media and FX proof separately
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
@@ -190,6 +226,8 @@ jobs:
           path: |
             proof-fx/
             build/desktop/proof-fx/
+            proof-neptunia/
+            build/desktop/proof-neptunia/
             build/desktop/proof-slides/
           if-no-files-found: warn
           retention-days: 7
