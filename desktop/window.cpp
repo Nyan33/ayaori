@@ -61,6 +61,10 @@ Window::Window(bool test,QString settingsFile,QString folder):testing(test),sett
     rollBox=new QWidget;auto bottom=column(rollBox);buildTools(bottom);
     roll=new Roll(*this);roll->setObjectName("roll");roll->setMinimumHeight(240);
     roll->setAccessibleName("Piano roll");roll->setMouseTracking(true);roll->setFocusPolicy(Qt::StrongFocus);
+    for(auto* action:{selectNotesAction,duplicateNotesAction}){
+        action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+        roll->addAction(action);
+    }
     bottom->addWidget(roll,1);
     roll->bindTimeline();bottom->addWidget(roll->horizontal);
     split->addWidget(rollBox);
@@ -183,9 +187,13 @@ void Window::buildMenus() {
     redoAction=editMenu->addAction("&Redo",this,[this]{undo(true);});
     redoAction->setShortcuts({QKeySequence("Ctrl+Y"),QKeySequence("Ctrl+Shift+Z")});
     editMenu->addSeparator();
-    editMenu->addAction("Copy note",QKeySequence::Copy,this,[this]{if(roll->isVisible())roll->copySelected(false);});
-    editMenu->addAction("Cut note",QKeySequence::Cut,this,[this]{if(roll->isVisible())roll->copySelected(true);});
-    editMenu->addAction("Paste note at playhead",QKeySequence::Paste,this,[this]{if(roll->isVisible())roll->paste();});
+    selectNotesAction=editMenu->addAction("Select all notes",QKeySequence::SelectAll,this,[this]{roll->selectAllNotes();});
+    selectNotesAction->setObjectName("selectAllNotes");
+    duplicateNotesAction=editMenu->addAction("Duplicate selected notes",QKeySequence("Ctrl+D"),this,[this]{roll->duplicateNotes();});
+    duplicateNotesAction->setObjectName("duplicateNotes");
+    editMenu->addAction("Copy notes",QKeySequence::Copy,this,[this]{if(roll->isVisible())roll->copySelected(false);});
+    editMenu->addAction("Cut notes",QKeySequence::Cut,this,[this]{if(roll->isVisible())roll->copySelected(true);});
+    editMenu->addAction("Paste notes at playhead",QKeySequence::Paste,this,[this]{if(roll->isVisible())roll->paste();});
     duplicateAction=editMenu->addAction("Duplicate clip into other slot",QKeySequence("Ctrl+D"),this,[this]{duplicate();});
     editMenu->addAction("Delete selection",QKeySequence::Delete,this,[this]{
         if(roll->isVisible())roll->removeSelected();
@@ -680,6 +688,7 @@ void Window::sync(){
 #ifdef AYAORI_HAS_NOTE_SLIDES
     else if(roll->activeSlide>=int(it->slides.size()))roll->activeSlide=-1;
 #endif
+    roll->readySelection();
     refresh();
 }
 void Window::publish(bool keepTime){
@@ -785,7 +794,7 @@ void Window::load(Song content,QString path){
     mixer->reset();
     roll->activeSlide=roll->selected=-1;
     track=0;slot=0;
-    roll->lengths={};roll->referenceTick=-1;roll->fullLength=false;roll->pageClip=-1;
+    roll->group.clear();roll->lengths={};roll->referenceTick=-1;roll->fullLength=false;roll->pageClip=-1;
     for(int t=0;t<int(song.tracks.size());++t)roll->fitPitchRange(t,0,true);
     // Opening the last used slot implicitly would jump long sessions to
     // the bottom. Start at the first occupied channel, skipping holes.

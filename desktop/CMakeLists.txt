@@ -83,6 +83,7 @@ add_test(NAME desktop_startup COMMAND AyaoriStudio --smoke-startup
     "${CMAKE_CURRENT_BINARY_DIR}/proof-startup" "${AYAORI_PACKAGE_STARTUP_JINGLE}")
 set_tests_properties(desktop_startup PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 20)
 target_sources(AyaoriStudio PRIVATE selector.cpp selector_smoke.cpp)
+target_sources(AyaoriStudio PRIVATE note_selection.cpp)
 add_test(NAME desktop_selectors COMMAND AyaoriStudio --smoke-selectors "${CMAKE_CURRENT_BINARY_DIR}/proof-selectors")
 set_tests_properties(desktop_selectors PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
 set(ayaori_hardware "${PROJECT_SOURCE_DIR}/branding/hardware")

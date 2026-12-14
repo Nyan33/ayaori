@@ -124,7 +124,7 @@ int sessionSmoke(const QString& dir){
     tap(w.scaleSnap,w.scaleSnap->rect().center());CHECK(w.song.scaleSnap);
     const int line[]={60,63,67,70,68,67,63,62,60,67,68,72,70,67,63,62};
     for(int i=0;i<16;++i)CHECK(draw(i*4,line[i]));
-    key(w,Qt::Key_D,Qt::ControlModifier);CHECK(w.slot==1 && w.clip().notes.size()==16);
+    key(w,Qt::Key_D,Qt::ControlModifier|Qt::ShiftModifier);CHECK(w.slot==1 && w.clip().notes.size()==16);
     const auto first=w.song.tracks[0];
     key(w,Qt::Key_F7);CHECK(a->isVisible() && w.mode==View::Arrange);
     for(int t=1;t<=3;++t){

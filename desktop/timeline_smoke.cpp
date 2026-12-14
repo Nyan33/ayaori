@@ -3,6 +3,7 @@
 #include "legacy_fixture.hpp"
 #include "smoke_input.hpp"
 #include "export.hpp"
+#include <QAbstractItemView>
 #include <QDialog>
 #include <QDir>
 #include <QFile>
@@ -114,6 +115,282 @@ int compareLoop(const Song& song,const QString& file,int rate){
     CHECK(peak>256 && wraps==2);
     std::printf("Bar 129 @ %d Hz: %d frames, two exact wraps (%d + %d), peak=%d\n",
         rate,frames,frames%512,(512-frames%512)%512,peak);
+    return 0;
+}
+int selectionBoundary(Window& w){
+    // One whole motif fits exactly; one extra source note must block the
+    // entire duplicate, without using IDs or extending the source.
+    for(const int count:{MaxNotes/2,MaxNotes/2+1}){
+        auto fixture=Song::blank();
+        CHECK(fixture.activate(2));
+        auto& channel=fixture.tracks[2];
+        channel.placements[0]={count*Step,count*Step,-1};
+        for(int i=0;i<count;++i)
+            channel.clips[0].notes.push_back({fixture.nextId++,i*Step,Step,61+i%5,87});
+        CHECK(fixture.valid());
+        w.load(std::move(fixture));refocus(w);
+        key(w,Qt::Key_F7);
+        const auto before=std::make_unique<Song>(w.song);
+        key(*w.roll,Qt::Key_A,Qt::ControlModifier);
+        CHECK(int(w.roll->chosenNotes().size())==count);
+        key(*w.roll,Qt::Key_D,Qt::ControlModifier);
+        if(count==MaxNotes/2){
+            CHECK(w.clip().notes.size()==MaxNotes && int(w.roll->chosenNotes().size())==count);
+            CHECK(w.clip().notes.back().tick==(MaxNotes-1)*Step);
+            key(*w.roll,Qt::Key_Z,Qt::ControlModifier);
+        }else CHECK(w.status->isVisible());
+        CHECK(*before==w.song && !w.history.canUndo());
+    }
+    w.newProject();refocus(w);return 0;
+}
+int checkNoteRender(Window& w,int count,int spacing){
+    QTemporaryDir tmp;CHECK(tmp.isValid());
+    const auto path=tmp.filePath("selection.ayaori");
+    CHECK(w.saveAs(path));
+    const auto restored=std::make_unique<Song>(readSong(pathOf(path)));
+    CHECK(*restored==w.song);
+    const auto output=pathOf(tmp.filePath("selection.wav"));
+    ExportSpec spec;spec.encoding=Encoding::Pcm16;spec.end=count*spacing;
+    exportSong(*restored,output,spec);
+    const auto wav=readWav(output);
+    CHECK(wav && wav->rate==Rate && wav->channels==2 && wav->frames()==w.clock.frame(spec.end));
+    const auto live=std::make_unique<Sound>(true);
+    live->publish(compile(*restored));live->loop(false);CHECK(live->start());
+    std::array<float,2*113> block{};
+    std::vector<int> peaks(count);
+    for(int pos=0,hit=0;pos<wav->frames();pos+=113){
+        const int n=std::min(113,int(wav->frames())-pos);
+        live->pull(block.data(),n);
+        for(int i=0;i<n;++i){
+            if(pos+i>=w.clock.frame((hit+1)*spacing))++hit;
+            for(int c=0;c<2;++c){
+                const int sample=wav->pcm[(pos+i)*2+c];
+                CHECK(std::abs(sample-quantize(block[i*2+c]))<=1);
+                peaks[hit]=std::max(peaks[hit],std::abs(sample));
+            }
+        }
+    }
+    const int minimum=*std::min_element(peaks.begin(),peaks.end());
+    CHECK(minimum>128);
+    std::printf("Note selection: %d spans, minimum peak %d, project reopen + 48 kHz WAV vs live 113 passed.\n",count,minimum);
+    return 0;
+}
+int melodicMotif(Window& w){
+    using workflow::pump;
+    auto fixture=Song::blank();
+    CHECK(fixture.activate(2));
+    auto& track=fixture.tracks[2];
+    track.clips[0].notes={{fixture.nextId++,0,4*Step,60,101,{{Step,2*Step,63,28,21,75}},-18,40},
+                          {fixture.nextId++,0,3*Step,67,92,{},14,-40},
+                          {fixture.nextId++,6*Step,2*Step,71,108}};
+    track.placements[0]={8*Step,8*Step,-1};
+    CHECK(fixture.valid());
+    w.load(std::move(fixture));refocus(w);
+    key(w,Qt::Key_F7);
+    auto* r=w.roll;
+    const auto& channel=w.song.tracks[2];
+    const auto before=channel;
+    CHECK(w.track==2 && !w.slot && r->isVisible());
+    CHECK(w.duplicateAction->isEnabled() && !w.duplicateNotesAction->isEnabled());
+    key(*r,Qt::Key_D,Qt::ControlModifier);
+    CHECK(channel==before && !w.history.canUndo());
+    key(*r,Qt::Key_A,Qt::ControlModifier);
+    CHECK(r->chosenNotes().size()==3);
+    w.tempo->setFocus();
+    key(*w.tempo,Qt::Key_D,Qt::ControlModifier);
+    CHECK(channel==before && !w.history.canUndo());
+    r->setFocus();pump();
+    key(*r,Qt::Key_D,Qt::ControlModifier);
+    CHECK(w.clip().notes.size()==6 && channel.placements[0].length>=16*Step);
+    CHECK(r->chosenNotes().size()==3 && channel.clips[1].notes.empty());
+    for(int i=0;i<3;++i){
+        auto expected=before.clips[0].notes[i];
+        const auto& n=w.clip().notes[3+i];
+        CHECK(expected.id!=n.id && r->chosen(n.id));
+        expected.id=n.id;
+        expected.tick+=8*Step;
+        CHECK(n==expected); // Includes expression and the nested slide.
+    }
+    CHECK(!checkNoteRender(w,2,8*Step));
+    key(*r,Qt::Key_Z,Qt::ControlModifier);
+    CHECK(channel==before && !w.history.canUndo());
+    // A linked source cannot silently lose its repeat, or turn the final
+    // selected note into a partial copy outside the source range.
+    w.edit([&]{w.song.tracks[2].placements[0].length=16*Step;});
+    const auto linked=channel;
+    const auto nextId=w.song.nextId;
+    key(*r,Qt::Key_A,Qt::ControlModifier);
+    key(*r,Qt::Key_D,Qt::ControlModifier);
+    CHECK(channel==linked && w.song.nextId==nextId && w.status->isVisible());
+    key(*r,Qt::Key_Z,Qt::ControlModifier);
+    CHECK(channel==before && !w.history.canUndo());
+    key(w,Qt::Key_F6);CHECK(w.mode==View::Arrange);
+    key(w,Qt::Key_D,Qt::ControlModifier);
+    CHECK(w.slot==1 && w.clip().notes.size()==3);
+    key(w,Qt::Key_Z,Qt::ControlModifier);
+    CHECK(channel==before && !w.history.canUndo());
+    w.newProject();refocus(w);
+    return 0;
+}
+
+// Drives the actual Piano Roll surface and shortcuts. B is occupied; a
+// note-level duplicate must address A and cannot rely on clip duplication.
+int motifSelection(Window& w,const QString& dir){
+    using workflow::pump;
+    auto fixture=Song::blank();
+    CHECK(fixture.activate(0));
+    auto& a=fixture.tracks[0].clips[0].notes;
+    for(auto [cell,key]:{std::pair{2,36},{4,38},{6,42},{6,36},{38,43}})
+        a.push_back({fixture.nextId++,cell*Step,Step,key,91+cell/2});
+    const auto before=a;
+    fixture.tracks[0].clips[1].notes={{fixture.nextId++,0,Step,42,99}};
+    w.load(std::move(fixture));refocus(w);
+    key(w,Qt::Key_F7);
+    auto* r=w.roll;
+    key(*r,Qt::Key_V);
+    CHECK(r->isVisible() && r->tool==Roll::Select);
+    auto cell=[&](int i,int pitch){return r->noteRect({0,i*Step,Step,pitch,96}).center();};
+    const auto left=cell(1,43),right=cell(7,35);
+    const auto changed=[&]{return w.clip().notes!=before;};
+    const auto other=w.song.tracks[0].clips[1];
+    CHECK(!w.duplicateAction->isEnabled() && !w.duplicateNotesAction->isEnabled());
+    key(*r,Qt::Key_D,Qt::ControlModifier);CHECK(!changed() && !w.history.canUndo());
+    const auto empty=r->grab().toImage();
+    sendMouse(r,left,QEvent::MouseButtonPress);
+    sendMouse(r,right,QEvent::MouseMove);pump();
+    CHECK(r->marquee && !changed() && r->grab().toImage()!=empty);
+    CHECK(w.grab().save(dir+"/Select-motif.png"));
+    key(*r,Qt::Key_Escape);
+    sendMouse(r,right,QEvent::MouseButtonRelease);
+    CHECK(!r->marquee && !changed() && r->selected<0);
+    for(bool reverse:{true,false}){
+        drag(r,reverse?right:left,reverse?left:right);
+        CHECK(!changed() && r->chosenNotes().size()==4 && !w.history.canUndo());
+        CHECK(w.duplicateNotesAction->isEnabled());
+    }
+    drag(r,cell(37,44),cell(39,42),Qt::ShiftModifier);
+    CHECK(!changed() && r->chosenNotes().size()==5 && !w.history.canUndo());
+    key(*r,Qt::Key_B);
+    drag(r,left,right,Qt::ControlModifier);
+    CHECK(!changed() && r->chosenNotes().size()==4 && !w.history.canUndo());
+    for(int repeat=1;repeat<=2;++repeat){
+        key(*r,Qt::Key_D,Qt::ControlModifier);
+        CHECK(!w.slot && w.song.tracks[0].clips[1]==other);
+        CHECK(w.clip().notes.size()==before.size()+repeat*4 && r->chosenNotes().size()==4);
+        for(int i=0;i<4;++i){
+            const auto& n=w.clip().notes[before.size()+(repeat-1)*4+i];
+            auto expected=before[i];
+            CHECK(expected.id!=n.id && r->chosen(n.id));
+            expected.tick+=repeat*5*Step;
+            expected.id=n.id;
+            CHECK(n==expected);
+        }
+    }
+    CHECK(w.grab().save(dir+"/Duplicate-motif.png"));
+    key(*r,Qt::Key_Z,Qt::ControlModifier);
+    CHECK(w.clip().notes.size()==before.size()+4);
+    key(*r,Qt::Key_Z,Qt::ControlModifier);
+    CHECK(!changed() && !w.history.canUndo());
+    key(*r,Qt::Key_A,Qt::ControlModifier);
+    CHECK(r->chosenNotes().size()==before.size());
+    key(*r,Qt::Key_Delete);
+    CHECK(w.clip().notes.empty() && w.song.tracks[0].clips[1]==other);
+    key(*r,Qt::Key_Z,Qt::ControlModifier);
+    CHECK(!changed() && !w.history.canUndo());
+    drag(r,cell(2,36),cell(12,36),Qt::ControlModifier);
+    CHECK(w.clip().notes.size()==before.size()+1 && w.clip().notes.back().tick==12*Step);
+    key(*r,Qt::Key_Z,Qt::ControlModifier);CHECK(!changed());
+    drag(r,right,left,Qt::ControlModifier);
+    drag(r,cell(2,36),cell(12,36),Qt::ControlModifier);
+    CHECK(w.clip().notes.size()==before.size()+4 && r->chosenNotes().size()==4);
+    key(*r,Qt::Key_Z,Qt::ControlModifier);CHECK(!changed());
+    drag(r,right,left,Qt::ControlModifier);
+    key(*r,Qt::Key_C,Qt::ControlModifier);w.seek(8*Step);key(*r,Qt::Key_V,Qt::ControlModifier);
+    CHECK(w.clip().notes.size()==before.size()+4 && r->chosenNotes().size()==4);
+    CHECK(w.clip().notes[before.size()].tick==8*Step);
+    key(*r,Qt::Key_Z,Qt::ControlModifier);CHECK(!changed());
+    // Group arrows, pointer drag and cut apply to the motif, not B or
+    // unselected notes. A cancelled gesture must not change the original.
+    drag(r,right,left,Qt::ControlModifier);
+    key(*r,Qt::Key_Right);
+    CHECK(w.clip().notes.size()==before.size() && w.clip().notes.back()==before.back());
+    for(int i=0;i<4;++i)CHECK(w.clip().notes[i].tick==before[i].tick+Step);
+    key(*r,Qt::Key_Z,Qt::ControlModifier);CHECK(!changed());
+    drag(r,right,left,Qt::ControlModifier);
+    sendMouse(r,cell(2,36),QEvent::MouseButtonPress);
+    sendMouse(r,cell(16,36),QEvent::MouseMove);
+    key(*r,Qt::Key_Escape);
+    sendMouse(r,cell(16,36),QEvent::MouseButtonRelease);
+    CHECK(!changed() && !w.history.canUndo() && r->chosenNotes().size()==4);
+    drag(r,cell(2,36),cell(16,37));
+    for(int i=0;i<4;++i)CHECK(w.clip().notes[i].tick==before[i].tick+14*Step &&
+                              w.clip().notes[i].pitch==before[i].pitch+1);
+    CHECK(w.clip().notes.back()==before.back() && w.song.tracks[0].clips[1]==other);
+    key(*r,Qt::Key_Z,Qt::ControlModifier);CHECK(!changed());
+    drag(r,right,left,Qt::ControlModifier);
+    key(*r,Qt::Key_X,Qt::ControlModifier);
+    CHECK(w.clip().notes.size()==1 && w.clip().notes.front()==before.back());
+    key(*r,Qt::Key_Z,Qt::ControlModifier);CHECK(!changed());
+    // A landing collision must reject the entire edit, not just one voice.
+    w.edit([&]{w.clip().notes.push_back({w.song.nextId++,9*Step,Step,38,64});});
+    const auto blocked=w.clip();
+    drag(r,right,left,Qt::ControlModifier);
+    key(*r,Qt::Key_D,Qt::ControlModifier);
+    CHECK(w.clip()==blocked && w.status->isVisible());
+    drag(r,cell(2,36),cell(7,36),Qt::ControlModifier);
+    CHECK(w.clip()==blocked && r->chosenNotes().size()==4 && w.status->isVisible());
+    key(*r,Qt::Key_Z,Qt::ControlModifier);CHECK(!changed() && !w.history.canUndo());
+    // Editing a text field must not select or duplicate notes underneath.
+    tap(r,cell(21,46),Qt::RightButton);
+    r->selectNotes({});
+    w.tempo->setFocus();
+    key(*w.tempo,Qt::Key_A,Qt::ControlModifier);
+    CHECK(r->selected<0 && !changed());
+    w.newProject();refocus(w);
+    return 0;
+}
+int fineGridDrums(Window& w){
+    auto song=Song::blank();
+    CHECK(song.activate(0)&&song.activate(1));
+    w.load(std::move(song));refocus(w);
+    auto* r=w.roll;
+    key(w,Qt::Key_F7);
+    CHECK(r->isVisible());
+    key(*r,Qt::Key_B);
+    auto stepAt=[&](int step,int pitch=42){
+        return r->noteRect({0,step*Step,Step,pitch,96}).center();
+    };
+    auto grid=[&](int index){
+        auto* field=w.gridSnap;
+        tap(field,field->rect().center());
+        auto* list=field->view();
+        if(!list->isVisible())return false;
+        key(*list,Qt::Key_Home);
+        for(int i=0;i<index;++i)key(*list,Qt::Key_Down);
+        key(*list,Qt::Key_Return);
+        r->setFocus();workflow::pump();
+        return !list->isVisible() && field->currentIndex()==index;
+    };
+    CHECK(grid(0) && r->step==1);
+    for(int i=0;i<8;++i){
+        tap(r,stepAt(2*i));
+        CHECK(w.clip().notes.size()==size_t(i+1));
+        const auto& n=w.clip().notes.back();
+        CHECK(n.tick==2*i*Step && n.pitch==42 && n.length==Step);
+    }
+    CHECK(!checkNoteRender(w,8,2*Step));
+    CHECK(grid(1) && r->step==2);
+    tap(r,stepAt(16));CHECK(w.clip().notes.back().length==2*Step);
+    CHECK(grid(0) && r->step==1);
+    const auto tail=r->noteRect(w.clip().notes.back());
+    const auto handle=QPoint(tail.right()-1,tail.center().y());
+    drag(r,handle,handle+QPoint(r->xAt(3*Step)-r->xAt(0),0));
+    CHECK(w.clip().notes.back().length==5*Step);
+    tap(r,stepAt(24));CHECK(w.clip().notes.back().length==5*Step);
+    w.select(1,0);workflow::pump();
+    tap(r,stepAt(0,41));
+    CHECK(w.clip().notes.size()==1 && w.clip().notes.front().length==4*Step);
+    w.newProject();refocus(w);
     return 0;
 }
 int trimmedRepeat(Window& w,const QString& dir){
@@ -360,6 +637,10 @@ int timelineSmoke(const QString& dir){
     auto owner=std::make_unique<Window>(true,tmp.filePath("local.json"),folder);
     auto& w=*owner;auto* a=w.arrange;auto* r=w.roll;
     w.resize(1440,900);w.show();refocus(w);
+    CHECK(!selectionBoundary(w));
+    CHECK(!melodicMotif(w));
+    CHECK(!motifSelection(w,dir));
+    CHECK(!fineGridDrums(w));
     CHECK(!trimmedRepeat(w,dir));
     CHECK(!liveThumbnail(w,dir,1));
     CHECK(!liveThumbnail(w,dir,4));
@@ -494,9 +775,9 @@ int timelineSmoke(const QString& dir){
     CHECK(workflow::legacySource(w,"lead") && navigate(w,129) && openAt(start(129)+PPQ));
     note(0,60);CHECK(w.clip().notes.size()==1);
     // Duplicate a remote clip adjacent to itself, never at the old 5th bar.
-    key(w,Qt::Key_D,Qt::ControlModifier);
+    key(w,Qt::Key_D,Qt::ControlModifier|Qt::ShiftModifier);
     CHECK(w.slot==1 && tr.start(1)==start(133) && tr.end(1)==start(137));
-    auto twice=std::make_unique<Song>(w.song);key(w,Qt::Key_D,Qt::ControlModifier);
+    auto twice=std::make_unique<Song>(w.song);key(w,Qt::Key_D,Qt::ControlModifier|Qt::ShiftModifier);
     CHECK(w.song==*twice && !w.duplicateAction->isEnabled());
     w.undo();CHECK(tr.clips[1].notes.empty() && tr.clips[0].notes.size()==1);
     // A project containing only late material should open on that material.

@@ -16,6 +16,7 @@
 #include <QSpinBox>
 #include <QPushButton>
 #include <optional>
+#include <unordered_set>
 
 namespace ui {
 using namespace ayaori;
@@ -231,7 +232,7 @@ struct Roll:TimelinePane {
     void refreshGuides();
     QString pitchName(int pitch) const;
     bool gesture() const {
-        return hand || drag || seeking || keyScroll || pinch || sourcePreview>0 || keys.pointer;
+        return hand || drag || marquee || seeking || keyScroll || pinch || sourcePreview>0 || keys.pointer;
     }
     enum Tool {Select,Draw,Erase,Glide};
     enum class Action {Move,Draw,Erase,Trim,Velocity,Copy,Slide};
@@ -243,6 +244,10 @@ struct Roll:TimelinePane {
         QPoint press;
         QPoint last=press;
         int pageOnPress=0;
+        // Indices into original/draft stay stable while dragging a motif.
+        struct Companion { size_t from,to; };
+        std::vector<Companion> linked{};
+        int copyOrigin=-1;
 #ifdef AYAORI_HAS_NOTE_SLIDES
         enum SlideOp { Add,Move,Resize } slideOp=Add;
         int slideIndex=-1;
@@ -251,7 +256,27 @@ struct Roll:TimelinePane {
     Tool tool=Draw;
     std::optional<Drag> drag;
     void updateThumbnail() const;
-    std::optional<Note> copied;
+    // The single-note anchor remains compatible with editing an individual
+    // slide. A marquee is only a preview until release, so Escape/focus loss
+    // can restore the old selection without touching history or the song.
+    struct Marquee {
+        QPoint origin,last;
+        bool additive=false;
+        QRect area() const { return QRect(origin,last).normalized(); }
+    };
+    std::optional<Marquee> marquee;
+    std::unordered_set<int> group;
+    std::vector<Note> copied;
+    bool chosen(int id) const {
+        return selected==id || (selected>=0 && group.contains(selected) && group.contains(id));
+    }
+    bool highlighted(const Note&) const;
+    void readySelection();
+    void selectNotes(std::unordered_set<int> ids);
+    void selectAllNotes();
+    void duplicateNotes();
+    void insertNotes(const std::vector<Note>&,int);
+    std::vector<Note> chosenNotes() const;
     bool seeking=false,ghost=true;
     int sourcePreview=-1;
     int sourceAt(QPoint) const;
@@ -384,7 +409,7 @@ struct Window final:QWidget {
     QAction* splitPiano=nullptr;
     QTimer pulse;
     int meterTail=0;
-    QAction *undoAction,*redoAction,*duplicateAction;
+    QAction *undoAction,*redoAction,*duplicateAction,*selectNotesAction,*duplicateNotesAction;
     bool compact=false;
     void applyPreferences(const Preferences&);
     void applyDensity();

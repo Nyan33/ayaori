@@ -12,7 +12,7 @@ pre-filled session instead, choose **File → Open demo**.
    linked pass. One edit changes all linked repeats. See below for the
    pencil controls. Press `F7` to return. Drag the pattern's right edge to
    reveal any trimmed notes, then repeat the source. **Shift+drag** the
-   trimmed edge to repeat only the visible part instead. `Ctrl+D` puts an independent copy of the
+   trimmed edge to repeat only the visible part instead. `Ctrl+D` in Arrangement (`Ctrl+Shift+D` in Piano Roll) puts an independent copy of the
    source after it, only if the other slot is free. Trimming a placement
    does not overwrite its source length.
 3. Drag the arrangement ruler in either direction to select and enable a
@@ -145,3 +145,20 @@ duration. Extremely dense arrangements may exceed the scheduling memory
 budget. Up to 256 automation clips and
 256 points per clip. Loop and clip boundaries snap to sixteenth notes.
 See [Project format](FORMAT.md) for backward compatibility.
+
+
+## Editing a motif in the Piano Roll
+
+- Drag a box from empty space with Select (`V`), in either direction. With
+  Draw (`B`), use `Ctrl`-drag on empty grid instead. Hold `Shift` to add
+  another box. `Esc` abandons the current box; `Ctrl+A` selects this source.
+- `Ctrl+D` repeats the selection immediately after its latest note end.
+  The new notes stay selected for consecutive duplicates. Time offsets,
+  velocities, pans, tuning and slide data follow the motif. A collision, a
+  shortened source or an occupied next phrase blocks the whole operation.
+- Drag a selected note to move the group. `Ctrl`-drag a note to copy
+  instead, or use Copy / Cut / Paste at the playhead. Each completed edit
+  is one Undo step. These commands do not overwrite the other clip slot.
+- A fresh drum lane uses the grid cell as the initial hit length. A manually
+  trimmed or picked length takes precedence; melodic lanes still start at
+  one quarter note.

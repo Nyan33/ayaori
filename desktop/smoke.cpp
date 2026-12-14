@@ -127,7 +127,7 @@ int smoke(const QString& dir) {
     CHECK(w.track==1&&w.slot==0 && !w.duplicateAction->isEnabled());
     for(int i=0;i<4;i++)tap(w.roll,w.roll->noteRect({0,i*16*Step,Step,39+i,96}).center());
     auto four=w.clip();CHECK(four.notes.size()==4 && w.duplicateAction->isEnabled());
-    key(w,Qt::Key_D,Qt::ControlModifier);
+    key(w,Qt::Key_D,Qt::ControlModifier|Qt::ShiftModifier);
     CHECK(w.slot==1 && w.clip().notes.size()==4 && w.clip().id!=four.id);
     for(int i=0;i<4;i++)CHECK(w.clip().notes[i].id!=four.notes[i].id);
     auto ending=w.roll->noteRect(w.clip().notes.back()).center();

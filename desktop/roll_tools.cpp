@@ -89,8 +89,8 @@ void Window::buildTools(QBoxLayout* box){
         return group->keys;
     };
     auto* editKeys=bank("pianoEditBank");
-    selectTool=button(editKeys,G::Select,"Select / move notes\tV",[this]{roll->changeTool(Roll::Select);});
-    pencil=button(editKeys,G::Draw,"Draw and move notes · Right-click to erase\tB",[this]{roll->changeTool(Roll::Draw);});
+    selectTool=button(editKeys,G::Select,"Select / move notes · Drag empty space for a box selection\tV",[this]{roll->changeTool(Roll::Select);});
+    pencil=button(editKeys,G::Draw,"Draw and move notes · Right-click to erase · Ctrl-drag empty space to select\tB",[this]{roll->changeTool(Roll::Draw);});
     rubber=button(editKeys,G::Erase,"Erase notes\tE",[this]{roll->changeTool(Roll::Erase);});
     for(auto button:{selectTool,pencil,rubber})button->setCheckable(true);
 #ifdef AYAORI_HAS_NOTE_SLIDES

@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <QKeyEvent>
 #include <cmath>
+#include <memory>
 
 namespace ui {
 Scale Roll::scale() const {
@@ -205,10 +206,10 @@ void Roll::paintEvent(QPaintEvent*){
     for(auto& n:display.notes){
         auto raw=noteRect(n);
         if(!raw.intersects(g))continue;
-        if(raw.width()<=3){p.fillRect(raw,n.id==selected?amber:color);continue;}
+        if(raw.width()<=3){p.fillRect(raw,highlighted(n)?amber:color);continue;}
         // Clip huge off-page coordinates before passing them to the rasterizer.
         auto r=raw.intersected(g.adjusted(-8,0,8,0)).adjusted(1,1,-1,-1);
-        p.setPen(Qt::NoPen);p.setBrush(n.id==selected && activeSlide<0?amber:color);
+        p.setPen(Qt::NoPen);p.setBrush(highlighted(n) && activeSlide<0?amber:color);
         p.drawRoundedRect(r,2,2);
         if(r.width()>26 && r.height()>=11)
             text(p,r.adjusted(4,0,0,0),pitchName(n.pitch),seam,11,true);
@@ -217,13 +218,20 @@ void Roll::paintEvent(QPaintEvent*){
     #ifdef AYAORI_HAS_NOTE_SLIDES
     paintSlides(p,display);
     #endif
+    if(marquee){
+        const auto bounds=marquee->area().intersected(g);
+        QColor tint=amber;tint.setAlpha(28);
+        p.fillRect(bounds,tint);p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(amber,1,Qt::DashLine));
+        p.drawRect(bounds.adjusted(0,0,-1,-1));
+    }
     p.restore();
     p.save();p.setClipRect(QRect(g.left(),0,g.width(),height()));
     if(velocityLane)for(auto& n:display.notes){
         if(n.tick<page.first || n.tick>=page.end())continue;
         int x=noteRect(n).x()+3;
         int y=height()-5-(velHeight-12)*n.velocity/127;
-        auto c=n.id==selected?amber:color;
+        auto c=highlighted(n)?amber:color;
         p.setPen(c);p.drawLine(x,y,x,height()-2);p.setBrush(c);p.drawEllipse(QPoint(x,y),3,3);
     }
     auto placement=w.song.tracks[w.track].placements[w.slot];
@@ -270,7 +278,8 @@ void Roll::cancel(){
     }
     w.sound.stopAudition();
     updateThumbnail();
-    drag.reset();keyScroll.reset();pinch.reset();finger=false;
+    if(drag && drag->action==Action::Copy)selected=drag->copyOrigin;
+    marquee.reset();drag.reset();keyScroll.reset();pinch.reset();finger=false;
     seeking=false;sourcePreview=-1;unsetCursor();update();
 }
 int Roll::pitchAt(QPoint p) const {
@@ -297,6 +306,7 @@ void Roll::updatePointer(QPoint pos,Qt::KeyboardModifiers modifiers){
     const auto g=gridRect();
     auto shape=Qt::ArrowCursor;
     if(sourcePreview>0)shape=Qt::SizeHorCursor;
+    else if(marquee)shape=Qt::ArrowCursor;
     else if(drag){
         // A selection press is not a drag. Once movement starts, the
         // captured operation takes precedence over every crossed handle.
@@ -346,32 +356,49 @@ void Roll::removeSelected(){
         return;
     }
 #endif
-    if(selected>=0)w.edit([&]{std::erase_if(w.clip().notes,[this](auto n){return n.id==selected;});});
+    if(selected>=0)w.edit([&]{std::erase_if(w.clip().notes,[this](const auto& n){return chosen(n.id);});});
 }
 void Roll::copySelected(bool cut){
     // Slides are part of the parent note, never independent Note Ons.
     if(activeSlide>=0){w.status->setText("Select the held note to copy it with all its slides.");return;}
-    for(auto& n:w.clip().notes)if(n.id==selected){
-        copied=n;if(cut)removeSelected();return;
-    }
+    const auto source=chosenNotes();
+    if(source.empty())return;
+    copied=source;
+    if(cut)removeSelected();
 }
 void Roll::paste(){
-    if(!copied)return;
-    cancel();
-    activeSlide=-1;
-    auto n=*copied;int unit=step*Step;
+    if(copied.empty() || gesture())return;
+    const int unit=step*Step;
     const auto pass=passage();
     const int first=std::max((page.first+unit-1)/unit*unit,pass.first-pass.origin);
-    const auto at=localTime();
-    n.tick=(at>=first && at<page.end())?std::max(first,at/unit*unit):first;
-    Song before=w.song;
-    if(!extendThrough(n.tick+n.length))return;
-    n.id=selected=w.song.nextId++;
-    w.clip().notes.push_back(n);
-    w.commit(before);
+    const int at=localTime();
+    insertNotes(copied,(at>=first && at<page.end())?std::max(first,at/unit*unit):first);
 }
 void Roll::changeSelected(int deltaTick,int deltaPitch){
-    if(drag)return;
+    if(gesture())return;
+    if(group.size()>1 && group.contains(selected) && activeSlide<0){
+        auto next=w.clip();
+        int tail=0,first=MaxSongTicks;
+        for(auto& n:next.notes)if(chosen(n.id)){
+            if(n.tick+deltaTick<0 || n.tick+n.length+deltaTick>MaxSongTicks)return;
+            n.tick+=deltaTick;
+            if(deltaPitch){
+                const int nextPitch=scale().nudge(n.pitch,deltaPitch);
+                if(scale().command(nextPitch)!=scale().command(n.pitch)){
+                    w.status->setText("This move crosses the instrument's command keys.");
+                    return;
+                }
+                n.pitch=nextPitch;
+            }
+            tail=std::max(tail,n.tick+n.length);
+            first=std::min(first,n.tick);
+        }
+        auto before=std::make_unique<Song>(w.song);
+        if(deltaTick && !extendThrough(tail))return;
+        w.clip()=std::move(next);
+        if(w.commit(*before) && deltaTick)revealTime(first);
+        return;
+    }
     for(auto& n:w.clip().notes)if(n.id==selected){
         auto next=n;
 #ifdef AYAORI_HAS_NOTE_SLIDES
@@ -425,7 +452,7 @@ bool Roll::event(QEvent* e){
     const auto kind=e->type();
     if(kind==QEvent::ToolTip){
         auto* help=static_cast<QHelpEvent*>(e);
-        auto hint=drag?QString():hoverText(help->pos());
+        auto hint=drag||marquee?QString():hoverText(help->pos());
         if(hint.isEmpty()){QToolTip::hideText();e->ignore();}
         else QToolTip::showText(help->globalPos(),hint,this);
         return true;
@@ -509,6 +536,7 @@ void Roll::mouseMoveEvent(QMouseEvent* e){
         if(pass.placed())w.seek(std::clamp(pass.origin+local,pass.first,pass.end-1));
         return;
     }
+    if(marquee){marquee->last=pos;update();return;}
     if(!drag)return;
     auto& d=*drag;
     int unit=step*Step;
@@ -537,7 +565,24 @@ void Roll::mouseMoveEvent(QMouseEvent* e){
     switch(d.action){
     case Action::Move:case Action::Copy:{
         auto newPitch=scale().drag(d.anchor.pitch,pitchAt(pos)-pitchAt(d.press));
-        n.tick=std::clamp(d.anchor.tick+dx,0,std::min((page.end()-1)/Step*Step,MaxSongTicks-d.anchor.length));
+        int left=-d.anchor.tick,right=std::min((page.end()-1)/Step*Step,MaxSongTicks-d.anchor.length)-d.anchor.tick;
+        int low=LowestKey-d.anchor.pitch,high=HighestKey-d.anchor.pitch;
+        for(auto member:d.linked){
+            const auto& base=d.original.notes[member.from];
+            left=std::max(left,-base.tick);
+            right=std::min(right,MaxSongTicks-base.tick-base.length);
+            low=std::max(low,LowestKey-base.pitch);
+            high=std::min(high,HighestKey-base.pitch);
+        }
+        dx=std::clamp(dx,left,right);
+        const int dy=std::clamp(newPitch-d.anchor.pitch,low,high);
+        n.tick=d.anchor.tick+dx;
+        newPitch=d.anchor.pitch+dy;
+        for(auto member:d.linked){
+            const auto& base=d.original.notes[member.from];
+            notes[member.to].tick=base.tick+dx;
+            notes[member.to].pitch=base.pitch+dy;
+        }
         if(n.pitch!=newPitch){n.pitch=newPitch;w.preview(n.pitch,n.velocity);}
         break;
     }
@@ -625,15 +670,44 @@ void Roll::mousePressEvent(QMouseEvent* e){
             auto r=noteRect(n);
             action=r.right()-pos.x()<std::min(w.prefs.touch?15:7,r.width()/3)?Action::Trim:Action::Move;
         }
+    }else if(!velocities && !remove && (tool==Select ||
+              (tool==Draw && e->modifiers().testFlag(Qt::ControlModifier)))){
+        marquee=Marquee{pos,pos,e->modifiers().testFlag(Qt::ShiftModifier)};
+        update();return;
     }else if(!velocities && !remove && tool==Draw){
         const int tick=cellAt(pos.x())/step*step*Step;
         const int remembered=lengths[w.track][w.slot];
-        n={w.song.nextId,tick,std::min(remembered?remembered:4*Step,(page.end()+Step-1)/Step*Step-tick),scale().nearest(pitch),velocity};
+        // A drum hit starts at one grid cell. Keep a deliberate trim or
+        // picked length, but an untouched default follows a grid change.
+        const int fallback=drumMap(w.song,w.track)?step*Step:4*Step;
+        n={w.song.nextId,tick,std::min(remembered?remembered:fallback,(page.end()+Step-1)/Step*Step-tick),scale().nearest(pitch),velocity};
         action=Action::Draw;
-    }else{selected=-1;w.sync();return;}
+    }else{selectNotes({});return;}
+    if(action==Action::Copy || action==Action::Draw){
+        const auto count=action==Action::Copy && chosen(notes[i].id) && group.contains(selected)?
+                         int(group.size()):1;
+        if(int(notes.size())+count>MaxNotes || w.song.nextId>1000000000-count){
+            w.status->setText("Not enough room for every selected note.");
+            return;
+        }
+    }
     drag=Drag{action,clip,clip,w.track,w.slot,w.song.nextId,n,pos};
     drag->pageOnPress=page.first;
-    if(action==Action::Draw||action==Action::Copy)drag->draft.notes.push_back(n);
+    auto& d=*drag;
+    if(action==Action::Draw||action==Action::Copy)d.draft.notes.push_back(n);
+    if(action==Action::Copy)d.copyOrigin=selected;
+    if((action==Action::Move || action==Action::Copy) && chosen(notes[i].id)){
+        for(size_t j=0;j<notes.size();++j){
+            if(j==size_t(i) || !chosen(notes[j].id))continue;
+            auto target=j;
+            if(action==Action::Copy){
+                auto clone=notes[j];clone.id=d.nextId+1+int(d.linked.size());
+                target=d.draft.notes.size();
+                d.draft.notes.push_back(std::move(clone));
+            }
+            d.linked.push_back({j,target});
+        }
+    }else if(action!=Action::Copy)group.clear();
     selected=n.id;
     if(action!=Action::Erase&&action!=Action::Velocity)w.preview(n.pitch,n.velocity);
     mouseMoveEvent(e);
@@ -641,6 +715,13 @@ void Roll::mousePressEvent(QMouseEvent* e){
 void Roll::mouseReleaseEvent(QMouseEvent* e){
     if(!rect().contains(e->position().toPoint())){cancel();return;}
     seeking=false;
+    if(marquee){
+        marquee->last=e->position().toPoint();
+        std::unordered_set<int> ids;
+        for(const auto& n:w.clip().notes)if(highlighted(n))ids.insert(n.id);
+        marquee.reset();
+        selectNotes(std::move(ids));return;
+    }
     if(keys.pointer){keySource(keys.pointer,0,PointerKey,0);return;}
     if(keyScroll){
         mouseMoveEvent(e);
@@ -667,23 +748,64 @@ void Roll::mouseReleaseEvent(QMouseEvent* e){
     const bool copy=d.action==Action::Copy;
     int newVelocity=0,newLength=0,required=0;
     for(const auto& n:d.draft.notes)if(n.id==selected){
-        if(copy && n.tick==d.anchor.tick && n.pitch==d.anchor.pitch){w.sync();updatePointer(e->position().toPoint(),e->modifiers());return;}
+        if(copy && n.tick==d.anchor.tick && n.pitch==d.anchor.pitch){selected=d.copyOrigin;w.sync();updatePointer(e->position().toPoint(),e->modifiers());return;}
         if(copy || d.action==Action::Draw || d.anchor.tick!=n.tick || n.length>d.anchor.length)
             required=n.tick+n.length;
         newVelocity=n.velocity;
         if(d.action!=Action::Velocity && d.action!=Action::Slide)newLength=n.length;
         break;
     }
+    // A group transpose must never turn a musical note into a silent
+    // articulation command (or turn a command into an audible attack).
+    if(!d.linked.empty()){
+        const auto key=scale();
+        const auto enteredCommand=[&](int origin,int next){
+            return key.command(origin)!=key.command(next);
+        };
+        bool forbidden=false;
+        for(const auto& n:d.draft.notes)if(n.id==selected)
+            forbidden=enteredCommand(d.anchor.pitch,n.pitch);
+        for(auto member:d.linked)
+            forbidden|=enteredCommand(d.original.notes[member.from].pitch,d.draft.notes[member.to].pitch);
+        if(forbidden){
+            if(copy)selected=d.copyOrigin;
+            w.sync();w.status->setText("This move crosses the instrument's command keys.");
+            updatePointer(e->position().toPoint(),e->modifiers());return;
+        }
+    }
+    if(copy)for(size_t i=d.original.notes.size();i<d.draft.notes.size();++i){
+        const auto& n=d.draft.notes[i];
+        if(std::any_of(d.original.notes.begin(),d.original.notes.end(),[&](const auto& other){
+            return other.pitch==n.pitch && other.tick<n.tick+n.length && n.tick<other.tick+other.length;
+        })){
+            selected=d.copyOrigin;w.sync();
+            w.status->setText("A note of the same pitch occupies the destination. Move it first.");
+            updatePointer(e->position().toPoint(),e->modifiers());return;
+        }
+    }
+    if(required)for(auto member:d.linked){
+        const auto& n=d.draft.notes[member.to];
+        required=std::max(required,n.tick+n.length);
+    }
     const bool unchanged=d.draft==d.original;
     Song before=w.song;
     if(required && !extendThrough(required)){
+        if(copy)selected=d.copyOrigin;
         w.sync();updatePointer(e->position().toPoint(),e->modifiers());return;
     }
-    if(copy||d.action==Action::Draw)++w.song.nextId;
+    if(copy)w.song.nextId+=1+int(d.linked.size());
+    else if(d.action==Action::Draw)++w.song.nextId;
     w.clip()=std::move(d.draft);
     if(w.commit(before)||unchanged){
+        if(copy){
+            std::unordered_set<int> ids;
+            for(int id=d.nextId;id<w.song.nextId;++id)ids.insert(id);
+            selectNotes(std::move(ids));
+        }
         if(newVelocity)velocity=newVelocity;
-        if(newLength)lengths[d.track][d.slot]=newLength;
+        const bool defaultHit=d.action==Action::Draw && drumMap(w.song,d.track) &&
+                              newLength==d.anchor.length;
+        if(newLength && !defaultHit)lengths[d.track][d.slot]=newLength;
     }
     updatePointer(e->position().toPoint(),e->modifiers());
 }
