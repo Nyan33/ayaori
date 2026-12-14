@@ -115,7 +115,7 @@ jobs:
           $process = Start-Process -FilePath "$folder/AyaoriStudio.exe" -ArgumentList '--smoke proof' -WorkingDirectory $PWD -PassThru
           if (!$process.WaitForExit(90000)) { $process.Kill(); throw 'Desktop smoke timeout' }
           if ($process.ExitCode) { throw "Desktop smoke exited $($process.ExitCode)" }
-          foreach ($item in 'night.mid','night.ayaori','patterns.png','preferences.png','mixer.png','mixer-compact.png','export-stems.png','export-midi.png','piano.png','touch-arrange.png','touch-piano.png','touch-small.png') {
+          foreach ($item in 'night.mid','night.ayaori','empty-instrument-picker.png','patterns.png','preferences.png','mixer.png','mixer-compact.png','export-stems.png','export-midi.png','piano.png','touch-arrange.png','touch-piano.png','touch-small.png') {
             if ((Get-Item "$proof/$item").Length -lt 64) { throw "Missing proof: $item" }
           }
       - name: Exercise packaged mixer and save separate FX proof
@@ -148,12 +148,10 @@ jobs:
           if (!$process.WaitForExit(90000)) { $process.Kill(); throw 'Library smoke timeout' }
           Get-Content "$proof/workflow.log","$proof/errors.log"
           if ($process.ExitCode) { throw "Library smoke exited $($process.ExitCode)" }
-          foreach ($item in 'Kinu-Studio.ayaori','Kinu-automation.ayaori','Kinu.png','Kinu-compact.png','Kinu-rack.png','Kinu-automation.png','library-side.png','library-touch.png','library-instruments.png','library-settings.png') {
+          foreach ($item in 'Kinu-Studio.ayaori','Kinu-automation.ayaori','Kinu.png','Kinu-compact.png','Kinu-rack.png','Kinu-automation.png','library-side.png','library-touch.png','library-instruments.png','library-settings.png','library-no-matches-touch.png','picker-instrument.png','picker-effect.png') {
             if ((Get-Item "$proof/$item").Length -lt 64) { throw "Missing library proof: $item" }
           }
           if ((Get-Item "$proof/Kinu-Studio.wav").Length -ne 3072044) { throw 'Incorrect stereo master length' }
-          $examples = New-Item -ItemType Directory -Force "$folder/Examples"
-          Copy-Item "$proof/Kinu-Studio.ayaori" $examples.FullName
       - name: Exercise sampled Kinu, internal FX and a portable preset in the packaged editor
         shell: pwsh
         run: |
@@ -171,7 +169,6 @@ jobs:
             if ((Get-Item "$proof/$item").Length -lt 64) { throw "Missing hybrid proof: $item" }
           }
           if ((Get-Item "$proof/Kinu-Hybrid.wav").Length -ne 3072044) { throw 'Incorrect stereo master length' }
-          Copy-Item "$proof/Nacre.kinu","$proof/Kinu-Hybrid.ayaori" "$folder/Examples"
       - name: Check packaged MIDI routing and capture the playable vocal project
         shell: pwsh
         run: |
@@ -191,8 +188,6 @@ jobs:
           if ((Get-FileHash "$proof/Scale-MIDI.wav").Hash -ne (Get-FileHash "$proof/Scale-Reopened.wav").Hash) {
             throw 'Pitch correction changed on project reload'
           }
-          Copy-Item "$proof/Vocal-Routing.ayaori" "$folder/Examples"
-          Copy-Item "$proof/Auto-Scale.ayaori" "$folder/Examples"
       - name: Check packaged worker, instrument state, keyboard and bounce without SDK paths
         shell: pwsh
         run: |
@@ -211,6 +206,16 @@ jobs:
           if (Get-ChildItem $folder -Recurse -Include '*.vst3','Dexed*') { throw 'Test plug-in must not be shipped' }
       - name: Test the packaged Studio with the pinned Noire Six v1.0.0 instrument and editor
         run: python -I -B .github/scripts/noire_fixture.py
+      - name: Verify the clean Windows distribution
+        shell: pwsh
+        run: |
+          # Keep projects, presets and external packages only in the proof
+          # artifacts below. Legacy rendering support stays in the host.
+          $unexpected = Get-ChildItem -LiteralPath 'AyaoriStudio' -Recurse -Force | Where-Object {
+            $_.Name -match '\.(ayplug|ayplug\.data|vst3|kinu|sf2|ayaori)$' -or
+            ($_.PSIsContainer -and $_.Name -in @('Examples','Presets'))
+          }
+          if ($unexpected) { throw "Example or plug-in in Studio package: $($unexpected.FullName -join ', ')" }
       - name: Keep Kinu media and FX proof separately
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
