@@ -31,6 +31,51 @@ void pump(){
     QApplication::processEvents();
 }
 
+int tempoTest(Window& w,const QString& dir){
+    auto* box=w.tempo;
+    auto* field=box->findChild<QLineEdit*>();
+    CHECK(field && field->isVisible() && !box->isReadOnly());
+    auto doubleClick=[&](QPoint p){
+        auto* target=box->childAt(p);
+        if(!target)target=box;
+        const auto local=target->mapFrom(box,p);
+        tap(target,local);
+        sendMouse(target,local,QEvent::MouseButtonDblClick);
+        sendMouse(target,local,QEvent::MouseButtonRelease);
+        pump();
+    };
+    auto typeBpm=[&](int bpm){
+        for(const auto digit:QString::number(bpm)){
+            const int code=Qt::Key_0+digit.digitValue();
+            QKeyEvent press(QEvent::KeyPress,code,Qt::NoModifier,QString(digit));
+            QKeyEvent release(QEvent::KeyRelease,code,Qt::NoModifier,QString(digit));
+            QApplication::sendEvent(box,&press);
+            QApplication::sendEvent(box,&release);
+        }
+        key(*box,Qt::Key_Return);
+        pump();
+    };
+    const auto at=box->rect().center();
+    const auto advance=field->fontMetrics().horizontalAdvance("BP");
+    for(auto offset:{advance,0,-advance,1-at.x()}){
+        const auto before=w.song.bpm;
+        doubleClick(at+QPoint(offset,0));
+        CHECK(box->hasFocus() && field->selectedText()==QString::number(before));
+        if(offset==advance)CHECK(box->grab().save(dir+"/Tempo-number.png"));
+        const int expected=offset==0?92:136;
+        typeBpm(expected);
+        CHECK(w.song.bpm==expected && box->value()==expected && box->suffix()==" BPM");
+        w.setFocus();key(w,Qt::Key_Z,Qt::ControlModifier);
+        CHECK(w.song.bpm==before && box->value()==before && !w.history.canUndo());
+    }
+    CHECK(w.placeAutomation(Tempo,-1,0,4*PPQ)>0 && box->isReadOnly());
+    const auto fixed=w.song;
+    doubleClick(at+QPoint(advance,0));typeBpm(149);
+    CHECK(box->isReadOnly() && w.song==fixed);
+    w.setFocus();w.newProject();pump();
+    return 0;
+}
+
 int keyGeometryTest(){
     // A wide label must not distort either shoulder, or leave a translucent
     // crack between the three slices at a fractional monitor scale.
@@ -315,6 +360,7 @@ int chromeSmoke(const QString& dir){
     }
     w.resize(desktop);pump();
     CHECK(w.grab().save(dir+"/Startup.png"));
+    CHECK(tempoTest(w,dir)==0);
     CHECK(menuTest(w,dir)==0);
     CHECK(soundRailTest(w,dir)==0);
     auto* mode=w.views[int(View::Mixer)];

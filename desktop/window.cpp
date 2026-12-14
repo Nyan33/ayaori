@@ -12,6 +12,7 @@
 #include <QKeyEvent>
 #include <QInputDialog>
 #include <QLineEdit>
+#include <QMouseEvent>
 #include <QMessageBox>
 #include <QShortcut>
 #include <QSignalBlocker>
@@ -88,6 +89,29 @@ Window::~Window(){
     delete body;
 }
 namespace {
+// QLineEdit normally selects the word under the pointer. The unit is a
+// display suffix, not editable content, so always select just the number.
+class TempoBox final : public QSpinBox {
+public:
+    TempoBox(){lineEdit()->installEventFilter(this);}
+private:
+    bool selectTempo(QMouseEvent* e){
+        if(e->button()!=Qt::LeftButton || isReadOnly())return false;
+        setFocus(Qt::MouseFocusReason);
+        lineEdit()->setSelection(prefix().size(),cleanText().size());
+        e->accept();
+        return true;
+    }
+    bool eventFilter(QObject* object,QEvent* event) override{
+        if(object==lineEdit() && event->type()==QEvent::MouseButtonDblClick &&
+                selectTempo(static_cast<QMouseEvent*>(event)))return true;
+        return QSpinBox::eventFilter(object,event);
+    }
+    void mouseDoubleClickEvent(QMouseEvent* e) override{
+        if(!selectTempo(e))QSpinBox::mouseDoubleClickEvent(e);
+    }
+};
+
 // Keep QMenuBar's real actions, layout, mnemonics, accessibility and popup
 // tracking. Only replace its surface, using the same switches as playback.
 class KeyMenuBar final : public QMenuBar {
@@ -311,7 +335,7 @@ void Window::buildTransport(QBoxLayout* box){
     elapsed=label(d,"00:00.000",dim,13,false,true);elapsed->setMinimumWidth(elapsed->fontMetrics().horizontalAdvance("136:32.000")+2);
     transport->addWidget(display);
     transport->addSpacing(10);
-    tempo=new QSpinBox;tempo->setRange(60,200);tempo->setSuffix(" BPM");
+    tempo=new TempoBox;tempo->setRange(60,200);tempo->setSuffix(" BPM");
     tempo->setFont(type(14,true,true));tempo->setFixedWidth(93);
     tempo->setButtonSymbols(QAbstractSpinBox::NoButtons);tempo->setAlignment(Qt::AlignCenter);
     tempo->setAccessibleName("Tempo");tempo->setToolTip("Song tempo • Right-click for automation");
