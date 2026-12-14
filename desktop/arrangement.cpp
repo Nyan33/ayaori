@@ -16,6 +16,7 @@
 #include <QListView>
 #include <QInputDialog>
 #include <QToolTip>
+#include <QHelpEvent>
 #include <algorithm>
 #include <cmath>
 
@@ -488,9 +489,17 @@ void Arrangement::trackMenu(int t,int first,QPoint screen){
         });
         if(!w.song.tracks[t].clips[s].notes.empty()){
             const QString part=s?" B":" A";
-            menu.addAction("Move"+part+" to bar…",this,[this,t,s]{adjustSpan(t,s,false);})
+            menu.addAction("Move"+part+" to bar…",this,[this,t,s]{adjustSpan(t,s,SpanEdit::Move);})
                 ->setObjectName("movePattern");
-            menu.addAction("Repeat"+part+" through bar…",this,[this,t,s]{adjustSpan(t,s,true);})
+            const auto& p=w.song.tracks[t].placements[s];
+            if(canRepeatVisible(t,s)){
+                menu.addAction("Repeat visible"+part+" ("+periodName(t,s,p.length)+") through bar…",
+                    this,[this,t,s]{adjustSpan(t,s,SpanEdit::RepeatVisible);})
+                    ->setObjectName("repeatVisiblePattern");
+            }
+            const auto verb=p.length<p.source?"Reveal, then repeat":"Repeat";
+            menu.addAction(verb+part+" source ("+periodName(t,s,p.source)+") through bar…",
+                this,[this,t,s]{adjustSpan(t,s,SpanEdit::Extend);})
                 ->setObjectName("repeatPattern");
             menu.addAction("Loop"+part,this,[this,t,s]{
                 const auto& tr=w.song.tracks[t];
@@ -706,9 +715,12 @@ void Arrangement::updateDraft(QPoint pos,Qt::KeyboardModifiers mods){
         const int start=d.original.start(d.slot);
         if(d.resize){
             d.draft.length=std::clamp(tick-start,Step,MaxSongTicks-start);
-            // The editor trims what plays, not the underlying loop. A
-            // subsequent extension must reveal the same notes, not repeat
-            // a newly shortened source.
+            // A plain drag reveals hidden notes before repeating. Shift
+            // sets the existing loop marker to the pre-drag right edge;
+            // it never truncates the notes or copies them into new slots.
+            if(mods.testFlag(Qt::ShiftModifier) && d.draft.length>d.original.length &&
+               canRepeatVisible(d.track,d.slot))
+                d.draft.source=d.original.length;
         }else{
             int delta=std::clamp(tick-d.anchor,-start,MaxSongTicks-start-d.original.length);
             if(delta)d.draft.first=start+delta;
@@ -727,6 +739,24 @@ bool Arrangement::event(QEvent* e){
     const bool captured=range || curve || block;
     if(panEvent(e,captured || dropRow>=0))return true;
     if(hand)return QWidget::event(e);
+    if(kind==QEvent::ToolTip && !captured){
+        auto* help=static_cast<QHelpEvent*>(e);
+        const auto pos=help->pos();
+        const int row=rowAt(pos.y());
+        if(row>=0 && !rows[row].target && pos.x()>=left()){
+            const int track=rows[row].track,slot=slotAt(track,pos.x());
+            if(slot>=0 && canRepeatVisible(track,slot) &&
+                    !w.song.tracks[track].clips[slot].notes.empty() &&
+                    cell(track,slot).right()-pos.x()<grip(w)){
+                const auto& p=w.song.tracks[track].placements[slot];
+                QToolTip::showText(help->globalPos(),
+                    "Drag to reveal source ("+periodName(track,slot,p.source)+
+                    ")\nShift+drag to repeat visible part ("+periodName(track,slot,p.length)+")",this,
+                    cell(track,slot).intersected(QRect(pos.x()-grip(w),pos.y()-grip(w),2*grip(w),2*grip(w))));
+                return true;
+            }
+        }
+    }
     if(kind==QEvent::FocusOut || kind==QEvent::WindowDeactivate || kind==QEvent::Hide ||
             kind==QEvent::TouchCancel || kind==QEvent::UngrabMouse){
         if(captured)cancel();

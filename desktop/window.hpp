@@ -115,7 +115,10 @@ struct Arrangement:TimelinePane {
     void goToBar();
     int slotAt(int track,int x) const;
     bool placeAt(int track,int slot,Placement placement);
-    void adjustSpan(int track,int slot,bool repeat);
+    enum class SpanEdit { Move, Extend, RepeatVisible };
+    void adjustSpan(int track,int slot,SpanEdit edit);
+    bool canRepeatVisible(int track,int slot) const;
+    QString periodName(int track,int slot,int ticks) const;
     int tickAt(int x,int unit=Step) const;
     int xAt(int tick) const;
     int rowAt(int y) const;

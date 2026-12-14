@@ -10,7 +10,8 @@ pre-filled session instead, choose **File → Open demo**.
    piano roll. The header shows the track, bars and, where applicable, the
    linked pass. One edit changes all linked repeats. See below for the
    pencil controls. Press `F7` to return. Drag the pattern's right edge to
-   repeat its source. `Ctrl+D` puts an independent copy of the
+   reveal any trimmed notes, then repeat the source. **Shift+drag** the
+   trimmed edge to repeat only the visible part instead. `Ctrl+D` puts an independent copy of the
    source after it, only if the other slot is free. Trimming a placement
    does not overwrite its source length.
 3. Drag the arrangement ruler in either direction to select and enable a
@@ -39,8 +40,15 @@ opt into following the last clip. Save a copy before opening in a new build.
 - Drag a pattern's body to move it. Its right edge changes its arranged
   length, repeating the source rather than stretching the notes. Drag
   near either side of the viewport to continue across its edge. Escape
-  cancels. Right-click a filled pattern for **Move … to bar**, **Repeat …
-  through bar** (inclusive), or **Loop**. Edits are undoable.
+  cancels. Right-click a filled pattern to move, extend or loop it.
+  The repeat commands show the period and ask for an inclusive end bar.
+- For a one-bar beat in a four-bar source, trim the right edge to bar 2.
+  Dragging back to bar 5 reveals the other three bars, even if silent.
+  **Shift+drag** to bar 5 or choose **Repeat visible A (1 bar) through
+  bar…** and enter **4** to play four linked passes instead. This changes
+  the piano-roll repeat marker, not the notes. Undo or move the marker
+  back on the piano ruler to restore the full source. The visible command
+  requires a right-trimmed source with no part hidden behind another clip.
 - For example: create A, repeat through bar 32, jump to 129 and double-click
   empty space on that track to start B. Add notes. A stays where it was.
   A and B have independent locations, but editing a linked pass changes

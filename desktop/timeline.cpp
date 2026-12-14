@@ -228,7 +228,30 @@ bool Arrangement::placeAt(int track,int slot,Placement placement){
     if(tr.start(slot)>=page.end() || tr.end(slot)<=page.first)ensureTime(tr.start(slot));
     return true;
 }
-void Arrangement::adjustSpan(int track,int slot,bool repeat){
+bool Arrangement::canRepeatVisible(int track,int slot) const{
+    const auto& tr=w.song.tracks[track];
+    const auto& p=tr.placements[slot];
+    // A masked B has a nonzero phase. Do not promise to loop a prefix
+    // different from what is visible, or rephase legacy arrangements.
+    return p.length<p.source && tr.visibleStart(slot)==tr.start(slot);
+}
+QString Arrangement::periodName(int track,int slot,int ticks) const{
+    const auto& meter=w.song.meter;
+    const int first=w.song.tracks[track].start(slot);
+    const auto pos=meter.position(first);
+    const int size=meter.at(first).barTicks();
+    if(pos.beat==1 && !pos.part && ticks%size==0 &&
+       std::none_of(meter.points.begin(),meter.points.end(),[&](const auto& point){
+           return point.tick>first && point.tick<first+ticks;
+       })){
+        return ticks==size?"1 bar":QString("%1 bars").arg(ticks/size);
+    }
+    return QString("%1/16").arg(ticks/Step);
+}
+void Arrangement::adjustSpan(int track,int slot,SpanEdit edit){
+    const bool repeat=edit!=SpanEdit::Move;
+    const bool visible=edit==SpanEdit::RepeatVisible;
+    if(visible && !canRepeatVisible(track,slot))return;
     const auto& meter=w.song.meter;
     const auto& tr=w.song.tracks[track];
     auto p=tr.placements[slot];
@@ -237,12 +260,16 @@ void Arrangement::adjustSpan(int track,int slot,bool repeat){
     const int last=meter.position(repeat?MaxSongTicks-1:MaxSongTicks-p.length).bar;
     bool ok=false;
     const QString name=w.trackTitle(track)+(slot?" B":" A");
+    const QString label=repeat?
+        (visible?"Repeat visible part: ":"Source period: ")+periodName(track,slot,visible?p.length:p.source)+
+            "\nThrough bar (inclusive)":QString("Start at bar");
     const auto bar=QInputDialog::getInt(&w,(repeat?"Repeat ":"Move ")+name,
-        repeat?"Through bar (inclusive)":"Start at bar",current,repeat?current:1,last,1,&ok);
+        label,current,repeat?current:1,last,1,&ok);
     if(!ok || p!=tr.placements[slot])return;
     if(repeat){
         const int to=bar==last?MaxSongTicks:meter.tick({bar+1,1,0});
-        if(to<end)return;
+        if(to<=end)return;
+        if(visible)p.source=p.length;
         p.length=to-first;
     }else{
         const int at=meter.tick({bar,1,0});

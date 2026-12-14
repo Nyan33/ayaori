@@ -115,6 +115,102 @@ int compareLoop(const Song& song,const QString& file,int rate){
         rate,frames,frames%512,(512-frames%512)%512,peak);
     return 0;
 }
+int trimmedRepeat(Window& w,const QString& dir){
+    // Load the historical drum voice directly: it need not be offered as
+    // a new-project instrument. Perform the edits with real widget events.
+    auto song=Song::blank(136);
+    song.minimumTicks=0;
+    CHECK(song.activate(0));
+    w.load(std::move(song));refocus(w);
+    auto* a=w.arrange;
+    auto* r=w.roll;
+    const auto at=[&](int t){return QPoint(a->xAt(t),a->cell(0,0).center().y());};
+    const auto edge=[&]{return QPoint(a->cell(0,0).right()-1,a->cell(0,0).center().y());};
+    sendMouse(a,at(PPQ),QEvent::MouseButtonDblClick);workflow::pump();
+    CHECK(r->isVisible());
+    tap(r,r->noteRect({0,0,Step,36,0}).center());
+    tap(r,r->noteRect({0,2*PPQ,Step,38,0}).center());
+    key(w,Qt::Key_F7);
+    CHECK(w.clip().notes.size()==2);
+    const auto original=w.clip();
+    const auto& p=w.song.tracks[0].placements[0];
+    drag(a,edge(),at(measure));
+    CHECK(p.length==measure && p.source==ClipTicks);
+    const auto cut=p;
+    drag(a,edge(),at(2*measure));
+    CHECK(p.length==2*measure && p.source==ClipTicks);
+    drag(a,edge(),at(5*measure));
+    CHECK(p.length==5*measure && p.source==ClipTicks);
+    int attacks=0;
+    forEachPlacedNote(w.song,0,[&](const Note&,int,int){++attacks;});
+    CHECK(attacks==4);
+    w.undo();w.undo();CHECK(p==cut);
+    CHECK(adjust(w,at(PPQ),"repeatPattern",4));
+    CHECK(p.length==ClipTicks && p.source==ClipTicks);
+    w.undo();CHECK(p==cut);
+    sendMouse(a,edge(),QEvent::MouseButtonPress);
+    QMouseEvent move(QEvent::MouseMove,at(ClipTicks),a->mapToGlobal(at(ClipTicks)),
+                     Qt::NoButton,Qt::LeftButton,Qt::ShiftModifier);
+    QApplication::sendEvent(a,&move);
+    CHECK(a->block && a->block->draft.source==measure && p==cut);
+    key(*a,Qt::Key_Escape);
+    sendMouse(a,at(ClipTicks),QEvent::MouseButtonRelease);
+    CHECK(!a->block && p==cut);
+    drag(a,edge(),at(ClipTicks),Qt::ShiftModifier);
+    CHECK(p.source==measure && p.length==ClipTicks && w.clip()==original);
+    const auto repeated=p;
+    w.undo();CHECK(p==cut);
+    w.undo(true);CHECK(p==repeated);
+    w.undo();CHECK(adjust(w,at(PPQ),"repeatVisiblePattern",4));
+    CHECK(p==repeated && w.clip()==original);
+    const auto path=dir+"/Repeat.ayaori";
+    CHECK(w.saveAs(path));
+    w.newProject();w.openFile(path);refocus(w);
+    CHECK(p==repeated && w.clip()==original && w.song.bpm==136);
+    CHECK(w.grab().save(dir+"/Repeat.png"));
+    ExportSpec spec;spec.encoding=Encoding::Pcm16;
+    const auto output=pathOf(dir+"/Repeat.wav");
+    exportSong(w.song,output,spec);
+    const auto wav=readWav(output);
+    CHECK(wav && wav->rate==Rate && wav->channels==2 && wav->frames()==w.clock.frame(ClipTicks));
+    auto live=std::make_unique<Sound>(true);
+    live->publish(compile(w.song));live->loop(false);CHECK(live->start());
+    std::array<int,4> peaks{};
+    std::array<float,2*257> played{};
+    for(int pos=0,bar=0;pos<wav->frames();pos+=257){
+        const int count=std::min(257,int(wav->frames())-pos);
+        live->pull(played.data(),count);
+        for(int i=0;i<count;++i){
+            if(pos+i>=w.clock.frame((bar+1)*measure))++bar;
+            for(int c=0;c<2;++c){
+                const int sample=wav->pcm[(pos+i)*2+c];
+                CHECK(std::abs(sample-quantize(played[i*2+c]))<=1);
+                peaks[bar]=std::max(peaks[bar],std::abs(sample));
+            }
+        }
+    }
+    for(int peak:peaks)CHECK(peak>256);
+    std::printf("Trimmed repeat, 136 BPM, 48 kHz, block 257, WAV peaks: %d %d %d %d\n",
+                peaks[0],peaks[1],peaks[2],peaks[3]);
+    // Hidden material survives the marker change. Restore it on the ruler.
+    w.edit([&]{
+        w.song.tracks[0].placements[0].source=ClipTicks;
+        w.clip().notes.push_back({w.song.nextId++,2*measure,PPQ,36,96});
+    });
+    const auto withHidden=w.clip();
+    drag(a,edge(),at(measure));
+    drag(a,edge(),at(ClipTicks));
+    CHECK(w.clip()==withHidden && p.source==ClipTicks);
+    drag(a,edge(),at(measure));
+    drag(a,edge(),at(ClipTicks),Qt::ShiftModifier);
+    CHECK(w.clip()==withHidden && p.source==measure);
+    sendMouse(a,at(PPQ),QEvent::MouseButtonDblClick);workflow::pump();
+    sendMouse(r,{r->gridRect().right()-3,9},QEvent::MouseButtonDblClick);
+    tap(r,{r->gridRect().right(),9},Qt::RightButton);
+    CHECK(p.source==ClipTicks && w.clip()==withHidden);
+    w.newProject();refocus(w);
+    return 0;
+}
 } // namespace
 int timelineSmoke(const QString& dir){
     using namespace workflow;
@@ -124,6 +220,7 @@ int timelineSmoke(const QString& dir){
     auto owner=std::make_unique<Window>(true,tmp.filePath("local.json"),folder);
     auto& w=*owner;auto* a=w.arrange;auto* r=w.roll;
     w.resize(1440,900);w.show();refocus(w);
+    CHECK(!trimmedRepeat(w,dir));
     CHECK(w.song.trackCount()==0 && a->isVisible() && a->horizontal->isVisible());
     CHECK(w.song.minimumTicks==0 && w.song.bpm==120);
     const auto row=[&]{return a->band(a->rowFor(0)).center().y();};
