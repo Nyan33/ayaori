@@ -315,7 +315,34 @@ int liveThumbnail(Window& w,const QString& dir,int passes){
         auto touch=initial;touch.touch=true;
         w.applyPreferences(touch);w.resize(820,512);pump();
         CHECK(a->isVisible() && r->isVisible() && a->bottom()-a->head()>=a->lineHeight());
+        // A bank can fit its parent while its child keys overlap. Check
+        // controls themselves, immediately after changing density and once
+        // nested layout requests have settled, not just the outer shell.
+        auto accessible=[&](QWidget* bar){
+            for(auto* child:bar->findChildren<QWidget*>()){
+                if(!child->isVisible() || (!dynamic_cast<Button*>(child) &&
+                                          !qobject_cast<QComboBox*>(child)))continue;
+                const auto bounds=QRect(child->mapTo(bar,QPoint()),child->size());
+                if(!bar->rect().contains(bounds) || !child->parentWidget()->rect().contains(child->geometry())
+                        || bar->childAt(bounds.center())!=child){
+                    std::fprintf(stderr,"Bad hitbox: %s (%s) at %d,%d %dx%d in %s %dx%d on rail %dx%d\n",
+                        qPrintable(child->objectName()),qPrintable(child->accessibleName()),
+                        bounds.x(),bounds.y(),bounds.width(),bounds.height(),
+                        qPrintable(child->parentWidget()->objectName()),
+                        child->parentWidget()->width(),child->parentWidget()->height(),
+                        bar->width(),bar->height());
+                    return false;
+                }
+            }
+            return true;
+        };
+        auto checkBanks=[&]{return accessible(w.transport->parentWidget()) && accessible(w.tools->parentWidget());};
+        const bool firstFrame=checkBanks();
+        if(!firstFrame)w.grab().save(dir+"/Touch-first.png");
+        for(int i=0;i<5;++i)pump();
+        CHECK(checkBanks());
         CHECK(w.grab().save(dir+"/Erase-touch-820.png"));
+        CHECK(firstFrame);
         w.applyPreferences(initial);w.resize(1440,900);pump();
     }
     split();CHECK(!choice->isChecked() && r->isVisible() && !a->isVisible());

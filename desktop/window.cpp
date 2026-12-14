@@ -400,6 +400,25 @@ void Window::applyDensity(){
     roll->rows=rows;
     roll->setAttribute(Qt::WA_AcceptTouchEvents,touch);
     arrangeTransport();changeView(mode);
+    // Qt normally propagates size requests through nested layouts over
+    // several posted events. Invalidate from the key banks outwards now:
+    // otherwise a resize in the same frame can leave 44px touch targets
+    // overlapping in their old 32px rack until the next event cycle.
+    for(auto* rail:{transport,tools}){
+        for(auto* widget:rail->parentWidget()->findChildren<QWidget*>())
+            if(auto* bank=dynamic_cast<KeyBank*>(widget)){
+                bank->setFixedHeight(touch?44:32);
+                bank->keys->invalidate();bank->keys->activate();
+                bank->updateGeometry();
+            }
+        for(auto* widget:rail->parentWidget()->findChildren<QWidget*>(QString(),Qt::FindDirectChildrenOnly))
+            if(auto* layout=widget->layout()){
+                layout->invalidate();layout->activate();
+                widget->updateGeometry();
+            }
+        rail->invalidate();
+        rail->activate();
+    }
 }
 void Window::resizeEvent(QResizeEvent*) {arrangeTransport();if(status && status->isVisible())status->place();}
 void Window::arrangeTransport(){
@@ -413,6 +432,14 @@ void Window::arrangeTransport(){
     touchMenu->setVisible(folded);menus->setVisible(!folded);
     compact=folded || width()<minimum+std::max(elapsed->sizeHint().width(),elapsed->minimumWidth())+16;
     elapsed->setVisible(!compact);
+    // When the menu is folded, let the banks on the right reserve their
+    // actual hit area even before the next nested layout request arrives.
+    auto* right=transport->itemAt(transport->count()-1)->widget();
+    right->setMinimumWidth(rightWidth);
+    auto* display=time->parentWidget();
+    display->layout()->invalidate();display->layout()->activate();
+    display->updateGeometry();
+    transport->activate();
 }
 void Window::toggleBrowser(){
     auto& show=browserOpen[int(mode)];show=!show;
