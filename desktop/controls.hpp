@@ -25,7 +25,7 @@ inline auto trackColor=[]{
 enum class G { Undo,Redo,Home,Stop,Play,Pause,Loop,Browser,Arrange,Piano,Automation,Mixer,
     Folder,Up,Back,Forward,Search,Clear,Phones,Sound,Add,Minus,Copy,Select,Draw,Erase,Grid,Ghost,
     Maximize,Collapse,More,Settings,Flag,Export,Save,Star,Glide,Spectrum,Keyboard,Magnet,
-    PitchSnap,Return,Rescan,Metronome,Follow,Count };
+    PitchSnap,Return,Rescan,Metronome,Follow,Capture,Count };
 QFont type(int pixels, bool bold=false, bool mono=false);
 void style();
 enum class Theme;

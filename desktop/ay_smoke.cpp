@@ -4,6 +4,9 @@
 // build and a disposable copy in a dedicated per-run directory.
 #include "ay_host.hpp"
 #include "window.hpp"
+#include "selector.hpp"
+#include <QMenu>
+#include <QContextMenuEvent>
 #include "library.hpp"
 #include "smoke_input.hpp"
 #include <QCheckBox>
@@ -161,6 +164,64 @@ int aySmoke(const QStringList& args)try{
     verify(generic->grab().save(out.filePath("parameters.png")));
     auto* value=generic->findChild<QDoubleSpinBox*>();verify(value && value->isEnabled());
     auto initial=w.song.tracks[0].ay;
+    if(package.id=="org.ayaori.probe"){
+        auto* arm=generic->findChild<QAbstractButton*>("captureArm");
+        auto* choose=generic->findChild<QAbstractButton*>("captureList");
+        auto* gate=generic->findChild<QComboBox*>("ayParam7002");
+        auto* local=generic->findChild<QDoubleSpinBox*>("ayParam7003");
+        verify(arm && choose && gate && local && !arm->isChecked());
+        auto key=[](uint32_t id){return ControlKey::make(0,DeviceKind::AyInstrument,id);};
+        const auto level=controlTarget(key(7001));
+        const auto switchGate=controlTarget(key(7002),true);
+        const auto pristine=std::make_unique<Song>(w.song);
+        button(arm);pump();verify(arm->isChecked());
+        value->editingFinished();pump();
+        verify(arm->isChecked() && *pristine==w.song);
+        verify(generic->grab().save(out.filePath("capture.png")));
+        QKeyEvent esc(QEvent::KeyPress,Qt::Key_Escape,Qt::NoModifier);
+        QApplication::sendEvent(generic,&esc);pump();
+        verify(!arm->isChecked() && generic->isVisible());
+        button(arm);
+        local->setFocus();ui::key(*local,Qt::Key_Up);ready(w);
+        verify(arm->isChecked() && !w.song.find(controlTarget(key(7003))));
+        auto* hint=generic->findChild<QLabel*>("captureHint");
+        verify(hint && hint->isVisible() && hint->text().startsWith("Not automatable"));
+        verify(generic->grab().save(out.filePath("unsupported-control.png")));
+        w.undo();ready(w);verify(w.song==*pristine);
+        gate->setFocus();ui::key(*gate,Qt::Key_Up);ready(w);
+        verify(!arm->isChecked() && w.song.find(switchGate) && !w.song.find(level));
+        verify(w.song.find(switchGate)->keys.front().value==0 && w.song.tracks[0].ay==initial);
+        w.undo();ready(w);verify(w.song==*pristine);
+        button(arm);value->setValue(.75);value->editingFinished();pump();ready(w);
+        verify(!arm->isChecked() && w.song.find(level) && w.song.find(level)->keys[0].value==750000000);
+        verify(w.song.tracks[0].ay==initial);
+        w.undo();ready(w);verify(w.song==*pristine);
+        button(choose);pump();
+        auto* candidates=qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        verify(candidates && candidates->objectName()=="automationCandidates" && candidates->actions().size()==2);
+        auto* selected=candidates->actions().front();
+        verify(selected->data().toUInt()==7001);
+        candidates->close();selected->trigger();pump();ready(w);
+        verify(w.song.find(level) && w.song.find(level)->keys[0].value==250000000);
+        w.undo();ready(w);verify(w.song==*pristine);
+        // The text field, rather than the spin box itself, receives a
+        // physical right-click in the centre of the numeric readout.
+        auto* readout=value->findChild<QLineEdit*>();verify(readout && readout->isVisible());
+        const auto pos=readout->rect().center();
+        QContextMenuEvent context(QContextMenuEvent::Mouse,pos,readout->mapToGlobal(pos));
+        QApplication::sendEvent(readout,&context);pump();
+        auto* byControl=qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        verify(byControl && byControl->objectName()=="parameterMenu" && byControl->actions().size()==1);
+        auto* create=byControl->actions().front();
+        verify(create->text()=="Create automation clip");
+        create->trigger();byControl->close();pump();ready(w);
+        verify(w.song.find(level) && w.song.find(level)->keys[0].value==250000000);
+        w.undo();ready(w);verify(w.song==*pristine);
+        button(arm);value->setValue(.5);value->editingFinished();
+        generic->close();pump();verify(w.song==*pristine && !arm->isChecked());
+        w.ay->open(0);pump();
+        std::puts("AYPLUG capture: one-shot, Esc, no-op, unsupported, stepped change, menu and close.");
+    }
     value->setValue(value->value()+value->singleStep()<=value->maximum()?
                     value->value()+value->singleStep():value->value()-value->singleStep());
     value->editingFinished();ready(w);verify(w.song.tracks[0].ay!=initial);
@@ -218,6 +279,25 @@ int aySmoke(const QStringList& args)try{
     r.changeTool(Roll::Draw);ready(w);
     verify(w.grab().save(out.filePath("slide.png")));
     w.changeView(View::Arrange);pump();
+    if(package.id=="org.ayaori.probe"){
+        // Change the actual instrument halfway through the sustained note,
+        // not at note-on. Save this scene for reopen, hash and export below.
+        auto untreated=play(w,Rate);
+        w.ay->open(0);pump();
+        auto* panel=w.findChild<QDialog*>("ayParameters");
+        verify(panel && panel->isVisible());
+        button(panel->findChild<QAbstractButton*>("captureArm"));
+        auto* gate=panel->findChild<QComboBox*>("ayParam7002");verify(gate);
+        key(*gate,Qt::Key_Up);pump();ready(w);
+        const auto target=controlTarget(ControlKey::make(0,DeviceKind::AyInstrument,7002),true);
+        verify(w.song.find(target) && w.song.find(target)->first==PPQ && w.song.find(target)->keys.front().hold);
+        auto gated=play(w,Rate);
+        verify(std::equal(gated.begin(),gated.begin()+Rate,untreated.begin()));
+        verify(std::any_of(untreated.begin()+Rate,untreated.end(),[](float v){return std::abs(v)>.001f;}));
+        verify(std::none_of(gated.begin()+Rate,gated.end(),[](float v){return std::abs(v)>.001f;}));
+        panel->close();pump();
+        std::puts("AYPLUG Gate captured from Studio: first 24,000 frames unchanged, next 24,000 silent.");
+    }
     auto song=std::make_unique<Song>(w.song);auto text=encode(*song);
     const auto path=root.filePath("test.ayaori");
     verify(w.saveAs(path));
@@ -332,16 +412,95 @@ int aySmoke(const QStringList& args)try{
         QPointer<QWidget> second=QApplication::activeWindow();
         verify(first && first->isVisible() && second && second->isVisible() &&
                first!=second && second!=&w && w.ay->ready(1));
+        QString dualProject;
+        std::vector<float> dualMix;
         if(!knobName.isEmpty()){
-            auto* control=second->findChild<QSlider*>(knobName);verify(control);
+            // Play a different pitch in the second copy. A test with
+            // an empty second track cannot prove which instance moved.
+            w.edit([&]{w.song.tracks[1].clips[0].notes.push_back({w.song.nextId++,0,4*PPQ,52,98});});
+            ready(w);verify(w.ay->ready(1));
+            auto* control=second->findChild<QSlider*>(knobName);verify(control && control->isVisible());
+            auto* firstKnob=first->findChild<QSlider*>(knobName);verify(firstKnob && firstKnob->isVisible());
             auto original=w.song.tracks[1].ay;
-            key(*control,Qt::Key_Up);ready(w);
-            verify(w.song.tracks[0].ay==identity && w.song.tracks[1].ay!=original);
-            w.undo(false);ready(w);verify(w.song.tracks[1].ay==original);
+            QDialog* tools=nullptr;
+            for(auto* candidate:w.findChildren<QDialog*>("ayAutomation"))
+                if(candidate->property("ayTrack").toInt()==1 && candidate->isVisible())tools=candidate;
+            verify(tools);
+            auto* arm=tools->findChild<QAbstractButton*>("captureArm");
+            button(arm);pump();verify(arm->isChecked());
+            verify(tools->grab().save(out.filePath("capture-companion.png")));
+            const auto prior=std::make_unique<Song>(w.song);
+            key(*firstKnob,Qt::Key_Up);ready(w);
+            verify(w.song.tracks[0].ay!=identity && w.song.tracks[1].ay==original);
+            verify(arm->isChecked() && w.song.automation==prior->automation);
+            w.undo(false);ready(w);verify(w.song==*prior);
+            const auto beforePlay=play(w,Rate);
+            auto parameterName=knobName;
+            const auto page=qEnvironmentVariable("AYAORI_QA_EDITOR_PAGE");
+            if(!page.isEmpty()){
+                // A page switch is not an edit. A reported toggle from the
+                // newly visible page must instead produce a stepped lane.
+                button(second->findChild<QAbstractButton*>(page));pump();
+                verify(arm->isChecked() && w.song==*prior);
+                auto* list=tools->findChild<QAbstractButton*>("captureList");
+                verify(list && list->isVisible() && list->isEnabled());
+                auto name=qEnvironmentVariable("AYAORI_QA_EDITOR_SWITCH");
+                verify(name.startsWith("param"));
+                button(second->findChild<QAbstractButton*>(name));pump();ready(w);
+                verify(!arm->isChecked() && w.ay->ready(1) && w.song.tracks==prior->tracks);
+                verify(w.song.automation.size()==prior->automation.size()+1);
+                const auto& captured=w.song.automation.back();
+                verify(captured.target.key.bus()==1 && captured.target.key.parameter==name.mid(5).toUInt());
+                verify(captured.info.steps==1 && captured.keys[0].hold);
+                const auto toggled=play(w,Rate);
+                verify(std::equal(toggled.begin(),toggled.begin()+Rate,beforePlay.begin()));
+                verify(!std::equal(toggled.begin()+Rate,toggled.end(),beforePlay.begin()+Rate));
+                w.undo(false);ready(w);verify(w.song==*prior && play(w,Rate)==beforePlay);
+                button(arm);pump();
+                parameterName=qEnvironmentVariable("AYAORI_QA_EDITOR_MIX");
+                verify(parameterName.startsWith("param"));
+                control=second->findChild<QSlider*>(parameterName);
+                verify(control && control->isVisible() && control->isEnabled());
+                verify(second->grab().save(out.filePath("capture-mix.png")));
+                std::puts("ABI 2.1: page switch ignored, toggle changed only the selected interval, Undo restored playback.");
+            }
+            const auto stems=w.ay->snapshot(w.song);
+            verify(stems[0] && stems[1] && arm->isChecked());
+            // Exercise the companion's actual pointer path: multiple SETs
+            // in one drag must still produce a single undoable clip.
+            const auto center=control->rect().center();
+            drag(control,center,center-QPoint(0,12));pump();ready(w);
+            verify(w.ay->ready(1) && !arm->isChecked() && w.song.tracks[0].ay==identity && w.song.tracks[1].ay==original);
+            verify(w.song.automation.size()==prior->automation.size()+1);
+            const auto& clip=w.song.automation.back();
+            verify(clip.target.key.bus()==1 && clip.target.key.device==DeviceKind::AyInstrument);
+            if(parameterName.startsWith("param"))verify(clip.target.key.parameter==parameterName.mid(5).toUInt());
+            verify(clip.first==PPQ && clip.end==3*PPQ && clip.lane==1);
+            verify(w.grab().save(out.filePath("capture-lane.png")));
+            const auto after=w.ay->snapshot(w.song);
+            verify(after[0]==stems[0] && after[1]!=stems[1]);
+            dualMix=play(w,Rate);
+            verify(std::equal(dualMix.begin(),dualMix.begin()+Rate,beforePlay.begin()));
+            verify(!std::equal(dualMix.begin()+Rate,dualMix.end(),beforePlay.begin()+Rate));
+            dualProject=root.filePath("dual.ayaori");
+            verify(w.saveAs(dualProject));
+            w.undo(false);ready(w);verify(w.song==*prior && play(w,Rate)==beforePlay);
+            w.undo(false);ready(w);verify(w.song.tracks[1].clips[0].notes.empty());
         }
         w.undo(false);ready(w);
         verify(!w.song.tracks[1].active && !second && first && first->isVisible());
         first->close();
+        if(!dualProject.isEmpty()){
+            w.load(*empty);w.openFile(dualProject);ready(w);verify(w.ay->ready(1));
+            verify(w.song.automation.back().target.key.bus()==1 && play(w,Rate)==dualMix);
+            ExportSpec opts;opts.encoding=Encoding::Pcm16;opts.end=2*PPQ;
+            const auto target=pathOf(out.filePath("capture-dual.wav"));
+            auto stems=w.ay->printer().run(w.song,opts,nullptr);
+            exportSong(w.song,target,opts,nullptr,{},{},stems);
+            auto audio=readWav(target);verify(audio && audio->pcm.size()==dualMix.size());
+            for(size_t n=0;n<dualMix.size();++n)verify(std::abs(audio->pcm[n]-quantize(dualMix[n]))<=1);
+            std::puts("ABI 2.1: only companion #2 captured a lane, #1 unchanged, one undo, reopen and WAV match.");
+        }
     }
     w.load(*empty);
     w.install(*[&]()->const Entry*{

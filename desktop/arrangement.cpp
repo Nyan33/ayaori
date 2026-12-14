@@ -2,6 +2,7 @@
 #include "window.hpp"
 #include "ay_host.hpp"
 #include "channels.hpp"
+#include "control_lane.hpp"
 #include "browser.hpp"
 #include "catalog_view.hpp"
 #include <QDragEnterEvent>
@@ -27,7 +28,9 @@ QColor paintFor(int track){
     return track<0?amber:trackColor[track%(std::size(trackColor)-1)];
 }
 int ownerRow(const Automation& clip){
-    return clip.lane<0?clip.target.owner-1:clip.lane;
+    if(clip.lane>=0)return clip.lane;
+    const auto& target=clip.target;
+    return !target.key.orphan && target.key.kind==OwnerKind::Track ? target.key.bus() : target.owner-1;
 }
 QString parameter(Target t){
     if(t==Tempo)return "Tempo";
@@ -36,10 +39,35 @@ QString parameter(Target t){
     return QString::fromWCharArray(describe(t)->name);
 }
 QString caption(const Window& w,Target t,int lane){
+    if(bound(t))return boundCaption(w.song,t,lane);
     if(!t.owner || t.owner==lane+1)return parameter(t);
     return w.trackTitle(t.owner-1)+" · "+parameter(t);
 }
-QString format(Target t,int value){
+// Even a half-bar clip should say which knob it moves, not repeat the
+// same truncated device name on every row. The full binding remains in
+// the tooltip, the point editor and any row wide enough to show it.
+QString fitCaption(const Window& w,Target t,int lane,int width,int size,bool heading=false){
+    const QFontMetrics font(type(size,true));
+    const auto full=caption(w,t,lane);
+    if(!bound(t) || font.horizontalAdvance(full)<=width)
+        return font.elidedText(full,Qt::ElideRight,width);
+    auto* clip=w.song.find(t);
+    if(!clip)return font.elidedText(full,Qt::ElideRight,width);
+    auto name=QString::fromStdString(clip->info.name);
+    const auto& key=t.key;
+    if(key.device==DeviceKind::Insert){
+        if(key.parameter==uint32_t(devices::Native::Mix))name="Mix";
+        const auto numbered=name+" #"+QString::number(key.instance);
+        if(heading || font.horizontalAdvance(numbered)<=width)name=numbered;
+    }
+    if(heading && key.orphan)name="Missing · "+name;
+    return font.elidedText(name,Qt::ElideRight,width);
+}
+QString format(const Song& song,Target t,int value){
+    if(bound(t)){
+        if(auto* clip=song.find(t))return boundValue(clip->info,value);
+        return "Unavailable";
+    }
     if(t.param==Param::Mute)return value?"Muted":"On";
     return QString::number(value)+(t==Tempo?" BPM":t.param==Param::Cutoff?" Hz":"%");
 }
@@ -319,13 +347,16 @@ void Arrangement::drawAutomation(QPainter& p,const Automation& a,QRect box){
     const auto visible=box.intersected(QRect(left(),box.top(),span(),box.height()));
     if(visible.isEmpty())return;
     const bool selected=a.id==selectedId;
-    const QColor color=curve && curve->draft.id==a.id && !curve->allowed?red:paintFor(a.target.owner-1);
+    const QColor color=curve && curve->draft.id==a.id && !curve->allowed?red:a.target.key.orphan?low:paintFor(ownerRow(a));
     const int title=titleHeight(w);
     p.save();p.setClipRect(visible,Qt::IntersectClip);
     p.fillRect(box,floorInk);
     p.fillRect(box.left(),box.top(),box.width(),title,selected?color:color.darker(245));
-    const auto label=caption(w,a.target,ownerRow(a));
-    text(p,visible.adjusted(7,0,-7,title-box.height()),label,selected?seam:ink,11,true);
+    const auto textBox=visible.adjusted(6,0,-6,title-box.height());
+    if(textBox.width()>0){
+        const auto label=fitCaption(w,a.target,ownerRow(a),textBox.width(),11);
+        text(p,textBox,label,selected?seam:ink,11,true);
+    }
     const auto handle=selected?seam:color;
     if(box.width()>35)for(int x:{box.left()+2,box.right()-2})
         line(p,x,box.top()+4,x,box.top()+title-4,handle);
@@ -394,12 +425,11 @@ void Arrangement::paintEvent(QPaintEvent* event){
         p.restore();
         if(!real)break;
         if(target){
-            auto color=paintFor(target->owner-1);
+            auto color=target->key.orphan?low:paintFor(t);
             p.fillRect(7,r.top(),2,r.height()-1,color);
-            auto captionText=caption(w,*target,t);
-            auto heading=QFontMetrics(type(12,true)).elidedText(captionText,Qt::ElideRight,left()-31);
+            auto heading=fitCaption(w,*target,t,left()-31,12,true);
             text(p,QRect(18,r.y()+5,left()-24,r.height()/2),heading,ink,12,true);
-            text(p,QRect(18,r.center().y()-4,left()-24,r.height()/2),format(*target,w.song.value(*target,w.tick())),color,11);
+            text(p,QRect(18,r.center().y()-4,left()-24,r.height()/2),format(w.song,*target,w.song.value(*target,w.tick())),color,11);
             for(const auto& clip:w.song.automation)if(ownerRow(clip)==t && clip.target==*target){
                 if(curve && curve->original.id==clip.id)continue;
                 drawAutomation(p,clip,automationRect(clip.id));
@@ -608,6 +638,7 @@ void Arrangement::changePoint(Automation& a,int index,QPoint position,Qt::Keyboa
     const int top=curveY(w,r,a.target,def->max),bottom=curveY(w,r,a.target,def->min);
     const double factor=std::clamp(double(bottom-position.y())/std::max(1,bottom-top),0.,1.);
     point.value=def->min+int(std::lround((def->max-def->min)*factor));
+    if(bound(a.target) && a.info.steps)point.value=a.info.encode(a.info.native(point.value));
     if(index>0 && index+1<int(a.keys.size()))
         point.tick=std::clamp(tickAt(position.x(),mods.testFlag(Qt::ShiftModifier)?1:Step),
                                a.keys[index-1].tick+1,a.keys[index+1].tick-1);
@@ -691,7 +722,7 @@ void Arrangement::updateDraft(QPoint pos,Qt::KeyboardModifiers mods){
             }
             changePoint(d.draft,d.point,pos,mods);
             auto key=d.draft.keys[d.point];
-            QToolTip::showText(mapToGlobal(pos+QPoint(10,-22)),timeAt(w.song,key.tick)+"   "+format(d.draft.target,key.value),this);
+            QToolTip::showText(mapToGlobal(pos+QPoint(10,-22)),timeAt(w.song,key.tick)+"   "+format(w.song,d.draft.target,key.value),this);
         }else{
             d.draft=d.original;
             int first=d.original.first, end=d.original.end, lane=d.original.lane;
@@ -755,6 +786,20 @@ bool Arrangement::event(QEvent* e){
         auto* help=static_cast<QHelpEvent*>(e);
         const auto pos=help->pos();
         const int row=rowAt(pos.y());
+        if(row>=0 && rows[row].target && bound(*rows[row].target)){
+            const auto target=*rows[row].target;
+            const auto track=rows[row].track;
+            QRect hit(0,band(row).y(),left(),band(row).height());
+            if(pos.x()>=left())for(const auto& clip:w.song.automation){
+                if(clip.target!=target || ownerRow(clip)!=track)continue;
+                if(auto box=automationRect(clip.id);box.contains(pos)){hit=box;break;}
+            }
+            if(hit.contains(pos)){
+                const auto label=boundCaption(w.song,target).toHtmlEscaped();
+                QToolTip::showText(help->globalPos(),"<span>"+label+"</span>",this,hit);
+                return true;
+            }
+        }
         if(row>=0 && !rows[row].target && pos.x()>=left()){
             const int track=rows[row].track,slot=slotAt(track,pos.x());
             if(slot>=0 && canRepeatVisible(track,slot) &&
@@ -889,7 +934,8 @@ void Arrangement::mousePressEvent(QMouseEvent* e){
             }else beginCurve(clip,pos);
             return;
         }
-        if(x>=left())w.placeAutomation(*target,t,std::min(tick,MaxSongTicks-Step));
+        if(x<left() && (bound(*target) || t<0))w.showAutomationMenu(e->globalPosition().toPoint(),*target);
+        else if(x>=left())w.placeAutomation(*target,t,std::min(tick,MaxSongTicks-Step));
         else chooseAutomation(t);
         return;
     }

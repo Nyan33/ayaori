@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "console.hpp"
 #include "channels.hpp"
+#include "control_lane.hpp"
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QWheelEvent>
@@ -21,7 +22,7 @@ ConsoleControl::ConsoleControl(Window& window,int index,bool pan):
     if(pan){setMinimumHeight(61);setMaximumHeight(116);}
     else setMinimumHeight(136);
     setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);
-    if(!pan && bus<devices::Master)w.automationMenu(this,{Param::Gain,bus+1});
+    w.automationMenu(this,target());
     connect(this,&QSlider::valueChanged,this,[this](int value){
         if(automated){sync();return;}
         if(before){
@@ -30,7 +31,12 @@ ConsoleControl::ConsoleControl(Window& window,int index,bool pan):
         }else w.edit([&]{assign(w.song,value);});
     });
 }
+Target ConsoleControl::target() const{
+    if(!balance && bus<devices::Master)return {Param::Gain,bus+1};
+    return controlTarget(devices::stripKey(bus,balance?devices::Native::Pan:devices::Native::Gain));
+}
 int ConsoleControl::read(const Song& song) const{
+    if(automated && bound(target()))return int(std::lround(100.*song.value(target(),w.tick())/ControlScale));
     if(bus==devices::Master)return balance?song.rack.routing.masterPan:song.master;
     if(bus>=devices::FirstBus){
         const auto& group=song.rack.routing.groups[bus-devices::FirstBus];
@@ -49,7 +55,7 @@ void ConsoleControl::assign(Song& song,int value){
 }
 void ConsoleControl::sync(){
     if(before)return;
-    const bool follows=!balance && bus<devices::Master && w.song.find({Param::Gain,bus+1});
+    const bool follows=w.song.find(target());
     const auto name=channelName(w.song,bus)+(balance?" balance":" gain");
     const bool changed=name!=accessibleName() || automated!=follows;
     if(changed){
@@ -92,7 +98,7 @@ bool ConsoleControl::event(QEvent* e){
 void ConsoleControl::mousePressEvent(QMouseEvent* e){
     if(e->button()!=Qt::LeftButton)return;
     setFocus();
-    if(automated){w.automation({Param::Gain,bus+1});return;}
+    if(automated){w.automation(target());return;}
     before=w.song;initial=value();origin=e->position().toPoint().y();
     offset=origin-capCentre(value());
     if(!balance && std::abs(offset)>railMargin()){

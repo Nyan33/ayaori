@@ -6,6 +6,7 @@
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainterPath>
+#include <QPointer>
 #include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
@@ -255,7 +256,13 @@ void Dial::exact() {
     box->selectAll();
 }
 void Dial::mousePressEvent(QMouseEvent* e) {
-    if (e->button() == Qt::RightButton) { exact(); return; }
+    if (e->button() == Qt::RightButton) {
+        if(parameterMenu && !e->modifiers().testFlag(Qt::ShiftModifier)){
+            auto menu=parameterMenu;
+            menu(e->globalPosition().toPoint(),[self=QPointer<Dial>(this)]{if(self)self->exact();});
+        }else exact();
+        return;
+    }
     if (e->button() != Qt::LeftButton) return;
     if (e->modifiers() & Qt::AltModifier) { single(spec.normal); return; }
     origin = e->position();

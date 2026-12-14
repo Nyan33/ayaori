@@ -98,6 +98,7 @@ struct DeviceRack::Private {
     QVBoxLayout* body{};
     std::vector<std::function<void()>> bindings;
     QTimer previewTimer;
+    std::function<std::function<void()>(int,int,bool,int)> slotCapture;
     bool browsing{}, rebuilding{};
 
     explicit Private(DeviceRack* widget) : owner(widget), root(new QVBoxLayout(widget)) {
@@ -364,6 +365,23 @@ struct DeviceRack::Private {
         previewTimer.stop();
         auto old = std::move(*before);
         before.reset();
+        if (apply && slotCapture && !panelOnly) {
+            // Only a real edit gesture enters finish(). Ignore reorder,
+            // deletion and creation, which must keep their normal history.
+            const auto& prior=old.rack.bus[view.bus];
+            for(int i=0;i<bus().count;++i){
+                const auto& slot=bus().entries[i];
+                auto* previous=prior.find(slot.id);
+                if(!previous || slot.type()!=previous->type())continue;
+                const bool toggle=slot.enabled()!=previous->enabled();
+                if(!toggle && slot.mix==previous->mix)continue;
+                auto action=slotCapture(view.bus,slot.id,toggle,toggle?int(!slot.enabled()):slot.mix);
+                if(!action)continue;
+                song()=std::move(old);refresh();
+                if(preview)preview();
+                action();return;
+            }
+        }
         if (!apply) song() = old;
         // The panel has a transient parameter draft, not a second Undo stack.
         const bool ok = apply && (panelOnly ? song()!=old : session->commit(old));
@@ -963,6 +981,14 @@ void DeviceRack::setSession(History* history, std::function<void()> changed) {
 }
 void DeviceRack::addHeaderControl(QWidget* control) {
     d->strip->layout()->addWidget(control);
+}
+void DeviceRack::setSlotMenu(std::function<bool(int,int,bool,QPoint,std::function<void()>)> open){
+    d->list->automation=[this,open=std::move(open)](int id,bool power,QPoint at,std::function<void()> exact){
+        return open && open(d->view.bus,id,power,at,std::move(exact));
+    };
+}
+void DeviceRack::setSlotCapture(std::function<std::function<void()>(int,int,bool,int)> capture){
+    d->slotCapture=std::move(capture);
 }
 void DeviceRack::setInsertOpener(std::function<void(int,int)> open) {
     d->list->activate=[this,open=std::move(open)](int id){

@@ -37,6 +37,7 @@ struct Result {
 };
 using Stop=std::shared_ptr<std::atomic_bool>;
 using Events=std::vector<AyEvent>;
+std::optional<ControlInfo> parameterInfo(const AyParam&,const AyBinding&,float value);
 Events sequence(const Song&,int track,const ClockMap&);
 Result synthesize(const Program&,const AyBinding&,int rate,int frames,Events events,
                   bool meters=true,const Stop& stop={});

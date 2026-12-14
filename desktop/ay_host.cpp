@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "ay_host.hpp"
+#include "../plugin_motion.hpp"
 #include "window.hpp"
 #include "library.hpp"
 #include "../portable/dialog.hpp"
@@ -29,7 +30,7 @@ bool sameInput(const Song& a,const Song& b,int t){
     const auto& x=a.tracks[t];const auto& y=b.tracks[t];
     return x.ay==y.ay && x.clips==y.clips && x.placements==y.placements &&
            a.endTick()==b.endTick() && a.bpm==b.bpm &&
-           ((!a.find(Tempo) && !b.find(Tempo)) || a.automation==b.automation);
+           samePluginControls(a,b,t,DeviceKind::AyInstrument);
 }
 struct Reply {std::shared_ptr<const Result> result; QString error;};
 struct Preview {SamplePtr sample;QString error;};
@@ -78,12 +79,12 @@ void Host::remember(){
        f.write(bytes)!=bytes.size() || !f.commit())
         w.error("Could not save plug-in permissions. Changes only apply to this session.");
 }
-void Host::attach(const Entry& e,int target){
+void Host::attach(const Entry& e,int target,bool relink){
     if(target<0 || target>=MaxTracks || e.device!=Device::Ayplug || e.role!=Role::Instrument)return;
     try{
         const auto pkg=inspect(e.location,e.ayId,e.ayPin);
         const auto& prior=w.song.tracks[target].ay.binding;
-        const bool keep=prior && QString::fromStdString(prior->id)==pkg.id;
+        const bool keep=relink && prior && QString::fromStdString(prior->id)==pkg.id;
         consent(target,pkg,keep);
     }catch(const std::exception& ex){w.error(text(ex));}
 }
@@ -95,7 +96,7 @@ void Host::relink(int t){
         auto* e=w.library->entry(i);
         if(e && e->available() && e->device==Device::Ayplug && e->ayId==id)matches.push_back(e);
     }
-    if(matches.size()==1){attach(*matches.front(),t);return;}
+    if(matches.size()==1){attach(*matches.front(),t,true);return;}
     const auto path=QFileDialog::getExistingDirectory(&w,"Locate "+id+" · choose its .ayplug folder");
     if(path.isEmpty())return;
     try{
@@ -148,8 +149,6 @@ void Host::consent(int t,const Package& pkg,bool keep){
 void Host::accept(int t,Package pkg,bool persist,bool keep)try{
     if(w.song.tracks[t].externalFx.source.binding)
         throw std::runtime_error("Remove the VST3 print before attaching an AYPLUG instrument. Studio effects are supported.");
-    for(const auto& lane:w.song.automation)if(lane.target.owner==t+1 && isKinu(lane.target.param))
-        throw std::runtime_error("Remove the Kinu automation before replacing this instrument.");
     const auto prior=grants.value(key(pkg));
     Code code;
     if(prior.code && prior.pkg==pkg){
@@ -165,12 +164,16 @@ void Host::accept(int t,Package pkg,bool persist,bool keep)try{
     // Roll back before altering the UI if a callback or capability fails.
     auto test=std::make_unique<Song>(w.song);
     if(!test->activate(t))throw std::runtime_error("Cannot activate this track");
+    const bool preserve=keep && w.song.tracks[t].ay.binding->id==source->id &&
+        w.song.tracks[t].ay.binding->binarySha==source->binarySha;
+    if(!preserve)test->orphanSource(t);
     auto& tentative=test->tracks[t];tentative.ay.binding=source;tentative.generator=-1;
     tentative.sample={};tentative.external={};test->rack.instruments[t]={};
     if(!test->valid())throw std::runtime_error("This instrument cannot preserve the existing slides or expression. Use a new track.");
     (void)synthesize(*code,*source,Rate,256,{},false);
     auto before=std::make_unique<Song>(w.song);
     if(w.roll->armed())w.stopKeys();
+    if(!preserve)w.song.orphanSource(t);
     w.activateTrack(t,pkg.name);
     auto& row=w.song.tracks[t];row.ay.binding=source;row.generator=-1;
     row.sample={};row.external={};w.song.rack.instruments[t]={};
@@ -180,6 +183,7 @@ void Host::accept(int t,Package pkg,bool persist,bool keep)try{
         if(prior.pkg.id.isEmpty())grants.remove(key(pkg));else grants.insert(key(pkg),prior);
         throw std::runtime_error("AYPLUG instrument was not attached");
     }
+    if(!preserve)lanes[t].panel.reset();
     if(prior.remember || persist)remember();
     w.sound.stopPreview();w.sound.stopAudition();
     if(w.track!=t)w.select(t,w.slot);

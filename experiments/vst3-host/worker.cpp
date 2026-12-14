@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Only this separately launched process loads a user-selected native module.
 #include "project.hpp"
+#include "plugin_motion.hpp"
+#include "gesture_handler.hpp"
+#include <functional>
+#include <set>
 #include "atomic_file.hpp"
 #include "src/devices/digest.hpp"
 #include "public.sdk/source/vst/hosting/module.h"
@@ -138,8 +142,9 @@ struct Component {
         if(processing){processor->setProcessing(false);processing=false;}
         if(active){plugin->setActive(false);active=false;}
     }
-    struct Control { ParamID id; std::string name; double value; int steps; };
-    std::vector<Control> controls(const std::vector<uint8_t>& state){
+    using Control=ayaori::probe::ExposedControl;
+    using Visit=std::function<void(IEditController&,const std::vector<Control>&)>;
+    std::vector<Control> controls(const std::vector<uint8_t>& state,Visit visit={}){
         IPtr<IEditController> controller;
         FUnknownPtr<IEditController> combined(plugin.get());
         bool separate=false;
@@ -171,20 +176,33 @@ struct Component {
         const auto count=controller->getParameterCount();
         require(count>=0 && count<=8192,"Unsupported parameter count");
         std::vector<Control> result;
+        std::set<ParamID> ids;
+        auto plainField=[](const TChar* text){
+            auto field=StringConvert::convert(text,128);
+            for(char& c:field)if(static_cast<unsigned char>(c)<32 || c==127)c=' ';
+            return field;
+        };
         for(int i=0;i<count;++i){
             ParameterInfo info{};
             if(controller->getParameterInfo(i,info)!=kResultOk || info.id==kNoParamId
                 || (info.flags&(ParameterInfo::kIsReadOnly|ParameterInfo::kIsHidden)))continue;
             const auto v=controller->getParamNormalized(info.id);
             if(!std::isfinite(v) || v<0 || v>1 || info.stepCount<0 || info.stepCount>65535)continue;
-            auto label=StringConvert::convert(info.title,128);
-            for(char& c:label)if(static_cast<unsigned char>(c)<32 || c==127)c=' ';
-            if(!label.empty())result.push_back({info.id,std::move(label),v,info.stepCount});
+            auto label=plainField(info.title);
+            if(label.empty())continue;
+            require(ids.insert(info.id).second,"Ambiguous VST3 parameter id");
+            String128 display{};
+            const bool formatted=controller->getParamStringByValue(info.id,v,display)==kResultOk;
+            const bool automatic=(info.flags&ParameterInfo::kCanAutomate) &&
+                !(info.flags&ParameterInfo::kIsProgramChange) && label.size()<=192;
+            result.push_back({info.id,std::move(label),v,info.stepCount,automatic,plainField(info.units),
+                              formatted?plainField(display):std::string{}});
         }
+        if(visit)visit(*controller,result);
         return result;
     }
-    void change(ParamID id,double value,const std::vector<uint8_t>& state) {
-        start(48000,256,false,&state);
+    void change(ParamID id,double value,const std::vector<uint8_t>& state,bool effect) {
+        start(48000,256,effect,&state);
         ParameterChanges changes(1);
         int32 index=0;
         auto* queue=changes.addParameterData(id,index);
@@ -193,8 +211,69 @@ struct Component {
         AudioBusBuffers bus{};bus.numChannels=2;bus.channelBuffers32=channels;
         ProcessData data{};data.processMode=kOffline;data.symbolicSampleSize=kSample32;
         data.numSamples=256;data.numOutputs=1;data.outputs=&bus;data.inputParameterChanges=&changes;
+        float dryL[256]{},dryR[256]{},*in[]={dryL,dryR};
+        AudioBusBuffers input{};input.numChannels=2;input.channelBuffers32=in;
+        if(effect){data.numInputs=1;data.inputs=&input;}
         require(processor->process(data)==kResultOk,"Parameter write failed");
         stop();
+    }
+};
+// Prepare sparse changes in this worker, never on a Studio audio callback.
+// Split on hard knots, including switches: many real processors sample only
+// the last point per block. Ramps retain ordered block-relative offsets.
+class RenderChanges {
+    struct Point {int frame;ParamID id;double value;};
+    std::vector<Point> events;
+    std::vector<int> hard;
+    size_t cursor=0,boundary=0;
+    ParameterChanges changes;
+public:
+    explicit RenderChanges(Component& plugin,const ayaori::Song* song,int track,
+            ayaori::DeviceKind kind,const ayaori::ClockMap& clock,const std::vector<uint8_t>* state){
+        if(!song || !state)return;
+        const auto active=[&](const ayaori::Automation& clip){
+            const auto& k=clip.target.key;
+            return !k.orphan && k.device==kind && k.bus()==track;
+        };
+        if(std::none_of(song->automation.begin(),song->automation.end(),active))return;
+        const auto fields=plugin.controls(*state);
+        int needed=0;
+        for(const auto& clip:song->automation){
+            if(!active(clip))continue;
+            const auto key=clip.target.key;
+            auto p=std::find_if(fields.begin(),fields.end(),[&](auto& v){return v.id==key.parameter;});
+            require(p!=fields.end() && p->automate && p->name==clip.info.name &&
+                    p->steps==clip.info.steps && clip.info.minimum==0 && clip.info.maximum==100 &&
+                    clip.info.unit=="%","VST3 automation target no longer matches controller");
+            ++needed;
+        }
+        changes.setMaxParameters(needed);
+        ayaori::pluginControlPoints(*song,track,kind,clock,
+            [&](const auto& key,const auto& info,int frame,double value,bool exact){
+                require(events.size()<1024*1024,"Too many VST3 automation points");
+                events.push_back({frame,key.parameter,info.normalized(value)});
+                if(exact)hard.push_back(frame);
+            });
+        std::sort(hard.begin(),hard.end());
+        std::sort(events.begin(),events.end(),[](auto a,auto b){
+            return std::tie(a.frame,a.id)<std::tie(b.frame,b.id);
+        });
+    }
+    int apply(ProcessData& data,int at,int count){
+        data.inputParameterChanges=nullptr;
+        if(cursor==events.size())return count;
+        while(boundary<hard.size() && hard[boundary]<=at)++boundary;
+        if(boundary<hard.size())count=std::min(count,hard[boundary]-at);
+        changes.clearQueue();
+        while(cursor<events.size() && events[cursor].frame<at+count){
+            const auto& p=events[cursor++];
+            int32 index=0;
+            auto* queue=changes.addParameterData(p.id,index);
+            require(p.frame>=at && queue && queue->addPoint(p.frame-at,p.value,index)==kResultOk,
+                    "VST3 automation queue rejected a point");
+        }
+        if(changes.getParameterCount())data.inputParameterChanges=&changes;
+        return count;
     }
 };
 struct NoteEvent { int at,id,key,velocity; bool on; };
@@ -214,6 +293,7 @@ void render(Component& c,const ayaori::Song& song,int track,const fs::path& dest
     });
     std::sort(score.begin(),score.end(),[](auto a,auto b){return std::tie(a.at,a.on,a.id)<std::tie(b.at,b.on,b.id);});
     const int count=plan.frames; // Exact arrangement length; no implicit export extension.
+    RenderChanges motion(c,&song,track,ayaori::DeviceKind::VstInstrument,plan.clock,&state);
     c.start(rate,block,false,&state);
     EventList events(64);
     std::array<float,block> left{},right{};
@@ -227,8 +307,8 @@ void render(Component& c,const ayaori::Song& song,int track,const fs::path& dest
         le(out,1,2); le(out,2,2); le(out,rate,4); le(out,rate*4,4); le(out,4,2); le(out,16,2);
         tag(out,"data"); le(out,4u*count,4);
         std::size_t next=0;
-        for(int at=0;at<count;at+=block) {
-            input.numSamples=std::min(block,count-at); output.silenceFlags=0;
+        for(int at=0;at<count;) {
+            input.numSamples=motion.apply(input,at,std::min(block,count-at)); output.silenceFlags=0;
             context.state=ProcessContext::kPlaying;
             context.projectTimeSamples=at;
             auto& current=events; current.clear(); left.fill(0); right.fill(0);
@@ -250,6 +330,7 @@ void render(Component& c,const ayaori::Song& song,int track,const fs::path& dest
                 require(std::isfinite(channel[i]),"Plugin returned non-finite audio");
                 le(out,uint16_t(ayaori::quantize(channel[i])),2);
             }
+            at+=input.numSamples;
         }
         // The last NoteOff may coincide with the end of the exclusive export
         // range. Stop/deactivate releases all voices without adding a frame.
@@ -265,9 +346,12 @@ double normalized(const std::string& input) {
             value>=0 && value<=1,"Use a normalized value from 0 to 1");
     return value;
 }
-void effectRender(Component& c,const ayaori::Sample& dry,double mix,const fs::path& dest,const std::vector<uint8_t>* state=nullptr) {
+void effectRender(Component& c,const ayaori::Sample& dry,double mix,const fs::path& dest,
+        const std::vector<uint8_t>* state=nullptr,const ayaori::Song* song=nullptr,int track=-1) {
     require(dry.channels==2 && dry.rate==48000,"Effect input must be 48 kHz stereo WAV");
     constexpr int block=256;
+    const auto clock=song?ayaori::timeline(*song,dry.rate):ayaori::ClockMap{};
+    RenderChanges motion(c,song,track,ayaori::DeviceKind::VstInsert,clock,state);
     c.start(dry.rate,block,true,state);
     require(c.processor->getLatencySamples()==0,"Effect needs delay compensation");
     float left[block]{},right[block]{},wetL[block]{},wetR[block]{};
@@ -281,8 +365,8 @@ void effectRender(Component& c,const ayaori::Sample& dry,double mix,const fs::pa
         tag(out,"RIFF"); le(out,36u+4u*count,4); tag(out,"WAVE"); tag(out,"fmt "); le(out,16,4);
         le(out,1,2); le(out,2,2); le(out,dry.rate,4); le(out,dry.rate*4,4); le(out,4,2); le(out,16,2);
         tag(out,"data"); le(out,4u*count,4);
-        for(int at=0;at<count;at+=block){
-            data.numSamples=std::min(block,count-at); output.silenceFlags=0;
+        for(int at=0;at<count;){
+            data.numSamples=motion.apply(data,at,std::min(block,count-at)); output.silenceFlags=0;
             for(int i=0;i<data.numSamples;++i)for(int ch=0;ch<2;++ch){
                 src[ch][i]=dry.pcm[2*(at+i)+ch]/32768.f;wet[ch][i]=0.f;
             }
@@ -292,6 +376,7 @@ void effectRender(Component& c,const ayaori::Sample& dry,double mix,const fs::pa
                 const auto pcm=mix==0?dry.pcm[2*(at+i)+ch]:ayaori::quantize(float(std::lerp(src[ch][i],wet[ch][i],mix)));
                 le(out,uint16_t(pcm),2);
             }
+            at+=data.numSamples;
         }
     });
     c.stop();
@@ -348,7 +433,7 @@ int main(int argc,char** argv) try {
         require(bool(source),"Invalid dry stem");
         const auto dest=fs::path(argv[6]);require(!fs::exists(dest),"Output must be new");
         instance.open(bundle,b->classId,true);
-        effectRender(instance,*source,1,dest,&b->state);
+        effectRender(instance,*source,1,dest,&b->state,&song,track);
     } else if((verb=="relink" || verb=="relink-fx") && argc==6) {
         const bool effect=verb=="relink-fx";
         auto& t=song.tracks[track];
@@ -359,6 +444,7 @@ int main(int argc,char** argv) try {
         instance.start(48000,256,effect,&old->state);
         require(!effect || instance.processor->getLatencySamples()==0,"Effect needs delay compensation");
         instance.stop();
+        if(old->binarySha!=sha)song.orphanOwner(track,effect?ayaori::DeviceKind::VstInsert:ayaori::DeviceKind::VstInstrument);
         auto linked=std::make_shared<ayaori::VstBinding>(*old);linked->binarySha=sha;
         old=std::move(linked);
         ayaori::saveSong(song,output);
@@ -370,34 +456,57 @@ int main(int argc,char** argv) try {
         if(effect){instance.start(48000,256,true);require(instance.processor->getLatencySamples()==0,"Effect needs delay compensation");instance.stop();}
         auto& target=song.tracks[track];
         auto& selected=effect?target.externalFx.source.binding:target.external.binding;
+        if(effect)song.orphanOwner(track,ayaori::DeviceKind::VstInsert);else song.orphanSource(track);
         selected=std::make_shared<ayaori::VstBinding>(ayaori::VstBinding{instance.classId,sha,instance.capture()});
         ayaori::saveSong(song,dest);
-    } else if(verb=="controls" && argc==6) {
-        const auto& b=song.tracks[track].external.binding;
+    } else if((verb=="controls" || verb=="fields" || verb=="fields-fx" ||
+               verb=="capture" || verb=="capture-fx") && argc==6) {
+        const bool effect=verb.ends_with("-fx");
+        const auto& row=song.tracks[track];
+        const auto& b=effect?row.externalFx.source.binding:row.external.binding;
         require(b && b->binarySha==sha,"Selected binary does not match the saved track");
         const auto dest=fs::path(argv[5]);require(!fs::exists(dest),"Output must be new");
-        instance.open(bundle,b->classId);
-        auto controls=instance.controls(b->state);
-        ayaori::io::writeAtomic(dest,[&](std::ostream& out){
-            out.imbue(std::locale::classic());out.precision(12);
-            for(const auto& item:controls)out << item.id << '\t' << item.steps << '\t' << item.value << '\t' << item.name << '\n';
+        instance.open(bundle,b->classId,effect);
+        const bool listen=verb=="capture" || verb=="capture-fx";
+        std::optional<ayaori::probe::GestureResult> result;
+        auto controls=instance.controls(b->state,[&](auto& controller,const auto& fields){
+            if(!listen)return;
+#ifdef AYAORI_VST_CAPTURE_VIEW
+            result=ayaori::probe::captureView(controller,fields);
+#else
+            throw std::runtime_error("Worker does not host native views");
+#endif
         });
-    } else if(verb=="param" && argc==9) {
-        const auto& b=song.tracks[track].external.binding;
+        ayaori::io::writeAtomic(dest,[&](std::ostream& out){
+            out.imbue(std::locale::classic());out.precision(17);
+            if(listen){
+                if(result)out<<result->id<<'\t'<<result->value<<'\n';
+                return;
+            }
+            for(const auto& item:controls){
+                out<<item.id<<'\t'<<item.steps<<'\t'<<item.value<<'\t'<<item.name;
+                if(verb!="controls")out<<'\t'<<int(item.automate)<<'\t'<<item.units<<'\t'<<item.display;
+                out<<'\n';
+            }
+        });
+    } else if((verb=="param" || verb=="param-fx") && argc==9) {
+        const bool effect=verb=="param-fx";
+        auto& row=song.tracks[track];
+        auto& b=effect?row.externalFx.source.binding:row.external.binding;
         require(b && b->binarySha==sha,"Selected binary does not match the saved track");
         const auto id=plain(fs::path(argv[5]));
         ParamID pid=0;const auto [end,ec]=std::from_chars(id.data(),id.data()+id.size(),pid);
         require(ec==std::errc{} && end==id.data()+id.size() && pid!=kNoParamId,"Invalid parameter ID");
         const auto dest=fs::path(argv[8]);require(!fs::exists(dest),"Output must be a new project");
         require(plain(fs::path(argv[7]))=="--confirmed","Confirm an explicit parameter write");
-        instance.open(bundle,b->classId);
+        instance.open(bundle,b->classId,effect);
         const auto controls=instance.controls(b->state);
         require(std::any_of(controls.begin(),controls.end(),[&](const auto& c){return c.id==pid;}),
                 "Parameter is missing or not editable");
-        instance.change(pid,normalized(plain(fs::path(argv[6]))),b->state);
+        instance.change(pid,normalized(plain(fs::path(argv[6]))),b->state,effect);
         auto updated=std::make_shared<ayaori::VstBinding>(*b);updated->state=instance.capture();
         require(updated->state!=b->state,"Parameter did not change the stored state");
-        song.tracks[track].external.binding=std::move(updated);ayaori::saveSong(song,dest);
+        b=std::move(updated);ayaori::saveSong(song,dest);
     } else if(verb=="render" && argc==6) {
         const auto& b=song.tracks[track].external.binding;
         require(b && b->binarySha==sha,"Selected binary does not match the saved track");

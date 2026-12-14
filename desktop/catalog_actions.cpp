@@ -118,7 +118,7 @@ void Window::install(const Entry& entry,int target,int anchor,bool replace,bool 
         auto& current=song.rack.instruments[target];
         if(!current.enabled||!current.kinu||song.tracks[target].external.binding){
             auto before=song;
-            if(!current.kinu){current={};current.kinu.emplace();}
+            if(!current.kinu){song.orphanSource(target);current={};current.kinu.emplace();}
             current.enabled=true;
             song.tracks[target].external={};song.tracks[target].ay={};
             activateTrack(target,entry.name);
@@ -130,10 +130,6 @@ void Window::install(const Entry& entry,int target,int anchor,bool replace,bool 
         return;
     }
     if(entry.device==Device::MidiOut){
-        for(const auto& lane:song.automation)
-            if(lane.target.owner==target+1 && isKinu(lane.target.param)){
-                error("Remove Kinu automation before replacing this instrument.");return;
-            }
         for(const auto& clip:song.tracks[target].clips)for(const auto& note:clip.notes)
             if(note.slideNote || note.fine || note.pan || !note.slides.empty()){
                 error("MIDI Out needs plain notes. Reset slides, pan and fine tuning first.");return;
@@ -141,6 +137,7 @@ void Window::install(const Entry& entry,int target,int anchor,bool replace,bool 
         auto before=song;
         auto& current=song.rack.instruments[target];
         if(!current.midiPort){
+            song.orphanSource(target);
             auto& channel=song.tracks[target];
             channel.external={};channel.externalFx={};channel.sample={};channel.ay={};
             current=devices::Instrument::midiOut(1);
@@ -153,11 +150,6 @@ void Window::install(const Entry& entry,int target,int anchor,bool replace,bool 
         mixer->inspect(target);
         return;
     }
-    if(entry.device!=Device::Wave){
-        for(const auto& lane:song.automation)if(lane.target.owner==target+1&&isKinu(lane.target.param)){
-            error("Remove Kinu automation clips before replacing the synth. Bypass keeps the clips.");return;
-        }
-    }
     // The chosen file may still be decoding after a project switch or
     // another edit. Never let a stale request overwrite a newer source.
     auto finish=[this,request,target,entry,old=song.rack.instruments[target],sample=song.tracks[target].sample,ext=song.tracks[target].external,nativeSource=song.tracks[target].ay](SoundSource result){
@@ -168,6 +160,7 @@ void Window::install(const Entry& entry,int target,int anchor,bool replace,bool 
         }
         if(!result.error.isEmpty()){error("Cannot load "+entry.name+": "+result.error);return;}
         auto before=song;
+        song.orphanSource(target);
         auto& sourceSample=song.tracks[target].sample;
         song.tracks[target].external={};song.tracks[target].ay={};
         if(result.wave){

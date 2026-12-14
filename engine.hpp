@@ -120,6 +120,15 @@ struct Song {
     const Automation* find(Target) const;
     const Automation* clipById(int id) const;
     std::optional<Automation> envelope(Target) const;
+    std::optional<ControlInfo> control(ControlKey) const;
+    bool attached(const Automation&) const;
+    bool validControl(const Automation&) const;
+    void orphanMissing(const Song& before);
+    void orphanOwner(int bus,DeviceKind device={});
+    void orphanSource(int track);
+    void orphanLegacy(int track,bool synthOnly=false);
+    int placeControl(ControlKey,const ControlInfo&,int first,int end,int lane=-1,
+                     ControlSeed seed=ControlSeed::Held);
     int baseValue(Target) const;
     int value(Target,int tick) const;
     bool create(Target);
@@ -277,6 +286,7 @@ struct Plan {
     ClockMap clock;
     std::array<bool,MaxTracks> active{};
     std::array<int,MaxTracks> generator{};
+    ControlBanks motion;
     std::array<GainMap,MaxTracks> gains;
     std::array<KinuControls,MaxTracks> controls;
     std::array<SampleSlot,MaxTracks> samples;

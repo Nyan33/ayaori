@@ -18,7 +18,7 @@
 | 14 | Long or dense piano sources and an expanded MIDI register, using the existing rack schema. |
 | 15 | One or more external ABI 2 instruments, alongside the full piano range and existing rack. |
 | 16 | Routing graph, submix chains and independent Master pan; the ayplug array may be empty. |
-| 17 | Wide song layout plus nonempty, ordered extensions. Only nondefault note groups and standalone slides require this section. |
+| 17 | Wide song layout plus nonempty, ordered extensions. Nondefault note groups, standalone slides and bound automation use this layout. |
 
 A non-default routing graph, including a change to Master pan alone,
 selects rack schema 16. The first 16 chains still belong to track slots;
@@ -114,6 +114,43 @@ sets the pitch interval for its chord, preserving note spacing. A target
 in a rest is silent. Durations stop at note-off, the end of the source
 or a placement boundary. All projections are transient; original notes,
 source order and IDs stay intact, with at most 64 bends per held voice.
+
+## Bound automation (v17)
+
+`automationBindings` follows `noteGroups` when both are present. Legacy
+automation stays in the original arrays; each new curve uses parameter
+1000 (continuous) or 1001 (stepped), owner 0, and a normalized integer
+value from 0 to 1,000,000,000. Stepped values must encode a valid position
+and use hold segments. Timing, keys and playlist placement still have a
+single source of truth.
+
+The accompanying value is `{"version":1,"clips":[…]}`. Require exactly
+one row per bound clip, in playlist array order, and omit the section
+entirely when there are none. Each row, in order, is:
+
+`[clipId, ownerKind, ownerId, device, instance, effectType, parameterId, orphanId, steps, min, max, initial, name, unit, identity, source]`
+
+- Kind 1 addresses a track (1–16), 2 the Master (0), 3 a submix (1–4).
+  Device 1 is the strip, 2 a native insert, 3 an AyPlug instrument, 4 a
+  VST3 instrument, 5 a VST3 effect, 6 SoundFont, 7 a retired legacy lane.
+  Only native inserts use a positive instance and effect type. Reordering
+  a slot never changes its instance. Replacing it always does.
+- Parameter IDs are unsigned 32-bit integers. VST3 ID 0 is valid,
+  4294967295 is reserved. The identity of an external device is its ID,
+  a colon and the processor SHA-256 from the binding. Decoding the project
+  never opens an external module or reads its parameter list.
+- Steps is an interval count (0 for continuous). Min, max and initial
+  are finite IEEE 754 binary64 values as 16 lowercase hex digits each,
+  most significant first. The remaining fields are lowercase hex bytes
+  of UTF-8 strings, bounded to 192 bytes each (unit: 48). Source is a
+  display label, never a lookup path.
+- Orphan ID 0 means the destination must exist. On removal, retire all
+  clips for that destination together using a former clip ID below
+  `nextId`; keep keys and labels but clear their row association. Missing
+  curves do not play, even if an identically named device is added again.
+  Deleting the anchoring clip does not reactivate the remaining ones.
+  Undo restores the original binding. An unchanged plug-in temporarily
+  unavailable on disk keeps its binding and may be relinked.
 
 ## Downloaded instruments (v15)
 

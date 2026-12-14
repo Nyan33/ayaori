@@ -78,7 +78,16 @@ int fxSmoke(const QString& dir){
     CHECK(!rack->findChild<QWidget*>("delayTime") && w.effectEditors.isEmpty());
     tap(list,point(10,InsertList::Name));pump();
     auto* tenth=workflow::effectDialog(w,1,10);
-    CHECK(tenth && !tenth->isModal() && click("delaySync") && click("delayTime",Qt::RightButton));
+    CHECK(tenth && !tenth->isModal() && click("delaySync"));
+    bool foundType=false;
+    QTimer::singleShot(0,&w,[&]{
+        if(auto* menu=qobject_cast<QMenu*>(QApplication::activePopupWidget())){
+            auto* type=menu->actions().last();
+            if(type->text()=="Type value…"){foundType=true;type->trigger();}
+            menu->close();
+        }
+    });
+    CHECK(click("delayTime",Qt::RightButton) && foundType);
     auto* editor=tenth->findChild<QDoubleSpinBox*>("typeValue");
     CHECK(editor && editor->isVisible());
     editor->setValue(164);key(*editor,Qt::Key_Return);pump();

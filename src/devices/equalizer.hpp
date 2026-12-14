@@ -39,6 +39,7 @@ struct Equalizer {
 class Eq {
 public:
     void prepare(const Equalizer&, int sampleRate) noexcept;
+    void retune(const Equalizer&) noexcept;
     void reset() noexcept;
     void continueFrom(const Eq& old) noexcept {
         for (std::size_t i=0; i<sections.size(); ++i) {

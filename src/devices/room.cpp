@@ -9,19 +9,25 @@ void Room::Line::write(float value) noexcept {
     if (++cursor == int(data.size())) cursor = 0;
     valid = std::min(int(data.size()), valid+1);
 }
-void Room::prepare(const Reverb& r, int rate) {
+void Room::prepare(const Reverb& r,int rate,bool dynamic) {
     reset();
     wet = r.enabled ? r.mix * .01f : 0;
-    if (!active()) return;
-    damp = std::pow(r.damping * .009f, 48000.f / rate);
+    if (!active() && !dynamic) return;
     // Mutually prime lengths at the nominal rate. Force odd taps at other rates.
     constexpr int sizes[]{1399, 1559, 1753, 1951, 2029, 2417, 2689, 2917};
     for (int i = 0; i < 8; ++i) {
         const int n = int(std::lround(sizes[i] * (rate / 48000.))) | 1;
         lines[i].data.resize(n);
-        lines[i].decay = float(std::pow(.001, (n * 1000.) / (rate * r.decayMs)));
     }
-    for (auto& line : pre) line.data.resize((r.preMs * rate + 500) / 1000);
+    for(auto& line:pre)line.data.resize(((dynamic?150:r.preMs)*rate+500)/1000);
+    retune(r,rate);
+}
+void Room::retune(const Reverb& r,int rate) noexcept {
+    preFrames=(r.preMs*rate+500)/1000;
+    wet=r.enabled?r.mix*.01f:0;
+    damp=std::pow(r.damping*.009f,48000.f/rate);
+    for(auto& line:lines)
+        line.decay=float(std::pow(.001,(line.data.size()*1000.)/(rate*r.decayMs)));
 }
 void Room::reset() noexcept {
     for (auto& l : lines) l.reset();
@@ -48,7 +54,7 @@ void Room::process(float* data, int frames) noexcept {
         float input[2]{data[i], data[i+1]};
         if (!pre[0].data.empty()) {
             for (int k = 0; k < 2; ++k) {
-                input[k] = pre[k].read();
+                if(preFrames)input[k]=pre[k].tap(preFrames);
                 pre[k].write(data[i+k]);
             }
         }

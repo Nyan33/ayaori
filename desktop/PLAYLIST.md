@@ -84,10 +84,11 @@ opt into following the last clip. Save a copy before opening in a new build.
 ## Route and replace instruments
 
 Right-click a track header to replace, rename or remove it. Removing a
-track also removes its inserts and automation. Automation for a different
-track that was merely placed here returns to its owner. `Ctrl+Z` restores
-the edit. Select a channel in the mixer to return to its track, or select
-a track to inspect its inserts in the mixer. Master never owns MIDI notes.
+track removes its inserts but keeps its curves marked **Missing**.
+Automation for a different track that was merely placed here returns to
+its owner. `Ctrl+Z` restores the edit. Select a channel in the mixer to
+return to its track, or select a track to inspect its inserts in the
+mixer. Master never owns MIDI notes.
 
 In the **Plug-ins** sidebar, **Enter** and double-click add the highlighted
 sound to a new track. **Replace · Bass**, for example, acts only on Bass.
@@ -174,8 +175,10 @@ appears directly below the track. `F8` reveals existing automation.
   editing. Delete removes a selected automation clip.
 
 The initial value applies before the first clip. Each ending value holds
-until the next clip starts. Targets: tempo, track gain and mute, plus
-Kinu's Morph A/B (wavetable only), Blend, Cutoff and Macros 1–4.
+until the next clip starts. For mixer strips, insert slots, instrument
+controls and third-party plug-ins, see [automating a control](CONTROL_CAPTURE.md).
+You can also automate tempo and Kinu's Morph A/B (wavetable only), Blend,
+Cutoff and Macros 1–4.
 
 **Current limits:** 16 instrument tracks; two independent sources per
 track, up to 4,096 notes per source; 8,192 quarter notes of address

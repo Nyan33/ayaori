@@ -197,6 +197,19 @@ int fxWindowsSmoke(const QString& dir){
     CHECK(restored && restored->findChild<QSpinBox*>("neptuniaPort")->value()==17);
     restored->close();pump();
     CHECK(w.effectEditors.isEmpty() && !w.sound.editorMetersWanted.load());
+    const bool fullDesktop=w.isWindow() && w.screen()->availableGeometry().contains(w.geometry()) && w.width()==1440;
+    if(fullDesktop){
+        // Exercise the opposite order too. Opening the second slot must
+        // not move the first editor or hide the insert list.
+        auto* eqFirst=open(2);CHECK(eqFirst);
+        const auto firstPosition=eqFirst->pos();
+        auto* delaySecond=open(1);CHECK(delaySecond);
+        const QRect chain(list->mapToGlobal(QPoint()),list->size());
+        CHECK(eqFirst->pos()==firstPosition && !eqFirst->geometry().intersects(delaySecond->geometry()));
+        CHECK(!chain.intersects(eqFirst->geometry()) && !chain.intersects(delaySecond->geometry()));
+        eqFirst->close();delaySecond->close();pump();
+        CHECK(w.effectEditors.isEmpty());
+    }
     // Real audio through the reopened project; direct captures of the
     // running Qt widgets. Never read a physical desktop in this test.
     auto* echo=open(1);
@@ -219,8 +232,10 @@ int fxWindowsSmoke(const QString& dir){
         return w.screen()->grabWindow(0,origin.x(),origin.y(),w.width(),w.height()).save(dir+"/"+name+".png");
     };
     const auto initialPosition=echo->pos();
-    if(w.isWindow() && w.screen()->availableGeometry().contains(w.geometry()) && w.width()==1440){
+    if(fullDesktop){
+        const QRect chain(list->mapToGlobal(QPoint()),list->size());
         CHECK(!equalizer->geometry().intersects(echo->geometry()));
+        CHECK(!chain.intersects(equalizer->geometry()) && !chain.intersects(echo->geometry()));
     }
     CHECK(open(1)==echo && echo->pos()==initialPosition);
     advance();advance();advance();

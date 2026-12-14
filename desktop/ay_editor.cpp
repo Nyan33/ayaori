@@ -2,6 +2,9 @@
 #include "selector.hpp"
 #include "ay_host.hpp"
 #include "window.hpp"
+#include "capture_bar.hpp"
+#include <cmath>
+#include <QScreen>
 #include <QComboBox>
 #include <QDialog>
 #include <QDir>
@@ -14,6 +17,7 @@
 #include <QVBoxLayout>
 #include <cstring>
 #include <stdexcept>
+#include <thread>
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -29,8 +33,15 @@ struct Editor final:Panel {
     Code code;
     sdk::Instance controls;
     sdk::State current;
+    // AyEditorHostV1 callbacks belong to the UI thread. A companion's
+    // worker must never touch Qt state or steal a pending capture.
+    const std::thread::id uiThread=std::this_thread::get_id();
     uint32_t gesture=0;
+    float startValue=0;
     bool closing=false;
+    uint64_t armAtBegin=0;
+    CaptureBar* capture=nullptr;
+    QTimer* companionWatch=nullptr;
     std::unique_ptr<QDialog> generic;
     QMap<uint32_t,QWidget*> widgets;
 #ifndef _WIN32
@@ -45,8 +56,12 @@ struct Editor final:Panel {
         :owner(h),track(t),code(std::move(c)),controls(*code->module,Rate){
         sync(b);
         if(!code->pkg.editor.isEmpty()){
-            try{loadCompanion();return;}
-            catch(const std::exception&){owner.w.status->setText("Editor unavailable. Showing instrument parameters.");}
+            try{loadCompanion();companionHeader();return;}
+            catch(const std::exception&){
+                if(handle){api->close(handle);api->destroy(handle);handle=nullptr;}
+                generic.reset();capture=nullptr;companionWatch=nullptr;
+                owner.w.status->setText("Editor unavailable. Showing instrument parameters.");
+            }
         }
         fallback();
     }
@@ -62,7 +77,9 @@ struct Editor final:Panel {
     void sync(const AyBinding& b) override{
         if(current==b.state)return;
         if(!controls.load(b.state))throw std::runtime_error("Instrument rejected saved parameters");
-        current=b.state;gesture=0;
+        current=b.state;gesture=0;restoreFields();
+    }
+    void restoreFields(){
         for(auto it=widgets.begin();it!=widgets.end();++it){
             QSignalBlocker noEvents(it.value());
             const auto v=controls.get(it.key());
@@ -72,11 +89,101 @@ struct Editor final:Panel {
         }
     }
     void present() override{
-        if(handle){if(!api->show(handle))throw std::runtime_error("Editor could not be opened");return;}
+        if(handle){
+            // ABI 2.1 owns its own native window. Keep host controls in a
+            // labelled tool window rather than modifying the plug-in surface.
+            // Some window systems ignore WA_ShowWithoutActivating. Show
+            // the host tools first so the editor still gets keyboard focus.
+            if(generic){
+                generic->setAttribute(Qt::WA_ShowWithoutActivating);
+                generic->show();companionWatch->start();
+            }
+            if(!api->show(handle)){
+                if(generic){generic->hide();companionWatch->stop();}
+                throw std::runtime_error("Editor could not be opened");
+            }
+            return;
+        }
         generic->showNormal();generic->raise();generic->activateWindow();
     }
-    bool commit(uint32_t param,float value){
-        if(closing || !controls.set(param,value))return false;
+    bool available() const{
+        return !closing && capture && capture->armed() && (!handle || api->visible(handle));
+    }
+    std::optional<ControlInfo> info(uint32_t id,float value) const{
+        const auto& binding=owner.w.song.tracks[track].ay.binding;
+        const auto& api=controls.api();
+        if(binding)for(uint32_t i=0;i<api.parameter_count;++i)
+            if(api.parameters[i].id==id)return parameterInfo(api.parameters[i],*binding,value);
+        return {};
+    }
+    void submit(uint32_t id,ControlInfo control,bool touched=false){
+        capture->cancel();
+        const auto source=owner.w.song.tracks[track].ay.binding;
+        // Never mutate the song while a companion is inside its edit
+        // callback. The bar is destroyed on replacement, even for an
+        // identical package; a late completion cannot target the new one.
+        auto ticket=capture->generation();
+        QTimer::singleShot(0,capture,[this,id,source,ticket,touched,control=std::move(control)]{
+            if(closing || ticket!=capture->generation() || !capture->isVisible() || (handle && !api->visible(handle)) ||
+               !source || source!=owner.w.song.tracks[track].ay.binding)return;
+            const auto key=ControlKey::make(track,DeviceKind::AyInstrument,id);
+            const auto target=controlTarget(key,control.steps>0);
+            if(!touched && owner.w.song.find(target))owner.w.placeAutomation(target);
+            else owner.w.captureParameter(key,control);
+        });
+    }
+    void setupCapture(QVBoxLayout* box){
+        capture=new CaptureBar(generic.get(),owner.w.prefs.touch);
+        box->addWidget(capture);
+        const auto& api=controls.api();
+        for(uint32_t i=0;i<api.parameter_count;++i){
+            const auto& p=api.parameters[i];
+            if(!info(p.id,controls.get(p.id)))continue;
+            const auto group=QString::fromUtf8(p.group);
+            auto text=group.isEmpty()?QString():group+"  ·  ";
+            text+=QString::fromUtf8(p.name);
+            capture->add(p.id,text,[this,id=p.id]{
+                if(auto entry=info(id,controls.get(id)))submit(id,*entry);
+            });
+        }
+        capture->seal();
+    }
+    void companionHeader(){
+        generic=std::make_unique<QDialog>(&owner.w,Qt::Tool|Qt::WindowTitleHint|Qt::WindowCloseButtonHint);
+        generic->setObjectName("ayAutomation");
+        generic->setProperty("ayTrack",track);
+        generic->setWindowTitle(QString("%1 · %2 · %3").arg(track+1).arg(owner.w.trackTitle(track),code->pkg.name));
+        auto* layout=new QVBoxLayout(generic.get());setupCapture(layout);
+        generic->setFixedSize(300,generic->sizeHint().height());
+        const QRect available=owner.w.screen()->availableGeometry();
+        const int offset=track%6;
+        const auto point=owner.w.mapToGlobal(QPoint(15+track/6*305,80+offset*(generic->height()+38)));
+        generic->move(std::clamp(point.x(),available.left(),std::max(available.left(),available.right()-300)),
+                      std::clamp(point.y(),available.top()+30,std::max(available.top()+30,available.bottom()-generic->height())));
+        companionWatch=new QTimer(generic.get());companionWatch->setInterval(120);
+        QObject::connect(companionWatch,&QTimer::timeout,generic.get(),[this]{
+            if(!api->visible(handle) || !generic->isVisible()){
+                capture->cancel();generic->hide();companionWatch->stop();
+            }
+        });
+    }
+    bool commit(uint32_t param,float value,bool fromEditor=false){
+        if(closing)return false;
+        // Escape, editor closure or arming a different instance while the
+        // knob is still down must not turn a cancelled capture into a write.
+        if(fromEditor && armAtBegin && (!available() || armAtBegin!=capture->generation()))
+            return controls.load(current);
+        const auto old=fromEditor?startValue:controls.get(param);
+        if(!controls.set(param,value))return false;
+        if(available() && (!fromEditor || armAtBegin==capture->generation()) && old!=controls.get(param)){
+            if(auto control=info(param,controls.get(param))){
+                // Capture must be a single undoable edit, and not change
+                // the preset heard before the beginning of the new clip.
+                if(!controls.load(current))return false;
+                restoreFields();submit(param,*control,true);return true;
+            }
+            capture->unsupported();
+        }
         auto previous=current;
         current=controls.save();
         if(owner.apply(track,current))return true;
@@ -87,7 +194,7 @@ struct Editor final:Panel {
             Qt::WindowCloseButtonHint|Qt::WindowMaximizeButtonHint|Qt::WindowMinimizeButtonHint);
         generic->setObjectName("ayParameters");
         generic->setWindowTitle(code->pkg.name+" · "+owner.w.trackTitle(track));
-        auto* root=new QVBoxLayout(generic.get());
+        auto* root=new QVBoxLayout(generic.get());setupCapture(root);
         auto* scroll=new QScrollArea;scroll->setWidgetResizable(true);root->addWidget(scroll);
         auto* page=new QWidget;scroll->setWidget(page);
         auto* form=new QFormLayout(page);
@@ -120,11 +227,18 @@ struct Editor final:Panel {
                 value->setRange(param.minimum,param.maximum);
                 value->setSingleStep((param.flags&AY_DISCRETE)?1:std::max(0.0001,(param.maximum-param.minimum)/100.0));
                 value->setValue(controls.get(param.id));
+                QObject::connect(value,&QDoubleSpinBox::valueChanged,generic.get(),[this,id=param.id](double v){
+                    if(available())commit(id,float(v));
+                });
                 QObject::connect(value,&QDoubleSpinBox::editingFinished,generic.get(),[this,value,id=param.id]{
-                    commit(id,float(value->value()));
+                    // Refocusing a rounded copy of the loaded value is not
+                    // a request to change the instrument's stored precision.
+                    if(!available() && std::abs(value->value()-controls.get(id))>.5*std::pow(10.,-value->decimals()))
+                        commit(id,float(value->value()));
                 });
                 field=value;
             }
+            capture->context(field,param.id);
             label->setBuddy(field);field->setEnabled(param.minimum!=param.maximum);
             field->setObjectName("ayParam"+QString::number(param.id));
             field->setAccessibleName(label->text());
@@ -138,36 +252,41 @@ struct Editor final:Panel {
         QObject::connect(save,&QPushButton::clicked,generic.get(),[this]{owner.savePreset(track);});
         generic->resize(415,std::min(550,owner.w.height()-25));
     }
+    static bool onUiThread(void* context) noexcept {
+        return context && static_cast<Editor*>(context)->uiThread==std::this_thread::get_id();
+    }
     static int32_t read(void* context,uint32_t param,float* output) noexcept {
-        if(!context || !output)return 0;
+        if(!onUiThread(context) || !output)return 0;
         try{*output=static_cast<Editor*>(context)->controls.get(param);return 1;}catch(...){return 0;}
     }
     static int32_t edit(void* context,uint32_t stage,uint32_t id,float value) noexcept {
-        if(!context || !id)return 0;
+        if(!onUiThread(context) || !id)return 0;
         auto& self=*static_cast<Editor*>(context);
         if(self.closing)return 0;
         try{
             if(stage==AY_EDIT_BEGIN){
                 if(self.gesture)return 0;
-                (void)self.controls.get(id);self.gesture=id;return 1;
+                self.startValue=self.controls.get(id);
+                self.armAtBegin=self.available()?self.capture->generation():0;
+                self.gesture=id;return 1;
             }
             if(self.gesture!=id)return 0;
             if(stage==AY_EDIT_SET)return self.controls.set(id,value);
             if(stage!=AY_EDIT_END && stage!=AY_EDIT_CANCEL)return 0;
             self.gesture=0;
             if(stage==AY_EDIT_CANCEL)return self.controls.load(self.current);
-            if(self.commit(id,value))return 1;
+            if(self.commit(id,value,true))return 1;
             self.controls.load(self.current);return 0;
         }catch(...){return 0;}
     }
     static int32_t preview(void* context,uint32_t id,uint32_t midi,float velocity) noexcept {
-        if(!context || !id || midi>127)return 0;
+        if(!onUiThread(context) || !id || midi>127)return 0;
         auto& self=*static_cast<Editor*>(context);
         if(self.closing)return 0;
         try{return self.owner.preview(self.track,id,int(midi),velocity);}catch(...){return 0;}
     }
     static uint32_t meters(void* context,uint8_t* out,uint32_t capacity) noexcept {
-        if(!context)return 0;
+        if(!onUiThread(context))return 0;
         auto& self=*static_cast<Editor*>(context);
         if(self.closing)return 0;
         return self.owner.meters(self.track,out,capacity);

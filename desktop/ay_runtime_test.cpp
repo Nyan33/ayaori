@@ -13,6 +13,73 @@ using namespace ayaori;
 namespace host=ui::native;
 #define test(x) do{if(!(x))throw std::runtime_error("AYPLUG test line "+std::to_string(__LINE__)+": " #x);}while(false)
 
+namespace {
+float magnitude(const AyStem& stem,int frame){
+    for(const auto& chunk:stem.chunks)if(chunk.index==frame/AyStem::Block)
+        return std::abs(chunk.pcm[(frame%AyStem::Block)*2]);
+    return 0.f;
+}
+void controlTest(const host::Program& program,const AyBinding& binding){
+    if(binding.id!="org.ayaori.probe")return;
+    auto s=Song::blank(125);
+    s.minimumTicks=0;
+    test(s.activate(0));
+    auto& t=s.tracks[0];t.ay.binding=std::make_shared<AyBinding>(binding);
+    t.placements[0]={PPQ,PPQ};
+    t.clips[0].notes.push_back({s.nextId++,0,PPQ,60,106});
+    t.clips[0].notes.push_back({s.nextId++,0,Step,12,100});
+    const auto& api=program.module->api();
+    const auto level=host::parameterInfo(api.parameters[0],binding,.25f);
+    const auto gate=host::parameterInfo(api.parameters[1],binding,1.f);
+    test(level && gate && gate->steps==1 && !host::parameterInfo(api.parameters[1],binding,.5f));
+    test(!host::parameterInfo(api.parameters[2],binding,.6f));
+    const auto key=[](uint32_t id){return ControlKey::make(0,DeviceKind::AyInstrument,id);};
+    test(s.placeControl(key(7001),*level,0,PPQ));
+    s.automation.back().keys={{0,ControlScale/4,false},{Step,ControlScale,true},{PPQ,ControlScale,true}};
+    test(s.placeControl(key(7002),*gate,0,PPQ));
+    s.automation.back().keys={{0,ControlScale,true},{32,0,true},{64,ControlScale,true},{PPQ,ControlScale,true}};
+    test(s.valid());
+    for(int rate:{16000,44100,48000,96000}){
+        auto clock=timeline(s,rate);
+        const auto events=host::sequence(s,0,clock);
+        test(events.size()>12 && events.size()<300);
+        test(events[0].kind==AY_PARAMETER && events[0].lane==AY_GLOBAL && events[0].id==7001);
+        test(events[1].kind==AY_PARAMETER && events[1].id==7002);
+        test(events[2].kind==AY_ON && events[2].value==12 && events[3].kind==AY_ON && events[3].value==60);
+        const auto stem=host::render(program,s,0,rate).stem;
+        const int down=clock.frame(32),up=clock.frame(64);
+        if(rate==16000)test(down==256);
+        test(magnitude(*stem,0)==.03125f && magnitude(*stem,down-1)>.03125f);
+        test(!magnitude(*stem,down) && !magnitude(*stem,up-1) && magnitude(*stem,up)>.03125f);
+        test(magnitude(*stem,clock.frame(Step))==.125f);
+    }
+    auto alternate=s;
+    test(alternate.place(Tempo,0,PPQ,-1));
+    alternate.automation.back().keys.front().value=90;
+    alternate.automation.back().keys.back().value=190;
+    auto clock=timeline(alternate,Rate);
+    auto ramped=host::render(program,alternate,0,Rate).stem;
+    test(!magnitude(*ramped,clock.frame(32)) && magnitude(*ramped,clock.frame(32)-1)>.03125f);
+    // Two changes per sample exceed one block but fit multiple shorter
+    // SDK calls. Shifting every event by one sample catches bad rebasing.
+    host::Events dense{{0,AY_ON,0,42,0,60,1,0}};
+    for(uint32_t frame=0;frame<512;++frame){
+        dense.push_back({frame,AY_PARAMETER,AY_GLOBAL,7001,0,frame/512.f,0,0});
+        dense.push_back({frame,AY_PARAMETER,AY_GLOBAL,7002,0,1.f,0,0});
+    }
+    const auto render=host::synthesize(program,binding,Rate,512,dense,false).stem;
+    for(int frame:{0,1,126,127,254,255,256,257,511})test(magnitude(*render,frame)==frame/1024.f);
+    for(auto& e:dense)e.frame=0;
+    bool refused=false;
+    try{(void)host::synthesize(program,binding,Rate,512,dense,false);}catch(const std::runtime_error&){refused=true;}
+    test(refused);
+    s.automation.front().target.key.parameter=7003;
+    refused=false;
+    try{(void)host::render(program,s,0,Rate);}catch(const std::runtime_error&){refused=true;}
+    test(refused);
+    std::puts("AYPLUG: aligned Gate + Level, tempo ramp, dense subblocks and rejected unsupported parameter.");
+}
+}
 int main(int argc,char** argv)try{
     QCoreApplication app(argc,argv);
     const auto args=app.arguments();
@@ -24,6 +91,7 @@ int main(int argc,char** argv)try{
     host::Program module(pkg);
     sdk::Instance init(*module.module,Rate);
     auto binding=module.binding(init.save());test(binding.valid());
+    controlTest(module,binding);
     Song s;
     auto& t=s.tracks[0];t.ay.binding=std::make_shared<AyBinding>(binding);t.gain=100;
     auto& notes=t.clips[0].notes;

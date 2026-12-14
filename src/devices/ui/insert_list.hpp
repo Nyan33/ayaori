@@ -22,6 +22,7 @@ public:
     std::function<void(int)> choose, activate, power, remove, duplicate;
     std::function<void(int,int)> reorder;
     std::function<void(int,QPoint)> menu;
+    std::function<bool(int,bool,QPoint,std::function<void()>)> automation;
 private:
     Edits edit;
     FxBus* bus{};

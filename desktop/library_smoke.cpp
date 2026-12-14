@@ -5,7 +5,7 @@
 #include "src/devices/factory_bank.hpp"
 #include "browser.hpp"
 #include "library.hpp"
-#include "smoke_input.hpp"
+#include "automation_smoke.hpp"
 #include <QDialog>
 #include <QInputMethodEvent>
 #include <QCheckBox>
@@ -351,7 +351,19 @@ int librarySmoke(const QString& dir) try {
     auto modified=w.song;
     key(*editor,Qt::Key_Z,Qt::ControlModifier);CHECK(w.song==before);
     key(*editor,Qt::Key_Y,Qt::ControlModifier);CHECK(w.song==modified);
-    tap(morph,c,Qt::RightButton);
+    // An automatable dial now offers both actions on right-click.
+    bool typed=false;
+    QObject choice;
+    QTimer::singleShot(0,&choice,[&]{
+        auto* menu=qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        if(!menu)return;
+        const auto actions=menu->actions();
+        if(actions.size()>=2 && actions.first()->text()=="Create automation clip"
+           && actions.last()->text()=="Type value…"){
+            typed=true;menu->setActiveAction(actions.last());key(*menu,Qt::Key_Return);
+        }else menu->close();
+    });
+    tap(morph,c,Qt::RightButton);CHECK(typed);
     auto* box=morph->findChild<QDoubleSpinBox*>("typeValue");
     CHECK(box&&box->isVisible());box->setValue(39);key(*box,Qt::Key_Return);
     CHECK(inst.kinu->morphA==39);
@@ -371,21 +383,14 @@ int librarySmoke(const QString& dir) try {
     auto* add=editor->findChild<QToolButton*>("kinuAutomate");
     CHECK(selectParam&&add);
     progress("Kinu: automation lanes");
+    w.edit([&]{w.song.cycle={0,SongTicks};}); // Interior points at bars 2 through 5.
     const int mids[]={92,11,69,10500};
     for(int i=0;i<4;++i){
         selectParam->setCurrentIndex(i);
         add->click();w.window()->activateWindow();w.setFocus();QApplication::processEvents();
         const auto* curve=w.song.find({KinuTargets[i],2});
         CHECK(w.mode==View::Arrange && curve);
-        QTimer::singleShot(0,&w,[&,i]{
-            auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
-            if(!dialog)return;
-            dialog->findChild<QSpinBox*>("bar")->setValue(i+2);
-            dialog->findChild<QSpinBox*>("value")->setValue(mids[i]);
-            dialog->findChild<QPushButton*>("add")->click();
-            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
-        });
-        sendMouse(w.arrange,w.arrange->automationRect(curve->id).center(),QEvent::MouseButtonDblClick);
+        CHECK(workflow::addAutomationPoint(w,curve->id,i+2,mids[i]));
         CHECK(w.song.value({KinuTargets[i],2},(i+1)*4*PPQ)==mids[i]);
         if(i==3)CHECK(w.grab().save(dir+"/Kinu-automation.png"));
         w.changeView(View::Mixer);QApplication::processEvents();

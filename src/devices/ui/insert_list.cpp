@@ -172,6 +172,14 @@ void InsertList::mousePressEvent(QMouseEvent* e) {
     const bool knob=bounds(id,Mix).contains(point);
     if (!knob) unsetCursor();
     if (e->button()==Qt::RightButton) {
+        const bool toggle=bounds(id,Power).contains(point);
+        if(automation && (toggle || knob) && !e->modifiers().testFlag(Qt::ShiftModifier)){
+            std::function<void()> type;
+            if(knob)type=[self=QPointer<InsertList>(this),id,source=bus]{
+                if(self && self->bus==source && source->find(id))self->exact(id);
+            };
+            if(automation(id,toggle,e->globalPosition().toPoint(),std::move(type)))return;
+        }
         if (knob) exact(id); else menu(id,e->globalPosition().toPoint());
         return;
     }
@@ -214,7 +222,9 @@ void InsertList::updateHover(QPoint pos) {
     if (hover>=0) {
         int id=bus->entries[hover].id;
         if (bounds(id,Mix).contains(pos)) {
-            setCursor(Qt::SizeVerCursor); setToolTip("Slot mix   ·   Drag, wheel, Alt to reset, right click to type");
+            setCursor(Qt::SizeVerCursor); setToolTip(automation?
+                "Slot mix   ·   Drag, wheel, Alt to reset, right-click for automation or type":
+                "Slot mix   ·   Drag, wheel, Alt to reset, right click to type");
         } else if (bounds(id,Power).contains(pos)) {
             setCursor(Qt::ArrowCursor); setToolTip(bus->find(id)->enabled()?"Bypass this effect":"Enable this effect");
         } else {

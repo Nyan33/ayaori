@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include "control_binding.hpp"
 #include <array>
 #include <vector>
 
@@ -16,7 +17,7 @@ inline constexpr int MaxSignatures = 4096;
 // Stable wire IDs, never control indices. Owner 0 = song, 1..3 (1..16 in schema 10) = track ID.
 // Reserve new IDs for future devices; do not pretend to support unknown targets.
 enum class Param : int { Tempo=1, Gain=2, Mute=3, MorphA=101, MorphB=102, Blend=103, Cutoff=104,
-                         Macro1=105,Macro2=106,Macro3=107,Macro4=108 };
+                         Macro1=105,Macro2=106,Macro3=107,Macro4=108, Bound=1000, Switch=1001 };
 inline constexpr std::array KinuTargets{Param::MorphA,Param::MorphB,Param::Blend,Param::Cutoff};
 inline constexpr std::array KinuParams{Param::MorphA,Param::MorphB,Param::Blend,Param::Cutoff,
                                        Param::Macro1,Param::Macro2,Param::Macro3,Param::Macro4};
@@ -31,8 +32,13 @@ inline constexpr int MaxPlaylistClips=256;
 struct Target {
     Param param;
     int owner;
+    ControlKey key{};
     bool operator==(const Target&) const = default;
 };
+constexpr bool bound(Target t) noexcept {return t.param==Param::Bound || t.param==Param::Switch;}
+constexpr Target controlTarget(ControlKey key,bool stepped=false) noexcept {
+    return {stepped?Param::Switch:Param::Bound,0,key};
+}
 inline constexpr Target Tempo{Param::Tempo,0};
 struct Descriptor {
     Param param;
@@ -65,6 +71,7 @@ struct Automation {
     std::vector<Key> keys;
     // Absolute tick bounds. An omitted lane uses the parameter owner's row.
     int first=0, end=SongTicks, lane=-1;
+    ControlInfo info{};
     bool reposition(int start,int finish,int row);
     bool valid() const;
     double at(int tick) const;
@@ -132,6 +139,19 @@ public:
 };
 using GainCursor=AutomationCursor<GainMap,float>;
 using ControlCursor=AutomationCursor<MotionMap,double>;
+// Prepared once per song snapshot. A 2048-bar curve with two points is
+// still two points; controls keep no pointer back to a live UI instance.
+struct PreparedControl {
+    ControlKey key;
+    ControlInfo info;
+    MotionMap values;
+    double at(const ClockMap& time,int frame) const noexcept {
+        ControlCursor cursor(values,time);return info.native(cursor.at(frame));
+    }
+};
+using ControlBank=std::vector<PreparedControl>;
+using ControlBanks=std::array<ControlBank,devices::BusCount>;
+ControlBanks prepareControls(const Song&);
 using KinuControls=std::array<MotionMap,KinuParams.size()>;
 KinuControls controls(const Song&,int trackIndex,const ClockMap&);
 GainMap levels(const Song&, int trackIndex, const ClockMap&);

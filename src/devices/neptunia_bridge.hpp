@@ -26,6 +26,7 @@ inline Neptunia voiceState(const ::neptunia::Parameters& value,int port,bool ena
 class VoiceInsert {
 public:
     void prepare(const Neptunia&,int);
+    void retune(const Neptunia& p) noexcept {engine.setParameters(voiceParameters(p));}
     void continueFrom(VoiceInsert&) noexcept;
     void reset() noexcept;
     void process(float* audio,int count,float* dry,::neptunia::Telemetry&,

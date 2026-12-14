@@ -104,16 +104,25 @@ void removeAndReuse() {
         CHECK(!s.removeTrack(-1) && !s.removeTrack(Master));
         CHECK(s.removeTrack(t) && !s.removeTrack(t));
         CHECK(h.commit(before) && s.valid() && !tr.active && s.freeTrack()==std::min(t,LegacyTracks));
-        CHECK(s.automation.size()==2 && s.automation[0].lane==-1 && s.automation[1].lane==-1);
+        CHECK(s.automation.size()==3 && s.automation[0].lane==-1 && s.automation[1].lane==-1 && s.automation[2].lane==-1);
+        CHECK(s.find({Param::Gain,2}) && s.find(Tempo));
+        auto absent=s.automation[0];
+        CHECK(absent.target.key.orphan==absent.id && absent.info.name=="Kinu · Macro 1" &&
+              absent.info.source=="To remove" && absent.keys.size()==before.automation[0].keys.size());
+        for(size_t i=0;i<absent.keys.size();++i){
+            const auto& a=absent.keys[i];const auto& b=before.automation[0].keys[i];
+            CHECK(a.tick==b.tick && a.hold==b.hold && std::lround(absent.info.native(a.value))==b.value);
+        }
         CHECK(!s.find({Param::Macro1,t+1}) && s.nextId==before.nextId);
         CHECK(decode(encode(s))==s);
         const auto removed=s;
         CHECK(h.undo() && s==before && h.redo() && s==removed);
         CHECK(s.activate(t) && s.valid() && s.rack.bus[t]==FxBus{} && tr.name.empty());
+        CHECK(!s.attached(absent) && !s.find({Param::Macro1,t+1}) && *s.clipById(absent.id)==absent);
         const int expected=t<LegacyTracks ? before.tracks[t].clips[0].id : before.nextId;
         CHECK(tr.clips[0].id==expected && tr.clips[0].notes.empty());
     }
-    std::cout << "Track removal clears its rack and owned automation; foreign lanes and undo survive\n";
+    std::cout << "Track removal detaches owned curves; foreign lanes and undo survive\n";
 }
 void rejectHidden() {
     const auto original=Song::blank();

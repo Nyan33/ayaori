@@ -54,6 +54,15 @@ void Eq::prepare(const Equalizer& eq, int sampleRate) noexcept {
     }
 }
 
+void Eq::retune(const Equalizer& eq) noexcept {
+    // Preserve filter memory through coefficient changes. Muted bands do
+    // not inherit stale history if they are switched back in.
+    const auto previous=sections;
+    prepare(eq,rate);
+    for(size_t i=0;i<sections.size();++i)
+        if(!sections[i].bypass && !previous[i].bypass)sections[i].memory=previous[i].memory;
+}
+
 void Eq::reset() noexcept {
     for (auto& b : sections) b.memory = {};
 }

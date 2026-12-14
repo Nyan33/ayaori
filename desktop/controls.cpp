@@ -316,6 +316,19 @@ void glyph(QPainter& p,G g,QRectF r,QColor c,bool latched) {
         magnet.lineTo(17,3);magnet.lineTo(13,3);magnet.lineTo(13,10);
         magnet.arcTo(7,7,6,6,0,-180);magnet.lineTo(7,3);magnet.closeSubpath();
         p.drawPath(magnet);stroke(3,7,7,7);stroke(13,7,17,7);break;}
+    case G::Capture: {
+        // A rotary pointer and a separate target: hollow at rest, solid when armed.
+        pen(1.9);
+        p.drawEllipse(QPointF(8,12),5.95,5.95);
+        pen(2.15);
+        if(latched)stroke(8,12,10.8,9.2);
+        else stroke(8,12,5.45,9.1);
+        const QPolygonF target{{15.6,1.0},{19.0,4.4},{15.6,7.8},{12.2,4.4}};
+        if(latched)fill();else pen(1.45);
+        p.drawPolygon(target);
+        break;
+    }
+
     case G::Count:break;
     }
     p.restore();
@@ -487,7 +500,7 @@ void Button::paintEvent(QPaintEvent*) {
     // An independent latch has an inlaid witness mark. Mutually exclusive
     // editor/tool keys use just the lowered cap, even with colour turned off.
     if(hardware && isChecked() && isEnabled() &&
-            (symbol==G::Loop || symbol==G::Metronome || symbol==G::Follow ||
+            (symbol==G::Loop || symbol==G::Metronome || symbol==G::Follow || symbol==G::Capture ||
              symbol==G::Browser || symbol==G::Ghost ||
              symbol==G::PitchSnap || symbol==G::Keyboard)){
         p.setPen(Qt::NoPen);p.setBrush(color);

@@ -18,7 +18,8 @@ struct Reverb {
 // Prepared storage is reused even when the host seeks or loops.
 class Room {
 public:
-    void prepare(const Reverb&, int rate);
+    void prepare(const Reverb&,int rate,bool dynamic=false);
+    void retune(const Reverb&,int rate) noexcept;
     void reset() noexcept;
     bool active() const noexcept { return wet > 0; }
     void continueFrom(Room& old) noexcept;
@@ -30,10 +31,16 @@ private:
         float filter{}, decay{};
         void reset() noexcept { cursor = valid = 0; filter = 0; }
         float read() const noexcept { return valid == int(data.size()) ? data[cursor] : 0; }
+        float tap(int delay) const noexcept {
+            if(delay<=0 || delay>valid)return 0;
+            const auto offset=cursor-delay;
+            return data[offset<0?int(data.size())+offset:offset];
+        }
         void write(float value) noexcept;
     };
     std::array<Line,8> lines;
     std::array<Line,2> pre;
+    int preFrames{};
     float wet{}, damp{};
 };
 } // namespace ayaori::devices

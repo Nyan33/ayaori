@@ -22,6 +22,8 @@ struct Delay {
 class Echo {
 public:
     void prepare(const Delay&, int rate);
+    void reserveTaps(int ticks,int ms,int rate);
+    void retune(const Delay& d) noexcept {settings=d;}
     void reset() noexcept { cursor = valid = 0; }
     bool active() const noexcept { return settings.enabled; }
     // Transfer the line, not the controls, on a live revision. Different

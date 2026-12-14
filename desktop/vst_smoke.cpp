@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "window.hpp"
+#include "smoke_input.hpp"
+#include "src/devices/native_fields.hpp"
 #include "browser.hpp"
 #include "library.hpp"
 #include <QCheckBox>
@@ -42,6 +44,91 @@ QDialog* activePicker(bool effects=false){
     if(!picker||picker->objectName()!=(effects?"fxCatalog":"instrumentCatalog"))
         throw std::runtime_error("Expected a shared device picker, not a path dialog");
     return picker;
+}
+// The offscreen platform intentionally cannot embed an X11/HWND editor.
+// Exercise the same instance-scoped parameter-list fallback available on
+// computers where a plug-in has no compatible custom view.
+void captureVst(Window& w,const QDir& out,bool fx,const QString& name,double amount,bool stepped){
+    const auto pristine=std::make_unique<Song>(w.song);
+    bool done=false,valid=false;
+    QTimer driver;
+    QObject::connect(&driver,&QTimer::timeout,&w,[&]{
+        auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if(!dialog || dialog->objectName()!="vstParameters")return;
+        driver.stop();done=true;
+        auto* arm=dialog->findChild<QAbstractButton*>("captureArm");
+        auto* list=dialog->findChild<QListWidget*>();
+        auto* value=dialog->findChild<QDoubleSpinBox*>();
+        auto* search=dialog->findChild<QLineEdit*>();
+        auto* hint=dialog->findChild<QLabel*>("captureHint");
+        if(!arm || !list || !value || !search || !hint || !arm->isEnabled()){
+            dialog->reject();return;
+        }
+        search->setText(name);
+        const auto items=list->findItems(name,Qt::MatchExactly);
+        if(items.size()!=1){dialog->reject();return;}
+        list->setCurrentItem(items.front());
+        arm->click();QApplication::processEvents();
+        if(!arm->isChecked()){dialog->reject();return;}
+        key(*dialog,Qt::Key_Escape);
+        if(arm->isChecked() || !dialog->isVisible()){dialog->reject();return;}
+        arm->click();QApplication::processEvents();
+        if(!arm->isChecked() || !value->isEnabled() ||
+           (QApplication::platformName()=="offscreen" && !hint->text().startsWith("Use the list")) ||
+           !dialog->grab().save(out.filePath(fx?"capture-effect.png":"capture-instrument.png"))){
+            dialog->reject();return;
+        }
+        // Selecting another row is not a gesture. A real switch step
+        // or one text entry must accept without an extra confirmation.
+        value->setFocus();
+        if(stepped)key(*value,Qt::Key_Up);
+        else{
+            value->selectAll();
+            for(auto ch:QString::number(amount)){
+                QKeyEvent e(QEvent::KeyPress,ch.unicode(),Qt::NoModifier,QString(ch));
+                QApplication::sendEvent(value,&e);
+            }
+            key(*value,Qt::Key_Return);
+        }
+        valid=dialog->result()==QDialog::Accepted;
+        if(!valid)dialog->reject();
+    });
+    driver.start(25);
+    if(fx){
+        w.changeView(View::Mixer);w.mixer->inspect(2);QApplication::processEvents();
+        auto* options=w.mixer->findChild<QAbstractButton*>("vstMixer");
+        if(!options || !options->isVisible())throw std::runtime_error("No VST3 insert options");
+        options->click();QApplication::processEvents();
+        auto* menu=qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        auto* act=menu?menu->findChild<QAction*>("vstFxParameters"):nullptr;
+        if(!act || !act->isEnabled())throw std::runtime_error("Missing effect automation entry point");
+        menu->setActiveAction(act);key(*menu,Qt::Key_Return);
+    }else{
+        w.resize(1440,900);w.activateWindow();w.setFocus();QApplication::processEvents();
+        auto* menu=w.projectMenu;
+        const auto button=w.menus->actionGeometry(menu->menuAction());
+        if(!w.menus->isVisible() || !w.menus->rect().contains(button))
+            throw std::runtime_error("Project key outside the full desktop toolbar");
+        tap(w.menus,button.center());
+        auto* vst=menu->findChild<QMenu*>("vstMenu");
+        if(w.track!=2 || QApplication::activePopupWidget()!=menu || !vst)
+            throw std::runtime_error("No Project menu for the selected VST3 instrument");
+        menu->setActiveAction(vst->menuAction());key(*menu,Qt::Key_Right);
+        QAction* action=nullptr;
+        for(auto* candidate:vst->actions())
+            if(candidate->text()=="Instrument parameters…")action=candidate;
+        if(!action || !action->isEnabled() || !vst->isVisible())
+            throw std::runtime_error("Missing instrument automation entry point");
+        vst->setActiveAction(action);key(*vst,Qt::Key_Return);
+    }
+    waitFor([&]{return done;},"Capture window did not appear");
+    if(!valid || w.mode!=View::Arrange || w.song.automation.size()!=pristine->automation.size()+1 ||
+       w.song.tracks!=pristine->tracks)throw std::runtime_error("Capture changed patch, made extra clips or did not finish");
+    const auto& c=w.song.automation.back();
+    if(c.lane!=2 || c.first!=0 || c.target.key.bus()!=2 || c.info.name!=name.toStdString() ||
+       c.target.key.device!=(fx?DeviceKind::VstInsert:DeviceKind::VstInstrument) ||
+       c.keys.front().hold!=stepped || c.keys.front().value!=c.info.encode(amount))
+        throw std::runtime_error("Captured lane points at wrong control");
 }
 void configureSources(Window& w,QDialog& picker,const QString& module,const QString& effect){
     bool configured=false;
@@ -291,7 +378,28 @@ int vstSmoke(const QString& dir,const QString& module,const QString& effect) try
         w.sound.stop();
         return playback;
     };
+    auto energy=[](const auto& audio,double hz){
+        double sine=0,cosine=0;
+        for(int i=8000;i<32000;++i){
+            const double angle=2*std::numbers::pi*hz*i/48000.;
+            const double window=.5-.5*std::cos(2*std::numbers::pi*(i-8000)/23999.);
+            const double x=window*audio[2*i];
+            sine+=x*std::sin(angle);cosine+=x*std::cos(angle);
+        }
+        return std::hypot(sine,cosine);
+    };
     const auto poly=collect();
+    {
+        const auto pristine=std::make_unique<Song>(w.song);
+        captureVst(w,out,false,"Mono Mode",100,true);wait();
+        const auto automated=collect();
+        if(energy(poly,391.995)<1. || energy(automated,391.995)>.02*energy(poly,391.995) ||
+           energy(automated,261.626)<.5*energy(poly,261.626))
+            throw std::runtime_error("Captured Mono did not reach Dexed's note allocator");
+        w.undo();wait();
+        if(*pristine!=w.song || collect()!=poly)throw std::runtime_error("Mono did not undo in one operation");
+        std::puts("Dexed: captured a discrete Mono Mode envelope, no preset write, one Undo.");
+    }
     liveSmoke(w,run.path());
     if(collect()!=poly)throw std::runtime_error("Live input changed the cached arrangement");
     w.keyAction->trigger();
@@ -335,16 +443,6 @@ int vstSmoke(const QString& dir,const QString& module,const QString& effect) try
     if(liveMono.size()<2*32000)throw std::runtime_error("Live patch change was silent");
     w.stop();
     auto played=collect();
-    auto energy=[](const auto& audio,double hz){
-        double sine=0,cosine=0;
-        for(int i=8000;i<32000;++i){
-            const double angle=2*std::numbers::pi*hz*i/48000.;
-            const double window=.5-.5*std::cos(2*std::numbers::pi*(i-8000)/23999.);
-            const double x=window*audio[2*i];
-            sine+=x*std::sin(angle);cosine+=x*std::cos(angle);
-        }
-        return std::hypot(sine,cosine);
-    };
     if(energy(poly,391.995)<1. || energy(played,391.995)>.02*energy(poly,391.995) ||
        energy(played,261.626)<.5*energy(poly,261.626))
         throw std::runtime_error("Mono changed the UI but not the expected audio pitches");
@@ -395,6 +493,39 @@ int vstSmoke(const QString& dir,const QString& module,const QString& effect) try
             if(!(wetPower>0&&corr>.999&&leading<wetPower*1.e-6))
                 throw std::runtime_error("ADelay did not reproduce the dry input one second later");
             std::cout<<"ADelay: delayed by "<<Rate<<" frames, dry/echo correlation="<<corr<<'\n';
+            const auto prior=std::make_unique<Song>(w.song);
+            const auto cached=w.vstWetSnapshot()[2];
+            if(!w.placeAutomation(controlTarget(devices::stripKey(devices::Master,devices::Native::Pan)),-1,0,PPQ)
+               || w.vstWetSnapshot()[2]!=cached)
+                throw std::runtime_error("Master automation invalidated unrelated VST3 print");
+            w.undo();
+            if(w.song!=*prior || w.vstWetSnapshot()[2]!=cached)
+                throw std::runtime_error("Master Undo changed VST3 print");
+            captureVst(w,out,true,"Delay",25,false);waitFx();
+            const auto shorter=collect();
+            double diff=0,power=0;
+            for(int i=0;i<Rate;++i){
+                const double error=shorter[i+Rate/2]-reopened[i];
+                diff+=error*error;power+=double(reopened[i])*reopened[i];
+            }
+            if(!(power>0 && diff<1.e-4*power))throw std::runtime_error("ADelay 0.25 s did not reach effect input");
+            w.undo();waitFx();
+            if(w.song!=*prior || collect()!=wet)throw std::runtime_error("ADelay capture did not undo in one step");
+            w.undo(true);waitFx();
+            const auto changed=out.filePath("automated.ayaori");
+            if(!w.saveAs(changed))throw std::runtime_error("Could not save ADelay capture");
+            w.load(Song{});w.openFile(changed);wait();waitFx();
+            if(collect()!=shorter)throw std::runtime_error("ADelay envelope not restored");
+            const auto file=pathOf(out.filePath("automated.wav"));
+            exportSong(w.song,file,spec,nullptr,w.vstSnapshot(),w.vstWetSnapshot());
+            const auto audio=readWav(file);
+            if(!audio || audio->pcm.size()!=shorter.size())throw std::runtime_error("Wrong automated export length");
+            for(size_t n=0;n<shorter.size();++n)if(std::abs(audio->pcm[n]-quantize(shorter[n]))>1)
+                throw std::runtime_error("ADelay automation playback/export mismatch");
+            w.load(Song{});w.openFile(project);wait();
+            // The original project was saved before the insert was attached.
+            w.load(*prior);wait();waitFx();
+            std::puts("ADelay: captured from Mixer, 0.25 s, undo/redo, save/reopen, playback vs WAV.");
         }
         w.edit([&]{w.song.tracks[2].externalFx.mix=50;});
         const auto half=collect();

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "window.hpp"
+#include "control_lane.hpp"
 #include "effect_editor.hpp"
 #include "ui/editor.hpp"
 #include "src/devices/neptunia_bridge.hpp"
@@ -53,7 +54,7 @@ class VoiceEditor final : public EffectEditor {
         preview.stop();
         auto* p=current();
         if(save && p && *p==base && draft!=base){
-            w.edit([&]{*p=draft;});
+            if(!captureDraft(draft))w.edit([&]{*p=draft;});
         }else if(heardDraft && w.sound.playing()){
             w.sound.publish(w.compileLive(w.song));
         }
@@ -71,9 +72,21 @@ public:
         setObjectName("neptuniaDialog");
         auto box=new QVBoxLayout(this);
         box->setContentsMargins(0,0,0,0);
+        box->setSpacing(0);
+        addCapture(box);
         box->addWidget(panel);
         panel->setObjectName("neptuniaEditor");
         panel->setAccessibleName("Neptunia pitch and formant");
+        using devices::Native;
+        const auto bind=[&](QString name,Native field){
+            const auto key=devices::insertKey(bus,*live(),field);
+            for(const auto& tag:{name,name+"Value"})
+                if(auto* control=panel->findChild<QWidget*>("neptunia"+tag))w.controlMenu(control,key);
+        };
+        bind("Pitch",Native::Transpose);bind("Formant",Native::Formant);
+        bind("Correction",Native::Correction);bind("Speed",Native::Speed);
+        bind("Glide",Native::Glide);bind("Chromatic",Native::Auto);
+        bind("Tonic",Native::Tonic);bind("Scale",Native::Scale);
         preview.setSingleShot(true);
         preview.setInterval(32);
         connect(&preview,&QTimer::timeout,this,[this]{audition();});
@@ -90,7 +103,8 @@ public:
             if(dragging){
                 if(!preview.isActive() && w.sound.playing())preview.start();
             }else if(draft!=*slot){
-                w.edit([&]{*slot=draft;});
+                if(!captureDraft(draft))w.edit([&]{*slot=draft;});
+                else refresh();
             }
         };
         panel->onEndEdit=[this]{finish(true);};

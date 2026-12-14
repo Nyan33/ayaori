@@ -464,7 +464,10 @@ struct Window final:QWidget {
     void duplicate();
     void mute(int index);
     void automation(Target);
-    int placeAutomation(Target,int lane=-1,int first=-1,int end=-1);
+    int placeAutomation(Target,int lane=-1,int first=-1,int end=-1,const ControlInfo* supplied=nullptr);
+    int captureParameter(ControlKey,const ControlInfo&);
+    void showAutomationMenu(QPoint global,Target target,std::function<void()> exact={});
+    void controlMenu(QWidget*,ControlKey);
     void editAutomation(int clipId,int point=0);
     void removeAutomation(int clipId);
     void automationMenu(QWidget*,Target);

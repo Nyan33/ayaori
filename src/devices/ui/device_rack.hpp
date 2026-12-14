@@ -21,6 +21,8 @@ public:
     // Studio separates the chain from the editors. A browser-style host
     // can keep the rack's default integrated presentation instead.
     void setInsertOpener(std::function<void(int bus,int slotId)>);
+    void setSlotMenu(std::function<bool(int bus,int slotId,bool power,QPoint at,std::function<void()>)>);
+    void setSlotCapture(std::function<std::function<void()>(int,int,bool,int)>);
     void setChainMonitor(QWidget*); // takes ownership
     // Show one insert with no bus browser. The host owns the single-slot
     // draft and commits its parameters atomically to the live slot.

@@ -38,6 +38,9 @@ struct Compressor {
 class Comp {
 public:
     void prepare(const Compressor&, int sampleRate) noexcept;
+    void retune(const Compressor& c,int rate) noexcept {
+        const auto memory=reduction;prepare(c,rate);reduction=memory;
+    }
     void reset() noexcept { reduction = 0; }
     void continueFrom(const Comp& old) noexcept {
         if (enabled && old.enabled) reduction = old.reduction;
@@ -66,6 +69,9 @@ struct Limiter {
 class Guard {
 public:
     void prepare(const Limiter&, int sampleRate) noexcept;
+    void retune(const Limiter& c,int rate) noexcept {
+        const auto memory=gain;prepare(c,rate);gain=memory;
+    }
     void reset() noexcept { gain = 1; }
     void continueFrom(const Guard& old) noexcept {
         if (enabled && old.enabled) gain = old.gain;

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "ay_runtime.hpp"
+#include "../plugin_motion.hpp"
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFileInfo>
@@ -149,6 +150,21 @@ uint32_t Result::read(int frame,uint8_t* out,uint32_t cap) const noexcept{
     --it;if(cap<it->count || it->count>it->bytes.size())return 0;
     std::memcpy(out,it->bytes.data(),it->count);return it->count;
 }
+std::optional<ControlInfo> parameterInfo(const AyParam& p,const AyBinding& binding,float value){
+    if(!(p.flags&AY_AUTOMATE) || p.lanes || !p.id || !p.name || !(p.maximum>p.minimum) ||
+       !std::isfinite(p.minimum) || !std::isfinite(p.maximum) ||
+       !std::isfinite(value) || value<p.minimum || value>p.maximum)return {};
+    int steps=0;
+    if(p.flags&AY_DISCRETE){
+        const double count=double(p.maximum)-p.minimum;
+        if(std::trunc(p.minimum)!=p.minimum || std::trunc(p.maximum)!=p.maximum ||
+           std::trunc(value)!=value || count>ControlScale)return {};
+        steps=int(count);
+    }
+    ControlInfo result{p.name,"",binding.id+":"+binding.binarySha,p.minimum,p.maximum,value,steps};
+    if(!result.valid())return {};
+    return result;
+}
 Events sequence(const Song& song,int track,const ClockMap& clock){
     Events events;uint32_t serial=0;
     auto add=[&](int at,uint32_t kind,int pitch,float velocity=0,int duration=0){
@@ -203,16 +219,23 @@ Events sequence(const Song& song,int track,const ClockMap& clock){
         }
         add(end,AY_OFF,n.pitch);
     });
+    pluginControlPoints(song,track,DeviceKind::AyInstrument,clock,
+        [&](const ControlKey& k,const ControlInfo&,int frame,double v,bool){
+            require(events.size()<1024*1024,"AYPLUG sequence exceeds the event budget");
+            events.push_back({uint32_t(frame),AY_PARAMETER,AY_GLOBAL,k.parameter,0,float(v),0,0});
+        });
     auto order=[&](const AyEvent& e){
         if(e.kind==AY_OFF)return 0;
-        if(e.kind==AY_GLIDE)return 3;
-        return source.command(int(e.value))?1:2;
+        if(e.kind==AY_PARAMETER)return 1;
+        if(e.kind==AY_GLIDE)return 4;
+        return source.command(int(e.value))?2:3;
     };
     std::stable_sort(events.begin(),events.end(),[&](const AyEvent& a,const AyEvent& b){
         if(a.frame!=b.frame)return a.frame<b.frame;
         const int x=order(a),y=order(b);
         if(x!=y)return x<y;
-        return x==1 && a.value<b.value;
+        if(x==1)return a.id<b.id;
+        return x==2 && a.value<b.value;
     });
     return events;
 }
@@ -234,15 +257,24 @@ Result synthesize(const Program& program,const AyBinding& binding,int rate,int f
     for(int pos=0;pos<frames;pos+=AyStem::Block){
         if(stop && stop->load(std::memory_order_relaxed))throw std::runtime_error("AYPLUG render cancelled");
         const int count=std::min(frames-pos,AyStem::Block);
-        const size_t start=cursor;
-        while(cursor<events.size() && events[cursor].frame<uint32_t(pos+count)){
-            events[cursor].frame-=uint32_t(pos);++cursor;
-        }
-        require(cursor-start<=AY_MAX_EVENTS,"Too many AYPLUG events in one block");
         AyStem::Chunk chunk{pos/AyStem::Block,{}};
-        AyBlockV2 block{sizeof(AyBlockV2),uint32_t(count),uint64_t(pos),nullptr,chunk.pcm.data(),
-                        cursor>start?&events[start]:nullptr,uint32_t(cursor-start),0};
-        require(synth.process(block)==AY_OK,"AYPLUG could not render this block");
+        // ABI2 bounds both frames and events. Split a dense block before
+        // a timestamp, never inside a group sharing one sample offset.
+        for(int at=pos;at<pos+count;){
+            int end=pos+count;
+            if(events.size()-cursor>AY_MAX_EVENTS)
+                end=int(std::min(uint32_t(end),events[cursor+AY_MAX_EVENTS].frame));
+            require(end>at,"Too many simultaneous AYPLUG events on one sample");
+            const size_t start=cursor;
+            while(cursor<events.size() && events[cursor].frame<uint32_t(end)){
+                events[cursor].frame-=uint32_t(at);++cursor;
+            }
+            AyBlockV2 block{sizeof(AyBlockV2),uint32_t(end-at),uint64_t(at),nullptr,
+                            chunk.pcm.data()+2*(at-pos),cursor>start?&events[start]:nullptr,
+                            uint32_t(cursor-start),0};
+            require(synth.process(block)==AY_OK,"AYPLUG could not render this block");
+            at=end;
+        }
         if(capture && pos+count>=nextSnapshot && result.meters.size()<65536){
             Snapshot s;s.lastFrame=pos+count;s.count=synth.capture(s.bytes);
             if(s.count)result.meters.push_back(s);
@@ -258,6 +290,21 @@ Result synthesize(const Program& program,const AyBinding& binding,int rate,int f
 Result render(const Program& program,const Song& song,int track,int rate,int minimumTicks,bool meters,const Stop& stop){
     require(track>=0 && track<MaxTracks && song.tracks[track].ay.binding && song.valid() &&
             rate>=8000 && rate<=192000 && minimumTicks>=0 && minimumTicks<=MaxSongTicks,"Invalid AYPLUG render request");
+    const auto& b=*song.tracks[track].ay.binding;
+    program.verify(b);
+    const auto& api=program.module->api();
+    for(const auto& clip:song.automation){
+        const auto& k=clip.target.key;
+        if(k.orphan || k.device!=DeviceKind::AyInstrument || k.bus()!=track)continue;
+        const AyParam* parameter=nullptr;
+        for(uint32_t i=0;i<api.parameter_count;++i)
+            if(api.parameters[i].id==k.parameter){parameter=api.parameters+i;break;}
+        require(parameter,"AYPLUG parameter no longer exists");
+        const auto info=parameterInfo(*parameter,b,float(clip.info.initial));
+        require(info && info->minimum==clip.info.minimum && info->maximum==clip.info.maximum &&
+                info->steps==clip.info.steps && info->name==clip.info.name && info->unit==clip.info.unit,
+                "AYPLUG parameter is not automatable or its range changed");
+    }
     const int end=std::max(minimumTicks,song.endTick());
     const auto clock=timeline(song,rate,end);
     return synthesize(program,*song.tracks[track].ay.binding,rate,clock.frame(end),sequence(song,track,clock),meters,stop);

@@ -73,6 +73,7 @@ class Dial final : public QWidget {
 public:
     bool cancelGesture();
     Dial(int& value, DialSpec spec, Edits, QWidget* parent = nullptr);
+    std::function<void(QPoint,std::function<void()>)> parameterMenu;
     QSize sizeHint() const override { return {110,136}; }
     QSize minimumSizeHint() const override { return {70,97}; }
 private:

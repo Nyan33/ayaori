@@ -24,7 +24,7 @@
 #include <cstring>
 #include <memory>
 
-#include "smoke_input.hpp"
+#include "automation_smoke.hpp"
 
 namespace ui {
 int playlistSmoke(Window&,const QString&);
@@ -338,26 +338,22 @@ int smoke(const QString& dir) {
     auto cyclePath=isolated.filePath("cycles.ayaori");
     CHECK(w.saveAs(cyclePath));w.load(Song{});w.openFile(cyclePath);CHECK(w.song==cycled);
     w.seek(17*PPQ);CHECK(capture("patterns"));
-    w.load(changed);
+    // Place points at bar 5 in an explicit eight-bar selection. A fresh
+    // clip without a ruler selection now covers only one bar.
+    auto eightBars=std::make_unique<Song>(changed);
+    eightBars->cycle={0,SongTicks};w.load(*eightBars);
     auto editCurve=[&](int lane,int middle,bool accept){
         const auto target=lane==0?Tempo:Target{Param::Gain,(lane+1)/2};
         w.automation(target);
-        auto id=w.song.find(target)->id;
-        QTimer::singleShot(0,&w,[&,middle,accept]{
-            auto d=qobject_cast<QDialog*>(QApplication::activeModalWidget());
-            if(!d)return;
-            d->findChild<QSpinBox*>("bar")->setValue(5);
-            d->findChild<QSpinBox*>("value")->setValue(middle);
-            d->findChild<QPushButton*>("add")->click();
-            d->findChild<QDialogButtonBox*>()->button(accept?QDialogButtonBox::Ok:QDialogButtonBox::Cancel)->click();
-        });
-        sendMouse(w.arrange,w.arrange->automationRect(id).center(),QEvent::MouseButtonDblClick);
+        auto* clip=w.song.find(target);
+        const bool ok=clip && workflow::addAutomationPoint(w,clip->id,5,middle,accept);
         w.activateWindow();w.setFocus();QApplication::processEvents();
+        return ok;
     };
-    editCurve(0,143,false);CHECK(w.song.find(Tempo)->keys.size()==2);
-    w.undo();CHECK(w.song==changed);
-    editCurve(0,143,true);CHECK(w.song.value(Tempo,ClipTicks)==143);
-    editCurve(1,38,true);editCurve(3,60,true);editCurve(5,93,true);
+    CHECK(editCurve(0,143,false) && w.song.find(Tempo)->keys.size()==2);
+    w.undo();CHECK(w.song==*eightBars);
+    CHECK(editCurve(0,143,true) && w.song.value(Tempo,ClipTicks)==143);
+    CHECK(editCurve(1,38,true) && editCurve(3,60,true) && editCurve(5,93,true));
     auto curveBefore=w.song;
     const auto* tempoCurve=w.song.find(Tempo);
     auto p0=w.arrange->automationPoint(tempoCurve->id,tempoCurve->keys[1]);

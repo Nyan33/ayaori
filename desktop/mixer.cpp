@@ -3,6 +3,9 @@
 #include "window.hpp"
 #include "ay_host.hpp"
 #include "channels.hpp"
+#include "control_lane.hpp"
+#include "effect_editor.hpp"
+#include "vst_editor.hpp"
 #include <QScrollArea>
 #include <QPainterPath>
 #include <QKeyEvent>
@@ -268,9 +271,14 @@ public:
             if(bus<devices::Master){
                 connect(bottom,&QPushButton::clicked,this,[this]{w.mute(bus);});
                 w.automationMenu(bottom,{Param::Mute,bus+1});
-            }else connect(bottom,&QPushButton::clicked,this,[this]{
-                w.edit([this]{auto& g=w.song.rack.routing.groups[bus-devices::FirstBus];g.mute=!g.mute;});
-            });
+            }else{
+                const auto target=controlTarget(devices::stripKey(bus,devices::Native::Mute),true);
+                w.automationMenu(bottom,target);
+                connect(bottom,&QPushButton::clicked,this,[this,target]{
+                    if(w.song.find(target)){w.automation(target);return;}
+                    w.edit([this]{auto& g=w.song.rack.routing.groups[bus-devices::FirstBus];g.mute=!g.mute;});
+                });
+            }
         }
         box->addWidget(bottom);
         // Keep fader travel useful even in a 512px client.
@@ -311,11 +319,16 @@ public:
                 return;
             }
         }else if(bus>devices::Master){
-            bottom->setChecked(w.song.rack.routing.groups[bus-devices::FirstBus].mute);
+            const auto target=controlTarget(devices::stripKey(bus,devices::Native::Mute),true);
+            const bool enabled=w.song.find(target)!=nullptr;
+            bottom->setText(enabled?"Mute · Auto":"Mute");
+            bottom->setChecked(enabled?w.song.value(target,w.tick())!=0:
+                w.song.rack.routing.groups[bus-devices::FirstBus].mute);
         }
         knob->sync();balanceText->setText("Pan  "+knob->display());
         fader->sync();
-        bool follows=bus<devices::Master && w.song.find({Param::Gain,bus+1});
+        const bool follows=bus<devices::Master ? w.song.find({Param::Gain,bus+1}) :
+            w.song.find(controlTarget(devices::stripKey(bus,devices::Native::Gain)));
         gainText->setText(fader->display());
         QColor c=follows?amber:ink;
         if(gainText->palette().color(QPalette::WindowText)!=c){
@@ -459,6 +472,21 @@ struct Mixer::Surface final:QWidget{
         masterScope=new Analyzer;masterScope->setObjectName("emptyMasterMonitor");
         rack->setChainMonitor(masterScope);
         rack->setInsertOpener([this](int target,int id){w.editEffect(target,id);});
+        rack->setSlotCapture([this](int target,int id,bool bypass,int amount)->std::function<void()>{
+            for(auto* editor:std::as_const(w.effectEditors))
+                if(editor->matches(target,id))return editor->captureSlot(bypass,amount);
+            return {};
+        });
+        rack->setSlotMenu([this](int target,int id,bool power,QPoint at,std::function<void()> exact){
+            if(const auto* slot=w.song.rack.bus[target].find(id)){
+                auto key=devices::insertKey(target,*slot,power?devices::Native::Bypass:devices::Native::Mix);
+                if(auto info=w.song.control(key)){
+                    w.showAutomationMenu(at,controlTarget(key,info->steps>0),std::move(exact));
+                    return true;
+                }
+            }
+            return false;
+        });
         rack->setSession(&w.history,[this]{w.publish();});rack->setSampleRate(Rate);
         rack->selectBus(focus);
         rack->setPreview([this]{if(w.sound.playing())w.sound.publish(w.compileLive(w.song));});
@@ -504,6 +532,9 @@ struct Mixer::Surface final:QWidget{
         if(t<0 || t>=Master || !w.song.tracks[t].externalFx.source.binding)return;
         auto* m=menu("mixerExternalFx");
         const auto& fx=w.song.tracks[t].externalFx;
+        auto* edit=m->addAction("Parameters / automation…",[this,t]{editVstEffect(w,t);});
+        edit->setObjectName("vstFxParameters");
+        edit->setEnabled(!w.vstFxSlots[t].selectedBundle.isEmpty());
         m->addAction(QString("Mix %1%…").arg(fx.mix),[this,t]{
             bool ok=false;
             auto value=QInputDialog::getInt(this,"VST3 effect","Mix (%)",w.song.tracks[t].externalFx.mix,0,100,1,&ok);
@@ -861,6 +892,7 @@ void Mixer::openSource(int t){
             });
         }
         box->addWidget(pick);box->addWidget(level);
+        w.controlMenu(level,ControlKey::make(t,DeviceKind::SoundFont,uint32_t(devices::Native::Level)));
         connect(pick,&QComboBox::activated,editor,[this,t](int index){
             auto& target=w.song.rack.instruments[t];
             if(!target.font || index<0 || size_t(index)>=target.font->presets().size())return;

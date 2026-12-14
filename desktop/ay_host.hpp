@@ -27,7 +27,7 @@ struct Host final:QObject {
     void reset();
     void refresh();
     void menu(QMenu* project);
-    void attach(const Entry&,int target);
+    void attach(const Entry&,int target,bool relink=false);
     void relink(int target);
     void open(int target);
     void savePreset(int target);

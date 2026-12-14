@@ -17,6 +17,7 @@ class ConsoleControl final:public QSlider {
     bool automated=false;
     KeyFocus keyboard;
     bool event(QEvent*) override;
+    Target target() const;
     int read(const Song&) const;
     void assign(Song&,int value);
     int railMargin() const;

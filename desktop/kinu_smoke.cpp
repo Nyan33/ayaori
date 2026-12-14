@@ -5,7 +5,7 @@
 #include "browser.hpp"
 #include "kinu_region.hpp"
 #include "library.hpp"
-#include "smoke_input.hpp"
+#include "automation_smoke.hpp"
 #include "src/devices/codec.hpp"
 #include "src/devices/player.hpp"
 #include <QAction>
@@ -98,6 +98,7 @@ int kinuSmoke(const QString& dir) try{
     makeAudio(a,60,44100);makeAudio(b,63,32000);
     QFile corrupt(bad);CHECK(corrupt.open(QIODevice::WriteOnly)&&corrupt.write("not wave")==8);corrupt.close();
     Song study;
+    study.cycle={0,8*PPQ}; // Bar 2 is an interior point, not the end of a one-bar clip.
     auto& notes=study.tracks[2].clips[0].notes;
     notes.push_back({study.nextId++,0,3*PPQ,60,116,{{Step,Step*2,67,-13,-10,94}}});
     notes.push_back({study.nextId++,PPQ*3,PPQ,63,83});
@@ -245,18 +246,7 @@ int kinuSmoke(const QString& dir) try{
     CHECK(click("Automate"));
     auto* automation=w.song.find({Param::Macro1,3});
     CHECK(w.mode==View::Arrange && automation);
-    QTimer::singleShot(0,editor,[&]{
-        auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
-        if(!dialog)return;
-        auto* value=dialog->findChild<QSpinBox*>("value");
-        auto* bar=dialog->findChild<QSpinBox*>("bar");
-        auto* add=dialog->findChild<QPushButton*>("add");
-        auto* buttons=dialog->findChild<QDialogButtonBox*>();
-        if(!value||!bar||!add||!buttons){dialog->reject();return;}
-        bar->setValue(2);value->setValue(89);add->click();
-        buttons->button(QDialogButtonBox::Ok)->click();
-    });
-    sendMouse(w.arrange,w.arrange->automationRect(automation->id).center(),QEvent::MouseButtonDblClick);
+    CHECK(workflow::addAutomationPoint(w,automation->id,2,89));
     CHECK(w.song.value({Param::Macro1,3},4*PPQ)==89);
     CHECK(excerpt(w.song,Rate*3)!=excerpt(manual,Rate*3));
     CHECK(w.grab().save(dir+"/Kinu-macro-lane.png"));

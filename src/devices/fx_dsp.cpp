@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "fx_dsp.hpp"
+#include "native_fields.hpp"
 #include <cmath>
 #include <type_traits>
 
@@ -61,7 +62,35 @@ void VoiceInsert::process(float* audio,int count,float* dry,::neptunia::Telemetr
     display=engine.telemetry();
 }
 
-void FxChain::Unit::prepare(const Slot& slot, int rate) {
+void FxChain::Unit::prepare(Slot slot,int rate,const ControlBank& bank) {
+    // Independent copies live in the prepared graph, never in the editor.
+    // Power automation may enable a bypassed processor mid-block, so all
+    // its memory must exist before publishing the plan to the device.
+    int longestMs=0,longestTicks=0;
+    bool timing=false;
+    for(const auto& lane:bank){
+        const auto& key=lane.key;
+        if(key.device!=DeviceKind::Insert || key.instance!=slot.id || key.orphan)continue;
+        const auto param=Native(key.parameter);
+        const auto* field=nativeField(slot.type(),key.parameter);
+        if(motion.size()>=32 || key.type!=int(slot.type()) ||
+           (!field && param!=Native::Mix && param!=Native::Bypass))
+            throw std::invalid_argument("Invalid insert controls");
+        if(param==Native::Bypass){
+            if(slot.type()==Fx::Neptunia)throw std::invalid_argument("Latency-changing automation");
+            slot.power(true);
+        }
+        if(param==Native::Time || param==Native::Division || param==Native::Sync){
+            timing=true;
+            for(const auto& point:lane.values.keys){
+                const int value=int(std::lround(lane.info.native(point.value)));
+                if(param==Native::Time)longestMs=std::max(longestMs,value);
+                if(param==Native::Division)longestTicks=std::max(longestTicks,value);
+            }
+        }
+        motion.push_back({field,lane});
+    }
+    settings=slot.settings;
     id=slot.id;
     type=slot.type();
     enabled=slot.enabled();
@@ -74,8 +103,14 @@ void FxChain::Unit::prepare(const Slot& slot, int rate) {
     switch (type) {
     case Fx::Utility: dsp.emplace<Trim>().prepare(std::get<Utility>(slot.settings)); break;
     case Fx::Eq: dsp.emplace<Eq>().prepare(std::get<Equalizer>(slot.settings),rate); break;
-    case Fx::Delay: dsp.emplace<Echo>().prepare(std::get<Delay>(slot.settings),rate); break;
-    case Fx::Room: dsp.emplace<Room>().prepare(std::get<Reverb>(slot.settings),rate); break;
+    case Fx::Delay: {
+        const auto& params=std::get<Delay>(slot.settings);
+        auto& echo=dsp.emplace<Echo>();
+        echo.prepare(params,rate);
+        if(timing)echo.reserveTaps(std::max(params.ticks,longestTicks),std::max(params.ms,longestMs),rate);
+        break;
+    }
+    case Fx::Room: dsp.emplace<Room>().prepare(std::get<Reverb>(slot.settings),rate,!motion.empty()); break;
     case Fx::Dynamics: dsp.emplace<Comp>().prepare(std::get<Compressor>(slot.settings),rate); break;
     case Fx::Limiter: dsp.emplace<Guard>().prepare(std::get<Limiter>(slot.settings),rate); break;
     case Fx::Neptunia: dsp.emplace<VoiceInsert>().prepare(std::get<Neptunia>(slot.settings),rate); break;
@@ -115,7 +150,80 @@ float FxChain::Unit::apply(const ClockMap& clock,int first,int frames,float* aud
     },dsp);
 }
 
-void FxChain::prepare(const FxBus& bus, int rate) {
+void FxChain::Unit::retune(int rate) noexcept {
+    switch(type){
+    case Fx::Utility: std::get<Trim>(dsp).prepare(std::get<Utility>(settings)); break;
+    case Fx::Eq: std::get<Eq>(dsp).retune(std::get<Equalizer>(settings)); break;
+    case Fx::Delay: std::get<Echo>(dsp).retune(std::get<Delay>(settings)); break;
+    case Fx::Room: std::get<Room>(dsp).retune(std::get<Reverb>(settings),rate); break;
+    case Fx::Dynamics: std::get<Comp>(dsp).retune(std::get<Compressor>(settings),rate); break;
+    case Fx::Limiter: std::get<Guard>(dsp).retune(std::get<Limiter>(settings),rate); break;
+    case Fx::Neptunia: std::get<VoiceInsert>(dsp).retune(std::get<Neptunia>(settings)); break;
+    }
+}
+float FxChain::Unit::automate(const ClockMap& clock,int first,int count,float* audio,float* dry,
+                              SlotMeter& display,const MidiBlock* midi,int upstream,int offset) noexcept {
+    // At most seven four-control EQ bands plus Mix and Bypass. Segment
+    // only on actual processor changes. A Mix ramp keeps one uninterrupted
+    // pass through the effect and never drains or restarts its delay line.
+    std::array<ControlCursor,32> cursors{};
+    std::array<float,Block> amount{};
+    for(size_t j=0;j<motion.size();++j)cursors[j]=ControlCursor(motion[j].lane.values,clock);
+    float reduction=0;
+    int start=0;
+    auto render=[&](int end) noexcept {
+        if(end<=start)return;
+        if(!bypassed){
+            auto* in=audio+2*start;
+            if(!delay)std::copy_n(in,2*(end-start),dry);
+            const auto peak=apply(clock,first+start,end-start,in,dry,display,midi,upstream,offset+start);
+            reduction=std::max(reduction,peak);
+            for(int i=start;i<end;++i){
+                for(int ch=0;ch<2;++ch){
+                    const int pos=2*i+ch;
+                    const float wet=std::isfinite(audio[pos])?std::clamp(audio[pos],-1.e12f,1.e12f):0.f;
+                    const float original=dry[pos-2*start];
+                    audio[pos]=amount[i]<=0.f?original:amount[i]>=1.f?wet:std::lerp(original,wet,amount[i]);
+                }
+            }
+        }
+        start=end;
+    };
+    for(int i=0;i<count;++i){
+        amount[i]=mix/100.f;
+        const auto time=[&](int lag){
+            return midi?midi->position(lag,offset+i):std::max(0,first+i-lag);
+        };
+        bool change=false,nextBypass=bypassed;
+        for(size_t j=0;j<motion.size();++j){
+            const auto& m=motion[j];
+            const auto which=Native(m.lane.key.parameter);
+            const int pos=time(upstream+(which==Native::Mix?delay:0));
+            const auto code=cursors[j].at(pos);
+            if(which==Native::Mix)amount[i]=float(code/ControlScale);
+            else if(which==Native::Bypass)nextBypass=code>=ControlScale/2;
+            else{
+                const auto& field=*m.field;
+                const auto native=m.lane.info.native(code);
+                const int next=std::clamp(int(std::lround(native*field.divisor)),field.minimum,field.maximum);
+                if(next!=field.read(settings)){
+                    field.write(settings,next);
+                    change=true;
+                }
+            }
+        }
+        if(change || nextBypass!=bypassed){
+            render(i);
+            if(change)retune(clock.rate);
+            if(nextBypass && !bypassed)reset();
+            bypassed=nextBypass;
+        }
+    }
+    render(count);
+    return reduction;
+}
+
+void FxChain::prepare(const FxBus& bus,int rate,const ControlBank& bank) {
     if (!bus.valid() || rate<8000 || rate>192000)
         throw std::invalid_argument("Invalid effect chain or sample rate");
     hz=rate;
@@ -125,9 +233,9 @@ void FxChain::prepare(const FxBus& bus, int rate) {
     units.reserve(bus.count);
     for (int i=0;i<bus.count;++i) {
         auto& current=units.emplace_back();
-        current.prepare(bus.entries[i],rate);
+        current.prepare(bus.entries[i],rate,bank);
         latency+=current.delay;
-        hasMix |= current.enabled && (current.mix>0 || current.delay>0);
+        hasMix |= current.enabled && (current.mix>0 || current.delay>0 || !current.motion.empty());
     }
 }
 void FxChain::reset() noexcept {
@@ -153,7 +261,13 @@ void FxChain::process(const ClockMap& clock, int first, int frames,
             auto& unit=units[j];
             auto& level=meter.effect[j];
             if (level.id!=unit.id) level={unit.id};
-            if (unit.enabled) {
+            if(unit.enabled && !unit.motion.empty()){
+                const float reduction=unit.automate(clock,first,n,audio,dry.data(),level,midi,upstream,offset);
+                upstream+=unit.delay;
+                level.reductionDb=std::max(level.reductionDb,reduction);
+                if(unit.type==Fx::Dynamics)meter.reductionDb=std::max(meter.reductionDb,reduction);
+                if(unit.type==Fx::Limiter)meter.limitDb=std::max(meter.limitDb,reduction);
+            }else if (unit.enabled) {
                 if (unit.mix<100 && !unit.delay) std::copy_n(audio,2*n,dry.data());
                 const float reduction=unit.apply(clock,first,n,audio,dry.data(),level,midi,upstream,offset);
                 upstream+=unit.delay;

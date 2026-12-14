@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "engine.hpp"
+#include "src/devices/strip_motion.hpp"
 #include "src/devices/sampler.hpp"
 #include <algorithm>
 #include <cmath>
@@ -43,6 +44,8 @@ bool Song::activate(int t) {
 }
 bool Song::removeTrack(int t) {
     if (t<0 || t>=MaxTracks || !tracks[t].active) return false;
+    orphanLegacy(t);
+    orphanOwner(t);
     Track empty;
     // Keep the original three pairs of reserved IDs. Extra slots are
     // unallocated again; their IDs are retired rather than recycled.
@@ -54,7 +57,6 @@ bool Song::removeTrack(int t) {
     rack.routing.outputs[t]=1;
     // A clip's physical playlist row can differ from its parameter owner.
     // Preserve foreign automation, returning it to its implicit owner row.
-    std::erase_if(automation,[t](const auto& clip){return clip.target.owner==t+1;});
     for (auto& clip:automation) if (clip.lane==t) clip.lane=-1;
     return true;
 }
@@ -105,6 +107,15 @@ static bool validLabel(std::string_view text) noexcept {
         text.remove_prefix(remaining);
     }
     return true;
+}
+
+bool ControlInfo::valid() const noexcept {
+    if(name.empty() || !validLabel(name) || !validLabel(unit) || unit.size()>48 ||
+       !validLabel(identity) || !validLabel(source) || !std::isfinite(minimum) ||
+       !std::isfinite(maximum) || !std::isfinite(initial) || !(minimum<maximum) ||
+       minimum < -1e15 || maximum>1e15 || initial<minimum || initial>maximum ||
+       steps<0 || steps>ControlScale)return false;
+    return !steps || std::abs(native(encode(initial))-initial)<=1e-8*(maximum-minimum);
 }
 
 namespace {
@@ -423,10 +434,18 @@ bool Song::valid() const {
             }
         }
     }
+    // A surviving Missing lane can outlive its first clip. That deleted
+    // id is reserved by nextId; an id belonging to a note or placement is
+    // never a legal orphan anchor.
+    for(const auto& clip:automation){
+        const auto id=clip.target.key.orphan;
+        if(id && ids.contains(id) && !clipById(id))return false;
+    }
     return !noteGroupError(*this) && withinRenderBudget();
 }
 bool History::commit(const Song& before) {
     if (before == song) return false;
+    if(song.rack.valid())song.orphanMissing(before);
     if (!song.valid()) { song = before; return false; }
     if (past.size() == 100) past.erase(past.begin());
     past.push_back(before);
@@ -620,6 +639,7 @@ Plan compile(const Song& s, int rate, int minimumTicks) {
     Plan plan{};
     plan.rate = rate;
     plan.master=s.master;
+    plan.motion=prepareControls(s);
     plan.rack=s.rack;
     plan.endTick=std::max(s.endTick(),minimumTicks);
     const bool routed=s.rack.hasMidiRouting();
@@ -736,8 +756,7 @@ std::span<const Tone> Plan::voices(int track,int first,int end) const noexcept {
 // Each tone is a closed-form function of its age. Rendering the intersection
 // [first,end) cannot accumulate phase drift, even across arbitrary partitions.
 static void mix(const Tone& n, int generator, int pos, int count, float* out, int rate, GainCursor gain={},
-                const SampleSlot* instrument=nullptr, int balance=50, float* tap=nullptr) noexcept {
-    float left=std::min(1.f,(100-balance)/50.f),right=std::min(1.f,balance/50.f);
+                const SampleSlot* instrument=nullptr, devices::PanCursor pan={}, float* tap=nullptr) noexcept {
     const int first = std::max(pos, n.first), end = std::min(pos + count, n.end);
     const double inv = 1.0 / rate;
     const Sample* sample=instrument ? instrument->data.get() : nullptr;
@@ -773,6 +792,8 @@ static void mix(const Tone& n, int generator, int pos, int count, float* out, in
                 * (.24 + .76*std::exp(-6*t));
         }
         double envelope = std::min({1.0, t * (generator == 0 ? 1500 : 240), (n.end-i)*inv*70});
+        pan.advance(i);
+        const float left=pan.left,right=pan.right;
         const float scale=gain ? gain.at(i) : 1.f;
         float l,r;
         if(sample){
@@ -797,11 +818,13 @@ static void mixExternal(const Plan& p,int t,int pos,int count,float* out,float* 
         auto it=std::lower_bound(ay->chunks.begin(),ay->chunks.end(),pos/AyStem::Block,
                 [](const AyStem::Chunk& c,int i){return c.index<i;});
         GainCursor level(p.gains[t],p.clock);
-        const float l=std::min(1.f,(100-p.balance[t])/50.f),r=std::min(1.f,p.balance[t]/50.f);
+        devices::PanCursor pan(p,t,p.balance[t]);
         for(;it!=ay->chunks.end() && it->index*AyStem::Block<end;++it){
             const int start=it->index*AyStem::Block;
             for(int f=std::max(pos,start);f<std::min(end,start+AyStem::Block);++f){
                 const float gain=level ? level.at(f) : p.vstGain[t]*.01f;
+                pan.advance(f);
+                const float l=pan.left,r=pan.right;
                 const float left=it->pcm[2*(f-start)]*gain*l,right=it->pcm[2*(f-start)+1]*gain*r;
                 const int i=2*(f-pos);
                 out[i]+=left;out[i+1]+=right;
@@ -812,11 +835,13 @@ static void mixExternal(const Plan& p,int t,int pos,int count,float* out,float* 
     }
     const auto* pcm=p.vstAudio[t].get();if(!pcm)return;
     GainCursor level(p.gains[t],p.clock);
-    const float l=std::min(1.f,(100-p.balance[t])/50.f),r=std::min(1.f,p.balance[t]/50.f);
+    devices::PanCursor pan(p,t,p.balance[t]);
     const double ratio=double(pcm->rate)/p.rate;
     for(int i=0;i<count;++i){
         const int frame=pos+i;
         const float gain=level ? level.at(frame) : p.vstGain[t]*.01f;
+        pan.advance(frame);
+        const float l=pan.left,r=pan.right;
         const float left=pcm->at(frame*ratio,0)*gain*l,right=pcm->at(frame*ratio,1)*gain*r;
         out[2*i]+=left;out[2*i+1]+=right;
         if(tap){tap[2*i]+=left;tap[2*i+1]+=right;}
@@ -837,9 +862,9 @@ void renderBuses(const Plan& p,int pos,int frames,float* out,std::array<float*,M
         for(int t=0;t<MaxTracks;++t)if(p.active[t])
             for(const auto& n:p.voices(t,pos,pos+count))
                 if(n.first<pos+count && n.end>pos)
-                    mix(n,p.generator[t],pos,count,out,p.rate,{p.gains[t],p.clock},&p.samples[t],p.balance[t],taps[t]);
+                    mix(n,p.generator[t],pos,count,out,p.rate,{p.gains[t],p.clock},&p.samples[t],{p,t,p.balance[t]},taps[t]);
         for(int t=0;t<MaxTracks;++t)if(p.usesVst[t] || p.usesAy[t])mixExternal(p,t,pos,count,out,taps[t]);
-        if(p.master!=100)for(int i=0;i<2*count;++i)out[i]*=p.master*.01f;
+        devices::finishStrip(p,devices::Master,pos,count,out);
         if (!loop) break;
         pos = range.first; out += count * 2; frames -= count;
         for(auto& tap:taps)if(tap)tap+=2*count;
@@ -853,7 +878,7 @@ void renderTrack(const Plan& p,int track,int pos,int frames,float* out,float* dr
     if(p.usesVst[track] || p.usesAy[track]){mixExternal(p,track,pos,count,out,drySum);return;}
     for(const auto& n:p.voices(track,pos,pos+count))
         if(n.first<pos+count && n.end>pos)
-            mix(n,p.generator[track],pos,count,out,p.rate,{p.gains[track],p.clock},&p.samples[track],p.balance[track],drySum);
+            mix(n,p.generator[track],pos,count,out,p.rate,{p.gains[track],p.clock},&p.samples[track],{p,track,p.balance[track]},drySum);
 }
 void audition(const Plan& p,int track,int pitch,int vel,int age,int count,float* stereo) noexcept {
     if(track>=0 && track<MaxTracks && p.active[track] && !p.usesVst[track] && !p.usesAy[track] && !p.rack.instruments[track].midiPort)

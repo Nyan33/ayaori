@@ -4,6 +4,7 @@
 
 namespace ayaori::devices {
 
+struct NativeField;
 constexpr int Block = 256;
 struct SlotMeter {
     int id{};
@@ -24,7 +25,7 @@ struct BusMeter {
 // streams or channels. Processing always divides requests into fixed blocks.
 class FxChain {
 public:
-    void prepare(const FxBus&, int rate);
+    void prepare(const FxBus&,int rate,const ControlBank& bank={});
     void reset() noexcept;
     void continueFrom(FxChain& old) noexcept;
     void process(const ClockMap&, int first, int frames, float* stereo, BusMeter&,
@@ -38,7 +39,14 @@ private:
         int mix{},delay{};
         bool enabled{};
         std::variant<Trim,Eq,Echo,Room,Comp,Guard,VoiceInsert> dsp;
-        void prepare(const Slot&,int rate);
+        Parameters settings;
+        bool bypassed=false;
+        struct Change {const NativeField* field;PreparedControl lane;};
+        std::vector<Change> motion;
+        void prepare(Slot,int rate,const ControlBank&);
+        void retune(int rate) noexcept;
+        float automate(const ClockMap&,int first,int frames,float*,float*,SlotMeter&,
+                       const MidiBlock*,int upstream,int blockOffset) noexcept;
         void reset() noexcept;
         void continueFrom(Unit& old) noexcept;
         float apply(const ClockMap&,int first,int frames,float*,float* dry,SlotMeter&,

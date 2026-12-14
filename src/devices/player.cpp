@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "player.hpp"
+#include "strip_motion.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -144,7 +145,7 @@ Player::Player(const Plan& plan,bool inputOnly):gates(plan.midi),rate(plan.rate)
     for(int t=0;t<BusCount;++t) {
         if(!source(t))continue;
         const auto& bus=plan.rack.bus[t];
-        chain[t].prepare(bus,plan.rate);
+        chain[t].prepare(bus,plan.rate,plan.motion[t]);
         for(int i=0;i<bus.count;++i) {
             const auto& slot=bus.entries[i];
             if(slot.enabled() && slot.type()==Fx::Neptunia) {
@@ -282,19 +283,6 @@ int Stream::continueFrom(Stream& old, int position) noexcept {
     return mapped;
 }
 
-// Match track balance: no boost, no center attenuation and no math at
-// unity. Pan and fader are post-insert at both the submix and the master.
-static void finishBus(float* audio,int frames,int pan,int gain) noexcept {
-    if(pan==50 && gain==100)return;
-    const auto volume=gain*.01f;
-    const auto left=volume*std::min(1.f,(100-pan)/50.f);
-    const auto right=volume*std::min(1.f,pan/50.f);
-    for(int i=0;i<frames*2;i+=2) {
-        audio[i]*=left;
-        audio[i+1]*=right;
-    }
-}
-
 Player::Destinations Player::clearSums(float* out,int frames) noexcept {
     Destinations outputs{out};
     for(int i=0;i<groupCount;++i) {
@@ -311,13 +299,12 @@ void Player::finishMix(const Plan& plan,int position,int frames,const Destinatio
     for(int i=0;i<groupCount;++i) {
         const int t=order[i];
         auto* audio=outputs[t-Master];
-        const auto& group=plan.rack.routing.groups[t-FirstBus];
         chain[t].process(plan.clock,position,frames,audio,levels.bus[t],messages,upstream[t]);
-        finishBus(audio,frames,group.pan,group.mute ? 0 : group.gain);
+        finishStrip(plan,t,position,frames,audio,messages,upstream[t]+chain[t].latencyFrames());
         alignment[t].route(audio,frames,busTaps[t-FirstBus],levels.bus[t],outputs);
     }
     chain[Master].process(plan.clock,position,frames,out,levels.bus[Master],messages,trackLag);
-    finishBus(out,frames,plan.rack.routing.masterPan,plan.master);
+    finishStrip(plan,Master,position,frames,out,messages,latency);
     auto& meter = levels.bus[Master];
     measure(meter, out, frames);
 }
@@ -360,10 +347,18 @@ void Player::process(const Plan& plan, int position, int frames, float* out,
                 instrumentFx[t].process(plan.clock,position,frames,scratch.data());
             }
             else sampler[t].render(plan.gains[t], plan.clock, position, frames, scratch.data());
-            if (plan.balance[t]!=50) {
-                const float l=std::min(1.f,(100-plan.balance[t])/50.f);
-                const float r=std::min(1.f,plan.balance[t]/50.f);
-                for (int i=0;i<frames*2;i+=2) { scratch[i]*=l; scratch[i+1]*=r; }
+            PanCursor pan(plan,t,plan.balance[t]);
+            ControlCursor level;
+            for(const auto& lane:plan.motion[t])if(lane.key.device==DeviceKind::SoundFont)
+                level=ControlCursor(lane.values,plan.clock);
+            if(pan.curve || plan.balance[t]!=50 || level){
+                const auto initial=plan.rack.instruments[t].levelDb10/10.;
+                for(int i=0;i<frames;++i){
+                    pan.advance(position+i);
+                    const auto amplitude=level?float(std::pow(10.,(66.*level.at(position+i)/ControlScale-60.-initial)/20.)):1.f;
+                    scratch[2*i]*=pan.left*amplitude;
+                    scratch[2*i+1]*=pan.right*amplitude;
+                }
             }
         } else renderTrack(plan, t, position, frames, scratch.data(), dryTracks ? out : nullptr);
         if(const auto& wet=plan.vstWet[t];!drain && wet && plan.vstMix[t]>0){

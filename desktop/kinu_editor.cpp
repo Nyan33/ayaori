@@ -434,10 +434,15 @@ class KinuEditor final : public QDialog {
         for(int i=0;i<int(KinuParams.size());++i){
             bool controlled=w.song.find({KinuParams[i],bus+1});
             auto* knob=findChild<QWidget*>(names[i]);
+            if(auto* dial=dynamic_cast<hardware::Dial*>(knob);dial && !dial->parameterMenu){
+                dial->parameterMenu=[this,i](QPoint pos,std::function<void()> exact){
+                    w.showAutomationMenu(pos,{KinuParams[i],bus+1},std::move(exact));
+                };
+            }
             if(i<2&&patch.osc[i].sample){knob->setEnabled(false);continue;}
             knob->setEnabled(!controlled);
             knob->setToolTip(controlled?"Driven by a Kinu automation clip in the arrangement":
-                             "Drag or scroll • Ctrl: fine • Alt: reset • Right-click: type");
+                             "Drag or scroll • Ctrl: fine • Alt: reset • Right-click: automation or type");
         }
     }
     void redraw(){

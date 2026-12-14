@@ -16,6 +16,13 @@ void Echo::prepare(const Delay& d, int rate) {
     line.resize(d.enabled ? limit + 3 : 0);
 }
 
+void Echo::reserveTaps(int ticks,int ms,int rate) {
+    // Pre-allocate the longest tap used by this automation, not the entire
+    // song and never a resize in the audio callback.
+    const int limit=std::max((ticks*rate+PPQ-1)/PPQ,(ms*rate+999)/1000);
+    if(limit+3>int(line.size()))line.resize(limit+3);
+}
+
 Echo::Pair Echo::tap(double distance) const noexcept {
     const int before = int(distance);
     if (before > valid || before < 1) return {};

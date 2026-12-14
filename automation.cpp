@@ -6,6 +6,13 @@
 
 namespace ayaori {
 const Descriptor* describe(Target t) {
+    if(bound(t)){
+        static constexpr Descriptor continuous{Param::Bound,L"Parameter",0,ControlScale,true,false};
+        static constexpr Descriptor discrete{Param::Switch,L"Switch",0,ControlScale,true,true};
+        if(t.owner || t.key.bus()<0 || t.key.orphan<0)return nullptr;
+        return t.param==Param::Switch ? &discrete : &continuous;
+    }
+    if(t.key!=ControlKey{})return nullptr;
     for (auto& d : Registry) {
         if (d.param == t.param && (d.global ? t.owner==0 : t.owner>=1 && t.owner<=devices::Master))
             return &d;
@@ -17,10 +24,14 @@ bool Automation::valid() const {
     if (!d || keys.size()<2 || keys.size()>256 ||
         first<0 || first>=end || end>MaxSongTicks || first%Step || end%Step ||
         lane < -1 || lane>=devices::Master || keys.front().tick!=first || keys.back().tick!=end) return false;
+    if(bound(target)){
+        if(!info.valid() || (info.steps>0)!=d->stepped || (target.key.orphan && lane!=-1))return false;
+    }else if(info!=ControlInfo{})return false;
     int previous=-1;
     for (auto& k : keys) {
         if (k.tick<=previous || k.value<d->min || k.value>d->max || (d->stepped && !k.hold))
             return false;
+        if(bound(target) && d->stepped && info.encode(info.native(k.value))!=k.value)return false;
         previous=k.tick;
     }
     return true;
@@ -59,6 +70,7 @@ const Automation* Song::clipById(int id) const {
 }
 bool Song::accepts(const Automation& proposal) const {
     if(!proposal.valid())return false;
+    if(bound(proposal.target) && !validControl(proposal))return false;
     if(proposal.lane>=0 && !tracks[proposal.lane].active)return false;
     if(proposal.target.owner && !tracks[proposal.target.owner-1].active)return false;
     for(const auto& other:automation)
@@ -75,6 +87,11 @@ int Song::value(Target t,int tick) const {
 int Song::baseValue(Target t) const {
     if (!describe(t)) throw std::invalid_argument("Unsupported automation target");
     if (t==Tempo) return bpm;
+    if(bound(t)){
+        auto entry=control(t.key);
+        if(!entry)throw std::invalid_argument("No control on this channel");
+        return entry->encode(entry->initial);
+    }
     if(isKinu(t.param)){
         auto& preset=rack.instruments[t.owner-1].kinu;
         if(!preset)throw std::invalid_argument("No synthesizer on this track");
@@ -112,6 +129,11 @@ int Song::place(Target t,int first,int end,int lane){
     const auto* d=describe(t);
     if(!d || nextId>=1000000000 || automation.size()>=MaxPlaylistClips ||
        (isKinu(t.param)&&!rack.instruments[t.owner-1].kinu))return 0;
+    if(bound(t)){
+        const auto info=control(t.key);
+        if(!info || t.key.orphan || (info->steps>0)!=d->stepped)return 0;
+        return placeControl(t.key,*info,first,end,lane);
+    }
     const int v=value(t,first);
     Automation clip{nextId,t,{{first,v,d->stepped},{end,v,d->stepped}},first,end,lane};
     if(!accepts(clip))return 0;

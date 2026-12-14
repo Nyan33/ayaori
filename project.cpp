@@ -2,6 +2,7 @@
 #include "project.hpp"
 #include "atomic_file.hpp"
 #include "sample_codec.hpp"
+#include "control_codec.hpp"
 #include "src/devices/codec.hpp"
 #include <map>
 #include <span>
@@ -71,7 +72,8 @@ std::string encode(const Song& s) {
     bool noteGroups=false;
     for(const auto& track:s.tracks)for(const auto& clip:track.clips)
         for(const auto& n:clip.notes)noteGroups|=n.colorGroup || n.slideNote;
-    const bool extensions=noteGroups;
+    const bool automationBindings=hasControlBindings(s);
+    const bool extensions=noteGroups || automationBindings;
     const bool wide=extensions || routing || native || piano || routed || s.minimumTicks!=SongTicks || s.cycle.end>SongTicks ||
         s.cycle==Cycle{0,SongTicks} || s.endTick()>SongTicks ||
         s.meter.points.back().tick>=SongTicks ||
@@ -265,6 +267,7 @@ std::string encode(const Song& s) {
                 }
             o << "]}";
         });
+        if(automationBindings)section("automationBindings",[&]{writeControlBindings(o,s);});
         o << '}';
     }
     o << "}\n";
@@ -353,6 +356,7 @@ static Song parseSong(std::string_view in, int* schema, const fs::path* path) {
             check(version>=7||!isKinu(Param(param)));
             check(version>=8||!isMacro(Param(param)));
             Automation a{id,{Param(param),owner},{}};
+            if(bound(a.target))check(version>=17 && owner==0);
             token(",["); space();
             while (!in.starts_with("]")) {
                 if (!a.keys.empty()) token(",");
@@ -573,6 +577,13 @@ static Song parseSong(std::string_view in, int* schema, const fs::path* path) {
             }
             check(done);token("]");token("}");
         });
+        // The playlist already carries the ids, timing and curves. Require a
+        // complete matching descriptor table exactly when there are bindings.
+        bool bindingsRead=false;
+        section("\"automationBindings\":",[&]{
+            space();readControlBindings(in,s);bindingsRead=true;
+        });
+        check(bindingsRead==hasControlBindings(s));
         check(seen);token("}");
     }
     token("}"); space(); check(in.empty() && s.valid());
