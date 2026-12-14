@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "selector.hpp"
 #include "window.hpp"
 #include "browser.hpp"
 #include "kinu_region.hpp"
@@ -336,7 +337,7 @@ class KinuEditor final : public QDialog {
         auto body=column(panel,6,3);
         auto head=new QHBoxLayout;head->setSpacing(4);body->addLayout(head);
         label(head,code,color,16,true);
-        auto mode=layer.mode=new QComboBox;
+        auto mode=layer.mode=new Selector;
         mode->setObjectName(id+"Mode");mode->setAccessibleName("Oscillator "+code+" source");
         mode->addItems({"Wavetable","Sample"});mode->setMinimumWidth(94);
         head->addWidget(mode);
@@ -350,7 +351,7 @@ class KinuEditor final : public QDialog {
             });
         },26);layer.clear->setObjectName(id+"Clear");
         head->addStretch();
-        auto root=layer.root=new QComboBox;root->setObjectName(id+"Root");
+        auto root=layer.root=new Selector;root->setObjectName(id+"Root");
         root->setToolTip("Root note • C4 is MIDI 60");root->setAccessibleName("Root note "+code);
         for(int i=0;i<128;++i)root->addItem(keyLabel(i));
         root->setFixedWidth(65);head->addWidget(root);
@@ -522,7 +523,7 @@ public:
         button(head,G::Back,"Previous preset",[this]{
             int i=presets->currentIndex();setPatch(i<=0?int(KinuPresets.size())-1:i-1);
         });
-        presets=new QComboBox;presets->setObjectName("kinuPreset");presets->setAccessibleName("Kinu preset");
+        presets=new Selector;presets->setObjectName("kinuPreset");presets->setAccessibleName("Kinu preset");
         presets->setMinimumWidth(144);presets->setMaximumWidth(260);
         for(auto& tone:KinuPresets)presets->addItem(QString::fromUtf8(tone.name.data(),qsizetype(tone.name.size())));
         presets->setPlaceholderText("Edited sound");
@@ -531,7 +532,7 @@ public:
         button(head,G::Forward,"Next preset",[this]{setPatch((presets->currentIndex()+1)%int(KinuPresets.size()));})
             ->setObjectName("kinuNext");
         head->addStretch(1);
-        parameter=new QComboBox;parameter->setObjectName("kinuTarget");
+        parameter=new Selector;parameter->setObjectName("kinuTarget");
         parameter->setAccessibleName("Automation target");
         for(auto id:KinuParams)parameter->addItem(QString::fromWCharArray(describe({id,1})->name));
         parameter->setMinimumWidth(95);head->addWidget(parameter);

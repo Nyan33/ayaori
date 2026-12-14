@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "selector.hpp"
 #include "window.hpp"
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -31,7 +32,7 @@ void Window::signature(int at){
     auto row=new QHBoxLayout;
     auto numerator=new QSpinBox;numerator->setObjectName("numerator");numerator->setRange(1,32);
     numerator->setValue(existing.numerator);numerator->setAccessibleName("Beats per bar");
-    auto denominator=new QComboBox;denominator->setObjectName("denominator");denominator->setAccessibleName("Beat unit");
+    auto denominator=new Selector;denominator->setObjectName("denominator");denominator->setAccessibleName("Beat unit");
     for(int n:{1,2,4,8,16})denominator->addItem(QString::number(n),n);
     denominator->setCurrentIndex(denominator->findData(existing.denominator));
     row->addWidget(numerator,1);label(row,"/",dim,16);row->addWidget(denominator,1);

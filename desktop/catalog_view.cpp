@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "selector.hpp"
 #include "catalog_view.hpp"
 #include "window.hpp"
 #include "ay_host.hpp"
@@ -97,7 +98,7 @@ CatalogView::CatalogView(Window& window,CatalogUse purpose,int channel,bool repl
     search->setClearButtonEnabled(true);search->setPlaceholderText("Search devices and sounds");
     search->setAccessibleName("Search devices and sounds");search->installEventFilter(this);layout->addWidget(search);
     auto top=new QHBoxLayout;top->setSpacing(3);layout->addLayout(top);
-    filter=new QComboBox;filter->setObjectName("catalogFilter");filter->setAccessibleName("Device category");
+    filter=new Selector;filter->setObjectName("catalogFilter");filter->setAccessibleName("Device category");
     filter->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
     if(use!=CatalogUse::Effect)filter->addItem(use==CatalogUse::Sidebar?"All devices":"All sounds",int(Tab::All));
     if(use!=CatalogUse::Effect)filter->addItem("Instruments",int(Tab::Instruments));

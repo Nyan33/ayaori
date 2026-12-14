@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "selector.hpp"
 #include "window.hpp"
 // Never substitute a channel bend: slides target one retained voice only.
 #ifdef AYAORI_HAS_NOTE_SLIDES
@@ -134,7 +135,7 @@ void editNote(Roll& roll,int index){
     auto form=new QFormLayout;
     form->setHorizontalSpacing(24);form->setVerticalSpacing(8);
     layout->addLayout(form);
-    auto* pitch=new QComboBox;
+    auto* pitch=new Selector;
     pitch->setObjectName("notePitch");pitch->setAccessibleName("Pitch");
     for(int key=LowestKey;key<=HighestKey;++key)pitch->addItem(roll.pitchName(key)+"    ·    "+QString::number(key),key);
     pitch->setCurrentIndex(pitch->findData(original.pitch));form->addRow("Pitch",pitch);

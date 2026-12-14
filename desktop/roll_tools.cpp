@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "selector.hpp"
 #include "window.hpp"
 #include "channels.hpp"
 #include "scale.hpp"
 #include <QAbstractItemView>
-#include <QPainterPath>
-#include <QStyleOptionComboBox>
 
 namespace ui {
 namespace {
@@ -55,9 +54,7 @@ public:
         p.setPen(dim);p.drawText(region,Qt::AlignVCenter|Qt::AlignLeft,detail);
     }
 };
-// Keep the keyboard, popup and accessibility behavior of QComboBox. Paint
-// its closed state as an inset readout, not the platform's raised arrow key.
-class RollSelector final : public QComboBox {
+class RollSelector final : public Selector {
 public:
     RollSelector(){
         setFont(type(12));
@@ -66,7 +63,7 @@ public:
         setCursor(Qt::ArrowCursor);
     }
     static void fitItems(QComboBox* field, bool roots=false){
-        // The inset and arrow consume 31 px. Use the polished font, not
+        // The inset and arrow consume 42 px. Use the polished font, not
         // sample text from another platform. Reserve both root spellings
         // up front so changing key cannot move the adjacent snap button.
         field->ensurePolished();
@@ -77,28 +74,7 @@ public:
             if(roots)for(int mode=0;mode<int(modes.size());++mode)
                 widest=std::max(widest,fm.horizontalAdvance(tonicName(i,mode)));
         }
-        field->setFixedWidth(std::max(field->minimumWidth(),widest+34));
-    }
-    void paintEvent(QPaintEvent*) override {
-        QStyleOptionComboBox style;
-        initStyleOption(&style);
-        const bool active=hasFocus() || style.state.testFlag(QStyle::State_On);
-        QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing);
-        QRectF frame=QRectF(rect()).adjusted(1.5,2.5,-1.5,-2.5);
-        p.setBrush(floorInk);
-        p.setPen(active ? amber : isEnabled() && underMouse() ? grid.lighter(145) : seam);
-        p.drawRoundedRect(frame,3,3);
-        if(!active)line(p,6,height()-4,width()-7,height()-4,grid);
-        auto color=isEnabled() ? ink : low;
-        p.setPen(color);
-        const auto label=rect().adjusted(9,0,-22,0);
-        p.drawText(label,Qt::AlignVCenter|Qt::AlignLeft,
-                   fontMetrics().elidedText(currentText(),Qt::ElideRight,label.width()));
-        QPainterPath arrow; qreal x=width()-12.5,y=height()/2.0;
-        arrow.moveTo(x-3,y-1.5);arrow.lineTo(x,y+1.5);arrow.lineTo(x+3,y-1.5);
-        p.setPen(QPen(active ? amber : dim,1.5,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
-        p.setBrush(Qt::NoBrush);p.drawPath(arrow);
+        field->setFixedWidth(std::max(field->minimumWidth(),widest+44));
     }
 };
 }

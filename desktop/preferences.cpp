@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "selector.hpp"
 #include "window.hpp"
 #include "browser.hpp"
 #include "library.hpp"
@@ -158,7 +159,7 @@ void Window::settings(SettingsPage initial){
     pages->tabBar()->setObjectName("preferencesPages");pages->tabBar()->setDrawBase(false);
     box->addWidget(pages);
     auto audio=page(pages,"Audio");
-    auto device=new QComboBox;device->setObjectName("output");
+    auto device=new Selector;device->setObjectName("output");
     device->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     device->setMinimumContentsLength(12);device->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Fixed);
     device->addItem("System default",QByteArray());
@@ -168,7 +169,7 @@ void Window::settings(SettingsPage initial){
         device->addItem("Previously selected device (offline)",prefs.outputId);
     device->setCurrentIndex(std::max(0,device->findData(prefs.outputId)));
     audio->addRow("Output device",device);
-    auto frames=new QComboBox;frames->setObjectName("buffer");
+    auto frames=new Selector;frames->setObjectName("buffer");
     for(auto count:Preferences::frameChoices)
         frames->addItem(QString("%1 frames   ·   %2 ms").arg(count).arg(1000.*count/Rate,0,'f',1),count);
     frames->setCurrentIndex(frames->findData(prefs.bufferFrames));
@@ -199,7 +200,7 @@ void Window::settings(SettingsPage initial){
     auto editing=page(pages,"Editing");
     auto bpm=number(editing,"defaultBpm","New project tempo",60,200,prefs.initialBpm);
     bpm->setSuffix(" BPM");
-    auto snap=new QComboBox;snap->setObjectName("snap");snap->addItems({"1/16","1/8","1/4","1/2"});
+    auto snap=new Selector;snap->setObjectName("snap");snap->addItems({"1/16","1/8","1/4","1/2"});
     snap->setCurrentIndex(prefs.snap);editing->addRow("Snap",snap);
     auto velocity=number(editing,"velocity","Note velocity",1,127,prefs.velocity);
     auto ghosts=option(editing,"ghosts","Show ghost notes",prefs.ghosts);
@@ -210,10 +211,10 @@ void Window::settings(SettingsPage initial){
     auto samples=new LibraryPage(draft,Source::Samples,hasWorker);
     pages->addTab(plugins,"Plug-ins");pages->addTab(samples,"Samples");
     auto appearance=page(pages,"Theme");
-    auto theme=new QComboBox;theme->setObjectName("theme");
+    auto theme=new Selector;theme->setObjectName("theme");
     theme->addItems({"Graphite","Midnight","Olive"});
     theme->setCurrentIndex(int(prefs.theme));appearance->addRow("Theme",theme);
-    auto accent=new QComboBox;accent->setObjectName("accent");
+    auto accent=new Selector;accent->setObjectName("accent");
     accent->addItems({"Theme default","Amber","Sky","Mint","Lilac","Rose"});
     for(int i=0;i<accent->count();++i)
         accent->setItemIcon(i,chip(themeAccent(prefs.theme,Accent(i))));

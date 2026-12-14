@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "selector.hpp"
 #include "window.hpp"
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -103,7 +104,7 @@ void Window::editAutomation(int id,int point){
     auto ticks=positionField("tick",0,4*PPQ-1);gap(h,2);
     auto value=new QSpinBox;value->setRange(def->min,def->max);value->setObjectName("value");h->addWidget(value,1);
     value->setSuffix(t==Tempo?" BPM":def->stepped?"":t.param==Param::Cutoff?" Hz":" %");value->setAccessibleName(title(*this,t));
-    auto mode=new QComboBox;mode->addItems({"Linear","Hold"});mode->setEnabled(!def->stepped);
+    auto mode=new Selector;mode->addItems({"Linear","Hold"});mode->setEnabled(!def->stepped);
     mode->setAccessibleName("Curve to next point");mode->setObjectName("curve");h->addWidget(mode);
     auto actions=row(bar(v,34),0,7);
     auto add=new QPushButton("Add point"),update=new QPushButton("Update"),remove=new QPushButton("Remove");

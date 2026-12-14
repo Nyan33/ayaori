@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "selector.hpp"
 #include "kinu_fx_panel.hpp"
 #include "src/devices/kinu_fx_dsp.hpp"
 #include <QComboBox>
@@ -130,7 +131,7 @@ KinuFxPanel::KinuFxPanel(Sound& sound,Edits controls):patch(sound),edits(std::mo
     label(labelRow,"Instrument FX",amber,15,true);labelRow->addStretch();
     count=label(labelRow,"",dim,12,true);
     auto top=new QHBoxLayout;top->setSpacing(4);left->addLayout(top);
-    catalog=new QComboBox;catalog->setObjectName("kinuEffect");
+    catalog=new Selector;catalog->setObjectName("kinuEffect");
     catalog->setAccessibleName("Instrument effect to add");
     for(auto& spec:KinuFxTypes)catalog->addItem(asText(spec.name));
     top->addWidget(catalog,1);

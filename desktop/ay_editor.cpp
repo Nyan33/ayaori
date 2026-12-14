@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "selector.hpp"
 #include "ay_host.hpp"
 #include "window.hpp"
 #include <QComboBox>
@@ -105,7 +106,7 @@ struct Editor final:Panel {
             auto* label=new QLabel(QString::fromUtf8(param.name));label->setTextFormat(Qt::PlainText);
             QWidget* field;
             if(param.labels){
-                auto* combo=new QComboBox;
+                auto* combo=new Selector;
                 combo->addItems(QString::fromUtf8(param.labels).split('|'));
                 combo->setProperty("base",int(param.minimum));
                 combo->setCurrentIndex(int(controls.get(param.id)-param.minimum));

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "selector.hpp"
 #include "browser.hpp"
 #include "channels.hpp"
 #include "catalog_view.hpp"
@@ -63,7 +64,7 @@ public:
             && QSortFilterProxyModel::filterAcceptsRow(row,parent);
     }
 };
-class Locations final : public QComboBox {
+class Locations final : public Selector {
     Browser& panel;
 public:
     explicit Locations(Browser& browser):panel(browser){}
@@ -71,7 +72,7 @@ public:
         // Count only on demand. A large sample directory can arrive in
         // hundreds of batches and should not be recounted after each one.
         if(e->type()==QEvent::ToolTip)panel.updateCount();
-        return QComboBox::event(e);
+        return Selector::event(e);
     }
 };
 class FileView final : public QTreeView {

@@ -31,10 +31,10 @@ int scaleSmoke(const QString& dir) {
     for(auto* box:{w.scaleRoot,w.scaleMode,w.gridSnap}){
         CHECK(box->isVisible() && box->cursor().shape()==Qt::ArrowCursor && box->height()==32);
         for(int i=0;i<box->count();++i)
-            CHECK(box->fontMetrics().horizontalAdvance(box->itemText(i))<=box->width()-31);
+            CHECK(box->fontMetrics().horizontalAdvance(box->itemText(i))<=box->width()-42);
     }
     for(int pc=0;pc<12;++pc)for(int mode=0;mode<w.scaleMode->count();++mode)
-        CHECK(w.scaleRoot->fontMetrics().horizontalAdvance(tonicName(pc,mode))<=w.scaleRoot->width()-31);
+        CHECK(w.scaleRoot->fontMetrics().horizontalAdvance(tonicName(pc,mode))<=w.scaleRoot->width()-42);
     for(auto* b:w.tools->parentWidget()->findChildren<QToolButton*>())
         if(auto* key=dynamic_cast<Button*>(b))CHECK(key->hardware && key->cursor().shape()==Qt::ArrowCursor);
     auto choose=[&](QComboBox* box, int index){

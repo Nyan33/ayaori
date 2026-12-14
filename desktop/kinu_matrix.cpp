@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "selector.hpp"
 #include "kinu_matrix.hpp"
 #include <QComboBox>
 #include <QGridLayout>
@@ -49,7 +50,7 @@ void KinuMatrix::makeSlot(QBoxLayout* list,int i){
         change(i,[](Route& r){r.enabled=!r.enabled;});
     },30);ui.power->setObjectName(key+"Power");ui.power->setCheckable(true);
     auto combo=[&](QString label,const QStringList& items,int weight){
-        auto* box=new QComboBox;box->setObjectName(key+label);box->setAccessibleName(label+" "+QString::number(i+1));
+        auto* box=new Selector;box->setObjectName(key+label);box->setAccessibleName(label+" "+QString::number(i+1));
         box->addItems(items);box->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
         box->setMinimumWidth(94);bar->addWidget(box,weight);return box;
     };

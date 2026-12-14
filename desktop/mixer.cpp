@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "selector.hpp"
 #include "window.hpp"
 #include "ay_host.hpp"
 #include "channels.hpp"
@@ -357,12 +358,12 @@ struct Mixer::Surface final:QWidget{
         back=button(header,G::Back,"Channels",channels);
         button(header,G::Mixer,"Instrument and effects",[this]{showSpectrum=false;fit();sync();})
             ->setObjectName("showRack");
-        choice=new QComboBox;choice->setObjectName("monitorBus");choice->setAccessibleName("Monitor source");
+        choice=new Selector;choice->setObjectName("monitorBus");choice->setAccessibleName("Monitor source");
         choice->setMinimumContentsLength(5);
         choice->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
         header->addWidget(choice,1);
         connect(choice,&QComboBox::activated,this,[this](int row){select(choice->itemData(row).toInt());});
-        auto windowSize=new QComboBox;
+        auto windowSize=new Selector;
         for(int n:{1024,2048,4096})windowSize->addItem(QString::number(n)+" samples",n);
         windowSize->setCurrentIndex(1);windowSize->setAccessibleName("Waveform length");header->addWidget(windowSize);
         hold=new QCheckBox("Hold");hold->setObjectName("holdAnalyzer");header->addWidget(hold);
