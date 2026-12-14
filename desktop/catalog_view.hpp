@@ -26,7 +26,11 @@ class CatalogView final : public QWidget {
     Filter* proxy;
     QPushButton* action;
     QPushButton* recover=nullptr;
-    QLabel* empty;
+    QWidget* noResults;
+    QLabel *empty,*guide;
+    QPushButton* unidentified=nullptr;
+    bool samples=false;
+    void chooseUnclassified();
     QWidget* refresh;
     QToolButton* vstFilter=nullptr;
     QPushButton* replaceTrack=nullptr;
@@ -42,6 +46,7 @@ public:
     std::function<void(Entry,int)> choose;
     void focusSearch();
     void showVst3(QString expectedClass={});
+    void showSamples(bool);
     void applyDensity();
     void previewDrop(bool active);
     void sync();

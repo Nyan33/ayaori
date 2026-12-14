@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "window.hpp"
+#include "legacy_fixture.hpp"
 #include "smoke_input.hpp"
 #include "export.hpp"
 #include <QDir>
@@ -195,14 +196,14 @@ int phraseSmoke(const QString& dir){
         return r->isVisible() && !a->isVisible() && w.track==t;
     };
     auto cell=[&](int i,int pitch){return r->noteRect({0,i*Step,Step,pitch,0}).center();};
-    CHECK(choose(w,a->addTrack,"lead") && openAt(0,0));
+    CHECK(workflow::legacySource(w,"lead") && openAt(0,0));
     tap(r,cell(0,60));tap(r,cell(8,67));tap(r,cell(16,63));
     key(w,Qt::Key_F7);
     CHECK(openAt(0,ClipTicks+PPQ) && w.slot==1);
     // B begins before the chosen pass, continues into it, then changes chord.
     tap(r,cell(20,65));tap(r,cell(20,68));tap(r,cell(30,71));tap(r,cell(32,64));tap(r,cell(32,67));tap(r,cell(48,65));
     const auto reference=w.song.tracks[0];key(w,Qt::Key_F7);
-    CHECK(choose(w,a->addTrack,"lead") && w.trackTitle(1)=="Lead 2" && openAt(1,0));
+    CHECK(workflow::legacySource(w,"lead") && w.trackTitle(1)=="Lead 2" && openAt(1,0));
     CHECK(w.trackTitle(0)=="Lead" && !w.slot);
     CHECK(!auditionAndPencil(w));
     const auto melody=w.clip();

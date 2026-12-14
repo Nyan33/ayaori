@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "preferences.hpp"
+#include "tests/catalog_probe.hpp"
 #include <QCoreApplication>
 #include <QTemporaryDir>
 #include <QFile>
@@ -85,9 +86,15 @@ int discoveryTest(){
     QByteArray manifest=R"({"format":"ayplug","abi":2,"id":"org.ayaori.reed","name":"Reed","vendor":"Ayaori","version":"1.0.0","role":"instrument","target":"linux-x86_64","module":"Reed.so","sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","inputs":0,"outputs":2,"midi":true})";
     REQUIRE(put(d.filePath("Reed.ayplug/manifest.json"),manifest));
     REQUIRE(put(d.filePath("Reed.ayplug/Reed.so"),"not a library"));
+    REQUIRE(put(d.filePath("Reed.ayplug/Internal.WAV"),"not a loose sample"));
     REQUIRE(put(d.filePath("Lost.ayplug/manifest.json"),QByteArray(manifest).replace("Reed","Lost")));
     REQUIRE(put(d.filePath("Oversized.ayplug/manifest.json"),QByteArray(4097,'!')));
     REQUIRE(put(d.filePath("Piano.vst3/ignored.dll"),"internal"));
+    REQUIRE(root.mkdir("Echo.ayplug"));
+    REQUIRE(put(d.filePath("Echo.ayplug/manifest.json"),QByteArray(manifest)
+        .replace("Reed","Echo").replace("instrument","effect").replace("inputs\":0","inputs\":2")
+        .replace("true","false")));
+    REQUIRE(put(d.filePath("Echo.ayplug/Echo.so"),"not a library"));
     REQUIRE(root.mkpath("Reed.ayplug.data/org.ayaori.reed/Files"));
     REQUIRE(put(d.filePath("Reed.ayplug.data/org.ayaori.reed/Files/NotAPlugin.dll"),"private data"));
     REQUIRE(root.mkpath("Ayaori.data/Plugins/org.ayaori.kinu/Presets"));
@@ -106,12 +113,14 @@ int discoveryTest(){
     roots.add(Source::Plugins,d.path());
     roots.add(Source::Samples,d.filePath("kit"));
     roots.add(Source::Plugins,d.filePath("nested"));
+    roots.add(Source::Plugins,d.filePath("Reed.ayplug")); // the package itself is a terminal node
     roots.add(Source::Plugins,d.filePath("Reed.ayplug.data"));
+    roots.add(Source::Samples,d.filePath("Reed.ayplug"));
     roots.add(Source::Samples,d.path());
     roots.add(Source::Samples,d.filePath("offline"));
     const auto flag=std::make_shared<std::atomic_bool>();
     const auto scan=discover(roots,flag);
-    REQUIRE(scan.entries.size()==9 && scan.warnings.size()==1 && !scan.truncated);
+    REQUIRE(scan.entries.size()==10 && scan.warnings.size()==1 && !scan.truncated);
     int voices=0,samples=0,bad=0;
     for(const auto& e:scan.entries){
         // The metadata path must not execute (or even hash) a matching module.
@@ -120,11 +129,15 @@ int discoveryTest(){
         }else REQUIRE(!e.available() && !e.reason.isEmpty());
         if(e.name=="Reed")REQUIRE(e.role==Role::Instrument && e.detail.contains("linux"));
         if(e.name=="Lost")REQUIRE(e.reason.contains("Missing"));
+        if(e.name=="Echo"){
+            REQUIRE(e.role==Role::Effect && !pluginEntry(e));
+            if(ayaori::sdk::platform()=="linux-x86_64")REQUIRE(e.reason.contains("Only ABI2 MIDI"));
+        }
         if(e.role==Role::Instrument)voices++;
         if(e.role==Role::Sample)samples++;
         if(e.reason.startsWith("Invalid"))bad++;
     }
-    REQUIRE(voices==3 && samples==2 && bad==3);
+    REQUIRE(voices==2 && samples==3 && bad==3);
     flag->store(true);
     REQUIRE(discover(roots,flag).entries.isEmpty());
     return 0;
@@ -132,41 +145,9 @@ int discoveryTest(){
 int vstCatalogTest(){
     QTemporaryDir d;REQUIRE(d.isValid());
     QDir root(d.path());
-#ifdef Q_OS_WIN
-    #if defined(_M_ARM64) || defined(__aarch64__)
-    const QString arch="arm64-win";
-    #else
-    const QString arch="x86_64-win";
-    #endif
-    const QString extension=".vst3";
-    const auto header=QByteArray("MZ");
-#else
-    #ifdef __aarch64__
-    const QString arch="aarch64-linux";
-    #else
-    const QString arch="x86_64-linux";
-    #endif
-    const QString extension=".so";
-    const auto header=QByteArray::fromHex("7f454c4602");
-#endif
-    // Deliberately non-loadable: the inventory must never run the binary.
-    const QString bundle=d.filePath("Acme/Keys.vst3");
-    const auto resources=bundle+"/Contents/Resources";
-    const auto platform=bundle+"/Contents/"+arch;
-    REQUIRE(root.mkpath(platform)&&root.mkpath(resources));
-    const auto binary=platform+"/Keys"+extension;
-    REQUIRE(put(binary,header+QByteArray(128,0)));
-    const auto info=resources+"/moduleinfo.json";
-    REQUIRE(put(info,R"({
-      // SDK-style metadata with comments and trailing commas
-      "Classes":[
-        {"CID":"abcdef0123456789abcdef0123456789","Category":"Audio Module Class",
-         "Name":"Écho","Vendor":"Acme // works","Sub Categories":["Instrument","Synth",],},
-        {"CID":"0123456789abcdef0123456789abcdef","Category":"Audio Module Class",
-         "Name":"Late","Sub Categories":["Fx","Delay",],},
-        {"CID":"ffffffffffffffffffffffffffffffff","Category":"Component Controller Class",
-         "Name":"Controller","Sub Categories":["Instrument"],}
-      ],})"));
+    workflow::CatalogProbe categories;
+    REQUIRE(categories.write(root));
+    const auto& [bundle,binary,info,header]=categories;
     Folders roots;
     roots.add(Source::Plugins,d.path());
     roots.add(Source::Plugins,bundle);
@@ -224,29 +205,23 @@ int asyncTest(){
 }
 int registryTest(){
     Library model;
-    int fx=0,instruments=0;
-    QSet<QString> keys;
-    for(int i=0;i<model.rowCount();++i){
-        auto e=model.entry(i);
-        REQUIRE(e && e->available() && !e->detail.isEmpty() && !keys.contains(e->key));
-        keys.insert(e->key);
-        const auto row=model.index(i);
-        std::unique_ptr<QMimeData> drag(model.mimeData({row}));
-        if(e->key=="native"){
-            REQUIRE(!model.flags(row).testFlag(Qt::ItemIsDragEnabled)&&!drag);
-        }else if(e->role==Role::Effect){
-            REQUIRE(!model.flags(row).testFlag(Qt::ItemIsDragEnabled)&&!drag);
-            const auto* def=ayaori::devices::describeFx(e->key.toStdString());
-            REQUIRE(def && def->latencyFrames==(e->key=="neptunia"?1152:0));
-            ++fx;
-        }else if(e->role==Role::Instrument){
-            ++instruments;
-            REQUIRE(model.flags(row).testFlag(Qt::ItemIsDragEnabled)&&drag);
-            REQUIRE(!drag->hasUrls()&&drag->data("application/x-ayaori-catalog")==e->key.toUtf8());
+    REQUIRE(!model.rowCount() && !model.entry(0));
+    // A blank app and an empty rescan have identical inventories.
+    model.scan({});
+    QElapsedTimer clock;clock.start();
+    while(model.scanning() && clock.elapsed()<5000)QCoreApplication::processEvents(QEventLoop::AllEvents,10);
+    REQUIRE(!model.scanning() && model.revision()==1 && model.rowCount()==0);
+    for(const auto type:{Device::Native,Device::Kinu,Device::MidiOut,Device::Factory,
+                         Device::Insert,Device::Wave,Device::Font,Device::External,
+                         Device::Ayplug,Device::Vst3}){
+        for(const auto role:{Role::Effect,Role::Instrument,Role::Unknown,Role::Sample}){
+            Entry e{"id","Name","Category","Detail",{},role,type,{}};
+            const bool classified=role==Role::Effect || role==Role::Instrument;
+            REQUIRE(pluginEntry(e)==((classified && type==Device::Vst3) ||
+                                     (type==Device::Ayplug && role==Role::Instrument)));
+            e.reason="Unsupported";REQUIRE(!pluginEntry(e));
         }
     }
-    REQUIRE(keys.contains("midi-out") && keys.contains("neptunia"));
-    REQUIRE(fx==int(ayaori::devices::FxCatalog.size()) && instruments>=2 && keys.contains("factory"));
     return 0;
 }
 int main(int argc,char** argv){

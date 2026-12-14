@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "window.hpp"
+#include "legacy_fixture.hpp"
 #include "../portable/drive_save.hpp"
 #include "browser.hpp"
 #include "kinu_region.hpp"
@@ -119,8 +120,8 @@ int kinuSmoke(const QString& dir) try{
     CHECK(tabs&&results&&query&&tabs->isVisible());
     tap(tabs,tabs->tabRect(1).center());query->setText("Kinu");
     auto* swap=browser->findChild<QPushButton*>("catalogReplace");
-    CHECK(swap && swap->isVisible() && swap->accessibleName()=="Replace · Lead");
-    swap->click();pumpK();
+    CHECK(swap && swap->isHidden() && !results->model()->rowCount());
+    CHECK(workflow::legacySource(w,"kinu",2));pumpK();
     auto& inst=w.song.rack.instruments[2];
     CHECK(inst.enabled&&inst.kinu);
     auto* editor=w.findChild<QDialog*>("kinuEditor");CHECK(editor&&editor->isVisible());
@@ -175,7 +176,7 @@ int kinuSmoke(const QString& dir) try{
     auto both=w.song;
     w.undo();CHECK(!inst.kinu->osc[1].audio&&excerpt(w.song)==withA);
     w.undo(true);CHECK(w.song==both);
-    tap(tabs,tabs->tabRect(1).center());query->setText("Forêt");
+    tap(tabs,tabs->tabRect(2).center());query->setText("Forêt");
     CHECK(results->model()->rowCount()==1);
     auto row=results->model()->index(0,0);
     CHECK(row.flags().testFlag(Qt::ItemIsDragEnabled));
@@ -348,8 +349,7 @@ int kinuSmoke(const QString& dir) try{
     w.load(Song{});w.openFile(path);CHECK(w.song==archived&&excerpt(w.song)==excerpt(archived));
     mark("Kinu / project and patch reopened without either original WAV");
     Song other;other.rack.bus[1].append(devices::Fx::Delay);
-    w.load(other);CHECK(w.library->entry(0)&&w.library->entry(0)->device==Device::Kinu);
-    w.install(*w.library->entry(0),1);pumpK();editor=w.findChild<QDialog*>("kinuEditor");
+    w.load(other);CHECK(workflow::legacySource(w,"kinu",1));pumpK();editor=w.findChild<QDialog*>("kinuEditor");
     CHECK(editor&&editor->isVisible()&&patchAction(false));
     CHECK(w.song.rack.instruments[1]==archived.rack.instruments[2]&&w.song.rack.bus==other.rack.bus);
     mark("Kinu / patch loaded onto Bass with its own inserts and preserved the destination mixer");

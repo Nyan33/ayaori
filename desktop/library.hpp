@@ -29,7 +29,13 @@ struct ScanConfig {
     bool systemLocations=false;
 };
 Scan discover(const Folders&,const StopFlag&,ScanConfig={});
-QList<Entry> builtins();
+// Availability is not a role. A readable, unclassified VST3 must never
+// masquerade as an instrument *and* an effect in the two pickers.
+inline bool pluginEntry(const Entry& e){
+    if(!e.available())return false;
+    if(e.device==Device::Ayplug)return e.role==Role::Instrument;
+    return e.device==Device::Vst3 && (e.role==Role::Instrument || e.role==Role::Effect);
+}
 
 class Library final : public QAbstractListModel {
     Folders roots;

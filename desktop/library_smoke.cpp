@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "window.hpp"
+#include "legacy_fixture.hpp"
+#include "tests/catalog_probe.hpp"
 #include "src/devices/factory_bank.hpp"
 #include "browser.hpp"
 #include "library.hpp"
@@ -75,7 +77,7 @@ int librarySmoke(const QString& dir) try {
     }
     CHECK(w.size()==desktop);
     progress("Library: preferences and folder normalization");
-    const auto initial=w.song;const auto builtin=w.library->rowCount();
+    const auto initial=w.song;CHECK(w.library->rowCount()==0);
     auto wait=[](auto condition){
         QElapsedTimer timer;timer.start();
         while(!condition()&&timer.elapsed()<5000)QApplication::processEvents(QEventLoop::AllEvents,20);
@@ -135,8 +137,11 @@ int librarySmoke(const QString& dir) try {
             auto* input=page->findChild<QLineEdit*>("rootPath");
             auto click=[&](QString id){d->findChild<QPushButton*>(id)->click();};
             if(op<=1){
+                auto* guide=page->findChild<QLabel*>("pluginGuide");
+                input->setFocus();workflow::pump();
                 input->setText(plugs);key(*input,Qt::Key_Return);
-                passed=lines->count()==1;
+                passed=d->isVisible() && lines->count()==1 && guide && guide->isVisible() && guide->openExternalLinks()
+                    && guide->text().contains("https://github.com/Nyan33/ayaori#external-instruments");
                 if(op==1)passed=passed&&d->grab().save(dir+"/library-settings.png");
                 input->setText(plugs+"/.");click("addRoot");
                 passed=passed&&lines->count()==1;
@@ -153,9 +158,9 @@ int librarySmoke(const QString& dir) try {
         key(w,Qt::Key_Comma,Qt::ControlModifier);w.window()->activateWindow();w.setFocus();QApplication::processEvents();
         return passed&&wait([&]{return !w.library->scanning();});
     };
-    CHECK(configure(0)&&w.prefs.folders==Folders()&&w.library->revision()==0);
+    CHECK(configure(0));CHECK(w.prefs.folders==Folders());CHECK(w.library->revision()==0);
     CHECK(configure(1)&&w.library->revision()==1);
-    CHECK(w.library->rowCount()==builtin+1&&w.library->entry(builtin)->name=="Orbit");
+    CHECK(w.library->rowCount()==1&&w.library->entry(0)->name=="Orbit");
     CHECK(w.browser->locations->findData(samples)>=0&&w.prefs==readPreferences(w.settingsPath));
     auto* tabs=w.browser->findChild<QTabBar*>("browserPages");
     CHECK(tabs&&tabs->isVisible());tap(tabs,tabs->tabRect(1).center());
@@ -163,20 +168,36 @@ int librarySmoke(const QString& dir) try {
     auto* kind=w.browser->findChild<QComboBox*>("catalogFilter");
     auto* results=w.browser->findChild<QListView*>("catalogResults");
     auto* choose=w.browser->findChild<QPushButton*>("catalogApply");
-    CHECK(query&&query->isVisible()&&results&&kind&&choose&&results->model()->rowCount()==builtin-1);
-    query->setText("Track source");CHECK(!results->model()->rowCount());query->clear();
+    CHECK(query&&query->isVisible()&&results&&kind&&choose&&results->model()->rowCount()==0);
+    auto* guide=w.browser->findChild<QLabel*>("pluginGuide");
+    CHECK(guide && guide->isVisible() && guide->openExternalLinks());
+    for(QString value:{"Track source","Piano","Lead","Drums","Bass","Thread Studies","EQ","Delay","Kinu","Neptunia","MIDI Out","guitar"}){
+        query->setText(value);CHECK(!results->model()->rowCount() && guide->isVisible() && !choose->isEnabled());
+    }
     CHECK(w.grab().save(dir+"/library-side.png"));
     progress("Library: filter, accessibility and keyboard");
     auto scope=[&](QString name){kind->setCurrentIndex(kind->findText(name));};
-    scope("Unavailable");CHECK(results->model()->rowCount()==1&&!choose->isEnabled());
+    query->clear();scope("Unavailable");CHECK(results->model()->rowCount()==1&&!choose->isEnabled());
     CHECK(results->currentIndex().data(Qt::ToolTipRole).toString().contains("incompatible VST3 binary"));
     CHECK(results->currentIndex().data(Qt::AccessibleTextRole).toString().contains("incompatible VST3 binary"));
     CHECK(!w.browser->findChild<QLabel*>("catalogReason")&&results->sizeHintForRow(0)==29);
     key(*query,Qt::Key_Return);CHECK(w.song==initial);
-    scope("Instruments");CHECK(results->model()->rowCount()>=2);
+    scope("Instruments");CHECK(results->model()->rowCount()==0);
+    scope("Effects");CHECK(results->model()->rowCount()==0);
+    // Only user files may populate the Samples tab. They must not leak
+    // into the unified Plug-ins sidebar or either fixed-role picker.
+    auto source=compile(demo());source.frames=Rate/4;
+    for(const auto& name:QStringList{"Lead","Bass","Drums"}){
+        source.frames+=100; // distinguish the three files on replacement
+        writeWav(source,pathOf(samples+"/"+name+".wav"));
+    }
+    w.library->scan(w.prefs.folders);
+    CHECK(wait([&]{return !w.library->scanning();}) && w.library->rowCount()==4);
+    scope("All");query->setText("Lead");CHECK(!results->model()->rowCount());
+    tap(tabs,tabs->tabRect(2).center());CHECK(results->model()->rowCount()==3 && guide->isHidden());
     progress("Library: selected destination vs. independent new instrument tracks");
     auto* swap=w.browser->findChild<QPushButton*>("catalogReplace");
-    w.load(Song::blank());scope("All devices");query->setFocus();
+    w.load(Song::blank());query->setFocus();
     CHECK(!results->selectionModel()->hasSelection());
     key(*query,Qt::Key_Return);CHECK(!w.song.trackCount() && !w.history.canUndo());
     query->setText("Lead");CHECK(swap&&swap->isHidden()&&choose->isEnabled());
@@ -197,31 +218,30 @@ int librarySmoke(const QString& dir) try {
     query->setCursorPosition(4);key(*query,Qt::Key_Delete);
     CHECK(query->text()=="Lead"&&!w.history.canUndo());
     key(*query,Qt::Key_Return);
-    CHECK(w.song.tracks[0].active&&w.song.tracks[0].generator==2&&swap->isVisible());
+    CHECK(wait([&]{return w.song.tracks[0].active&&w.song.tracks[0].sample.data&&swap->isVisible();}));
     CHECK(!w.status->text().startsWith("Lead  →"));
     query->setText("Bass");key(*query,Qt::Key_Return);
-    CHECK(w.track==1&&w.song.tracks[1].generator==1&&w.song.tracks[0].generator==2);
+    CHECK(wait([&]{return w.track==1&&w.song.tracks[1].sample.data&&w.song.tracks[0].sample.data;}));
     query->setText("Drums");
     CHECK(swap->isVisible() && swap->accessibleName()=="Replace · Bass" && choose->accessibleName()=="Add track");
     CHECK(w.grab().save(dir+"/add-or-replace.png"));
     auto twin=std::make_unique<Song>(w.song);swap->click();
-    CHECK(w.song.trackCount()==2 && w.song.tracks[1].generator==0 && w.trackTitle(1)=="Bass");
+    CHECK(wait([&]{return w.song.tracks[1].sample!=twin->tracks[1].sample;}));
+    CHECK(w.song.trackCount()==2 && w.trackTitle(1)=="Bass");
     CHECK(w.song.tracks[0]==twin->tracks[0]);w.undo();CHECK(w.song==*twin);
     key(*query,Qt::Key_Return,Qt::ControlModifier);
-    CHECK(w.track==2&&w.song.tracks[2].generator==0&&w.song.tracks[1].generator==1);
-    w.undo();CHECK(!w.song.tracks[2].active&&w.song.tracks[0].generator==2);
+    CHECK(wait([&]{return w.track==2 && w.song.tracks[2].sample.data && w.song.tracks[1]==twin->tracks[1];}));
+    w.undo();CHECK(w.song==*twin);
     w.load(initial);w.select(2,0);query->clear();
-    scope("Effects");CHECK(swap->isHidden()&&results->model()->rowCount()==int(devices::FxCatalog.size()));
-    query->setText("DeLAy ping");CHECK(results->model()->rowCount()==1&&choose->isEnabled());
-    key(*query,Qt::Key_Down);CHECK(results->hasFocus());
-    progress("Library: add and undo FX");
-    key(*results,Qt::Key_Return);CHECK(w.song.rack.bus[2].first(devices::Fx::Delay));
-    w.undo();CHECK(w.song==initial);
-    query->setText("nothing that exists");CHECK(!results->model()->rowCount()&&!choose->isEnabled());
-    query->clear();scope("All devices");
+    tap(tabs,tabs->tabRect(1).center());scope("Effects");
+    CHECK(swap->isHidden() && !results->model()->rowCount());
+    query->setText("DeLAy ping");CHECK(!results->model()->rowCount() && !choose->isEnabled());
+    key(*query,Qt::Key_Return);CHECK(w.song==initial && !w.history.canUndo());
+    query->clear();scope("All");
+    for(const auto& name:QStringList{"Lead","Bass","Drums"})CHECK(QFile::remove(samples+"/"+name+".wav"));
     progress("Library: rescan and remove roots");
-    CHECK(external.remove()&&configure(3)&&w.library->revision()==2&&w.library->rowCount()==builtin);
-    CHECK(configure(2)&&w.library->revision()==3);
+    CHECK(external.remove()&&configure(3)&&w.library->revision()==3&&w.library->rowCount()==0);
+    CHECK(configure(2)&&w.library->revision()==4);
     CHECK(w.prefs.folders.paths(Source::Plugins).isEmpty()&&w.prefs==readPreferences(w.settingsPath));
     CHECK(w.song==initial&&!w.history.canUndo());
     progress("Library: make local WAV and SF2");
@@ -240,7 +260,7 @@ int librarySmoke(const QString& dir) try {
     CHECK(w.library->scanning()&&!choose->isEnabled());
     QKeyEvent whileScanning(QEvent::KeyPress,Qt::Key_Return,Qt::NoModifier);
     QApplication::sendEvent(query,&whileScanning);CHECK(w.song==initial);
-    CHECK(wait([&]{return !w.library->scanning();})&&w.library->rowCount()==builtin+2);
+    CHECK(wait([&]{return !w.library->scanning();})&&w.library->rowCount()==2);
     query->clear();
     w.browser->browse(samples);
     CHECK(wait([&]{return w.browser->filtered->rowCount(w.browser->view->rootIndex())==1;}));
@@ -255,40 +275,47 @@ int librarySmoke(const QString& dir) try {
         if(!button||!button->isVisible()||!button->isEnabled())return false;
         tap(button,button->rect().center());return true;
     };
-    CHECK(click("bus1")&&click("tab_instrument"));
-    auto pick=[&](QString name,bool capture=false){
-        if(!click("addInstrument"))return false;
-        auto d=qobject_cast<QDialog*>(QApplication::activeModalWidget());
-        if(!d||d->objectName()!="instrumentCatalog")return false;
-        auto* input=d->findChild<QLineEdit*>("catalogSearch");
-        auto* list=d->findChild<QListView*>("catalogResults");
-        auto* apply=d->findChild<QPushButton*>("catalogApply");
-        if(!input||!list||!apply)return false;
-        if(capture&&!d->grab().save(dir+"/library-instruments.png"))return false;
-        input->setText("Stereo delay");
-        if(list->model()->rowCount()||apply->isEnabled())return false;
-        input->setText(name);
-        if(list->model()->rowCount()!=1||!apply->isEnabled())return false;
-        apply->click();
-        w.window()->activateWindow();w.setFocus();QApplication::processEvents();
-        return !QApplication::activeModalWidget();
+    CHECK(click("bus1") && w.track==1);
+    w.picker(false,1);workflow::pump();
+    auto* picker=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+    CHECK(picker && picker->objectName()=="instrumentCatalog");
+    auto* input=picker->findChild<QLineEdit*>("catalogSearch");
+    auto* list=picker->findChild<QListView*>("catalogResults");
+    auto* apply=picker->findChild<QPushButton*>("catalogApply");
+    CHECK(input && list && apply && !list->model()->rowCount());
+    for(const auto& name:QStringList{"Kite","Piano","Hollow","Kinu","Thread Studies","Track source","Delay"}){
+        input->setText(name);CHECK(!list->model()->rowCount() && !apply->isEnabled());
+    }
+    input->clear();CHECK(picker->grab().save(dir+"/library-instruments.png"));
+    picker->reject();workflow::pump();w.window()->activateWindow();w.setFocus();workflow::pump();
+    auto pick=[&](QString name){
+        if(!w.browser->isVisible())w.toggleBrowser();
+        if(tabs->currentIndex()!=2)tap(tabs,tabs->tabRect(2).center());
+        query->setText(name);
+        if(!swap->isVisible() || !swap->isEnabled() || results->model()->rowCount()!=1)return false;
+        swap->click();workflow::pump();
+        return true;
     };
     auto& inst=w.song.rack.instruments[1];
     auto& sample=w.song.tracks[1].sample;
     progress("Library: pick local WAV and SF2");
-    CHECK(pick("Kite",true)&&wait([&]{return inst.enabled&&inst.font;}));
+    CHECK(pick("Kite")&&wait([&]{return inst.enabled&&inst.font;}));
     CHECK(inst.font->digest()==devices::SoundFont::parse(bytes)->digest());
     CHECK(pick("Hollow")&&wait([&]{return sample.data&&!inst.enabled;}));
     CHECK(sample.rootKey==41&&sample.data->frames()==Rate/4&&inst.font);
     const auto loaded=w.song;
+    auto* restore=w.findChild<QAction*>("sampleChangeSource");
+    CHECK(restore);restore->trigger();workflow::pump();
+    CHECK(inst.enabled && inst.font && !sample.data && !QApplication::activeModalWidget());
+    w.undo();CHECK(w.song==loaded);
     key(w,Qt::Key_Z,Qt::ControlModifier);CHECK(inst.enabled&&!sample.data);
     key(w,Qt::Key_Y,Qt::ControlModifier);CHECK(w.song==loaded);
-    CHECK(pick("Thread Studies")&&wait([&]{return inst.enabled&&inst.font;}));
-    CHECK(sample.data&&pick("Track source")&&!inst.enabled&&!sample.data&&!inst.font);
+    CHECK(workflow::legacySource(w,"factory",1)&&wait([&]{return inst.enabled&&inst.font;}));
+    CHECK(sample.data&&workflow::legacySource(w,"native",1)&&!inst.enabled&&!sample.data&&!inst.font);
     CHECK(w.song==initial);
     // Independent pending decodes on different tracks must both finish.
     progress("Library: concurrent and stale reads");
-    auto waveRow=w.library->entry(builtin),bankRow=w.library->entry(builtin+1);
+    auto waveRow=w.library->entry(0),bankRow=w.library->entry(1);
     CHECK(waveRow&&bankRow);
     w.install(*waveRow,0);w.install(*bankRow,2);
     auto ready=[&](int ch){return bool(w.song.tracks[ch].sample.data)||bool(w.song.rack.instruments[ch].font);};
@@ -299,13 +326,16 @@ int librarySmoke(const QString& dir) try {
     CHECK(w.song==initial&&!w.history.canUndo());
     if(w.mode!=View::Mixer) key(w,Qt::Key_F9);
     CHECK(w.mode==View::Mixer);
-    CHECK(click("bus1")&&click("tab_instrument"));
+    CHECK(click("bus1") && w.track==1);
     // An audio file may disappear between discovery and the deliberate load.
-    CHECK(sf2.remove()&&pick("Kite")&&wait([&]{return w.status->text().startsWith("Cannot load");}));
-    CHECK(w.song==initial);
+    {
+        const auto saved=std::make_unique<Song>(w.saved);
+        CHECK(sf2.remove()&&pick("Kite")&&wait([&]{return w.status->text().startsWith("Cannot load");}));
+        CHECK(w.song==initial && w.saved==*saved && w.track==1 && !w.history.canUndo());
+    }
     CHECK(w.saveAs(dir+"/library-test.ayaori"));
     progress("Kinu: activate, presets and parameter edits");
-    CHECK(pick("Kinu")&&inst.kinu&&inst.enabled);
+    CHECK(workflow::legacySource(w,"kinu",1)&&inst.kinu&&inst.enabled);
     auto* editor=w.findChild<QDialog*>("kinuEditor");
     CHECK(editor&&editor->isVisible());
     editor->resize(976,646);editor->activateWindow();QApplication::processEvents();
@@ -332,10 +362,11 @@ int librarySmoke(const QString& dir) try {
     CHECK(editor->grab().save(dir+"/Kinu-compact.png"));
     editor->close();w.window()->activateWindow();w.setFocus();QApplication::processEvents();
     CHECK(w.grab().save(dir+"/Kinu-rack.png"));
-    CHECK(click("editKinu")&&editor->isVisible()&&inst.kinu->morphA==39);
+    w.editKinu(1);workflow::pump();
+    CHECK(editor->isVisible()&&inst.kinu->morphA==39);
     editor->close();w.window()->activateWindow();w.setFocus();QApplication::processEvents();
     CHECK(w.saveAs(dir+"/Kinu.ayaori")&&readSong(pathOf(w.file))==w.song);
-    CHECK(click("editKinu")&&editor->isVisible());
+    w.editKinu(1);workflow::pump();CHECK(editor->isVisible());
     auto* selectParam=editor->findChild<QComboBox*>("kinuTarget");
     auto* add=editor->findChild<QToolButton*>("kinuAutomate");
     CHECK(selectParam&&add);
@@ -358,7 +389,8 @@ int librarySmoke(const QString& dir) try {
         CHECK(w.song.value({KinuTargets[i],2},(i+1)*4*PPQ)==mids[i]);
         if(i==3)CHECK(w.grab().save(dir+"/Kinu-automation.png"));
         w.changeView(View::Mixer);QApplication::processEvents();
-        CHECK(click("bus1")&&click("editKinu")&&editor->isVisible());
+        CHECK(click("bus1") && w.track==1);
+        w.editKinu(1);workflow::pump();CHECK(editor->isVisible());
     }
     CHECK(!editor->findChild<QWidget*>("kinuCutoff")->isEnabled());
     CHECK(editor->findChild<QWidget*>("kinuRelease")->isEnabled());
@@ -415,8 +447,45 @@ int librarySmoke(const QString& dir) try {
     w.resize(1136,710);w.changeView(View::Arrange);QApplication::processEvents();
     if(!w.browser->isVisible())w.toggleBrowser();
     CHECK(w.browser->isVisible());tap(tabs,tabs->tabRect(1).center());
+    query->setText("guitar");
+    CHECK(!results->isVisible() && guide->isVisible() && guide->height()>=44);
+    CHECK(w.grab().save(dir+"/library-no-matches-touch.png"));
+    tap(tabs,tabs->tabRect(2).center());
     CHECK(results->isVisible()&&results->sizeHintForRow(0)==44);
     CHECK(w.grab().save(dir+"/library-touch.png"));
+    // One bundle, two different roles. Neither its folder name nor its
+    // manufacturer's name may match a query. An unclassified bundle still
+    // must not leak into either picker. Never run this metadata fixture.
+    workflow::CatalogProbe classes;
+    CHECK(classes.write(QDir(plugs)));
+    Folders roots;
+    CHECK(roots.add(Source::Plugins,plugs)==FolderResult::Added);
+    CHECK(roots.add(Source::Samples,samples)==FolderResult::Added);
+    w.library->scan(roots);CHECK(wait([&]{return !w.library->scanning();}));
+    const auto worker=QFileInfo(vstWorkerPath()).isExecutable();
+    for(bool effect:{false,true}){
+        w.picker(effect,0);workflow::pump();
+        auto* modal=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        CHECK(modal && modal->objectName()==(effect?"fxCatalog":"instrumentCatalog"));
+        auto* text=modal->findChild<QLineEdit*>("catalogSearch");
+        auto* rows=modal->findChild<QListView*>("catalogResults");
+        auto* help=modal->findChild<QLabel*>("pluginGuide");
+        CHECK(text && rows && help);
+        CHECK(rows->model()->rowCount()==(worker?1:0));
+        for(auto needle:QStringList{"Piano","Acme","Delay","VST3","Hollow",effect?"Écho":"Late"}){
+            text->setText(needle);
+            CHECK(!rows->model()->rowCount() && help->isVisible());
+        }
+        const QString good=effect?"Late":"Écho";
+        text->setText(good.toUpper());
+        if(worker){
+            CHECK(rows->model()->rowCount()==1 && rows->model()->index(0,0).data()==good && help->isHidden());
+            CHECK(rows->model()->index(0,0).flags().testFlag(Qt::ItemIsDragEnabled)==!effect);
+            CHECK(modal->grab().save(dir+(effect?"/picker-effect.png":"/picker-instrument.png")));
+        }else CHECK(!rows->model()->rowCount() && help->isVisible());
+        modal->reject();workflow::pump();
+    }
+    CHECK(w.song==study && w.trustedVst.isEmpty());
     return 0;
 }catch(const std::exception& e){
     std::fprintf(stderr,"Library workflow exception: %s\n",e.what());return 1;

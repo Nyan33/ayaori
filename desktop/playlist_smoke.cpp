@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "window.hpp"
+#include "legacy_fixture.hpp"
 #include "browser.hpp"
+#include "ay_host.hpp"
+#include <QPlainTextEdit>
 #include "catalog_view.hpp"
 #include "export.hpp"
 #include "smoke_input.hpp"
@@ -36,29 +39,14 @@ bool matchingKeys(Arrangement* a){
                                      a->addTrack->toolTip().contains("in use"));
 }
 int trackWorkflow(Window& w,const QString& dir){
-    // Exercise the real picker, not only Song::activate(). Repeating a sound
-    // must create independent tracks even if the first three slots are used.
+    // The true first-use picker and ABI2 drop are exercised elsewhere.
+    // These legacy voices cover old song edits and all sixteen slots.
     auto* a=w.arrange;
     auto pump=[&]{
         QApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);
         w.activateWindow();w.setFocus();QApplication::processEvents();
     };
-    auto add=[&](QString key){
-        tap(a->addTrack,a->addTrack->rect().center());
-        auto* picker=w.findChild<QDialog*>("instrumentCatalog");
-        if(!picker || !picker->isVisible())return false;
-        auto* list=picker->findChild<QListView*>("catalogResults");
-        auto* apply=picker->findChild<QPushButton*>("catalogApply");
-        if(!list || !apply)return false;
-        for(int row=0;row<list->model()->rowCount();++row){
-            auto index=list->model()->index(row,0);
-            if(index.data(Qt::UserRole).toString()!=key)continue;
-            list->setCurrentIndex(index);
-            if(!apply->isEnabled())return false;
-            apply->click();pump();return !QApplication::activeModalWidget();
-        }
-        picker->reject();pump();return false;
-    };
+    auto add=[&](QString key){return workflow::legacySource(w,key);};
     auto action=[&](int t,QString name){
         bool hit=false;
         QTimer::singleShot(0,&w,[&,name]{
@@ -143,6 +131,12 @@ int trackWorkflow(Window& w,const QString& dir){
     w.undo();CHECK(w.song==*before);
     w.undo(true);CHECK(add("drums") && w.track==last && w.song.tracks[last].source(last)==0);
     CHECK(w.clip().notes.empty() && w.song.tracks[0]==first);
+    w.edit([&]{w.song.scaleRoot=0;w.song.scaleMode=2;w.song.scaleSnap=true;});
+    sendMouse(a,a->cell(last,0).center(),QEvent::MouseButtonDblClick);pump();
+    CHECK(w.mode==View::Piano && !w.scaleSnap->isEnabled() && !w.scaleSnap->isChecked());
+    CHECK(!w.scaleSnap->isVisible() && !w.scaleMode->isVisible() && !w.scaleRoot->isVisible());
+    tap(w.roll,w.roll->noteRect({0,2*Step,Step,42,96}).center());
+    CHECK(w.clip().notes.size()==1 && w.clip().notes.front().pitch==42); // Mapped F-sharp hat under C minor.
     w.newProject();pump();
     return 0;
 }
@@ -161,6 +155,11 @@ int playlistDropSmoke(const QString& dir){
     CHECK(QDir().mkpath(library));
     auto wav=compile(demo());wav.frames=Rate/4;
     writeWav(wav,pathOf(library+"/Kick.wav"));
+    writeWav(wav,pathOf(library+"/Bass.wav"));
+    writeWav(wav,pathOf(library+"/Drums.wav"));
+    const auto args=QCoreApplication::arguments();
+    CHECK(args.size()==6 && args[4]=="org.ayaori.probe" && args[5].size()==64);
+    const auto probe=native::inspect(args[3],args[4],args[5]);
     auto session=std::make_unique<Window>(true,root.filePath("prefs.json"),library);
     auto& w=*session;
     w.resize(1240,760);w.show();w.activateWindow();QApplication::processEvents();
@@ -170,11 +169,31 @@ int playlistDropSmoke(const QString& dir){
     auto* list=browser->catalog->findChild<QListView*>("catalogResults");
     CHECK(tabs && list && list->dragEnabled() && browser->view->dragEnabled() && a->acceptDrops());
     tabs->setCurrentIndex(1);QApplication::processEvents();
-    CHECK(list->isVisible() && a->rows.empty() && matchingKeys(a));
+    CHECK(!list->model()->rowCount() && a->rows.empty() && matchingKeys(a));
+    auto prefs=w.prefs;
+    CHECK(prefs.folders.add(Source::Plugins,probe.path)==FolderResult::Added);
+    CHECK(prefs.folders.add(Source::Samples,library)==FolderResult::Added);
+    w.applyPreferences(prefs);
+    const auto wait=[&](auto condition){
+        QElapsedTimer timer;timer.start();
+        while(!condition()&&timer.elapsed()<5000)QApplication::processEvents(QEventLoop::AllEvents,20);
+        return condition();
+    };
+    CHECK(wait([&]{return !w.library->scanning();}) && list->isVisible() && list->model()->rowCount()==1);
+    auto trust=[&](bool approve){
+        auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if(!dialog || dialog->objectName()!="ayTrust")return false;
+        auto* info=dialog->findChild<QPlainTextEdit*>("ayPins");
+        if(!info || !info->toPlainText().contains(probe.pin) ||
+           !info->toPlainText().contains(QDir::toNativeSeparators(probe.path)))return false;
+        if(!approve)dialog->reject();else dialog->findChild<QPushButton*>("approveAyBuild")->click();
+        workflow::pump();w.activateWindow();w.setFocus();workflow::pump();
+        return true;
+    };
     auto catalog=[&](QString key)->QMimeData*{
         for(int i=0;i<list->model()->rowCount();++i){
             const auto idx=list->model()->index(i,0);
-            if(idx.data(Qt::UserRole).toString()!=key)continue;
+            if(idx.data().toString()!=key)continue;
             list->setCurrentIndex(idx);
             return list->model()->mimeData({idx});
         }
@@ -211,7 +230,7 @@ int playlistDropSmoke(const QString& dir){
             if(finish==Leave){
                 send(outside);matched=matched && a->dropRow<0;send(outside,true);
             }else if(finish==Rescan){
-                w.library->scan({});
+                w.library->scan(w.prefs.folders);
                 send(pos);matched=matched && a->dropRow<0;send(pos,true);
             }else if(finish==Cancel){
                 QKeyEvent esc(QEvent::KeyPress,Qt::Key_Escape,Qt::NoModifier);
@@ -221,7 +240,7 @@ int playlistDropSmoke(const QString& dir){
                     QTimer::singleShot(0,&lifetime,[&]{
                         auto* q=qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
                         matched=matched && q && q->objectName()=="confirmReplacement" &&
-                            q->defaultButton()==q->button(QMessageBox::Cancel) && q->text().contains("Lead");
+                            q->defaultButton()==q->button(QMessageBox::Cancel) && q->text().contains("Probe");
                         if(q)q->button(finish==Decline?QMessageBox::Cancel:QMessageBox::Yes)->click();
                     });
                 }
@@ -238,16 +257,19 @@ int playlistDropSmoke(const QString& dir){
         return passed;
     };
     const auto space=QPoint(a->xAt(PPQ*6),a->height()-16);
-    CHECK(dragTo(list,catalog("lead"),space,0,Cancel));
-    CHECK(dragTo(list,catalog("lead"),space,0,Leave));
-    CHECK(dragTo(browser,catalog("lead"),space,-1,Reject));
-    CHECK(dragTo(list,catalog("lead"),{space.x(),12},-1,Reject));
-    CHECK(dragTo(list,catalog("lead"),space,0,Rescan));
+    CHECK(dragTo(list,catalog("Probe"),space,0,Cancel));
+    CHECK(dragTo(list,catalog("Probe"),space,0,Leave));
+    CHECK(dragTo(browser,catalog("Probe"),space,-1,Reject));
+    CHECK(dragTo(list,catalog("Probe"),{space.x(),12},-1,Reject));
+    CHECK(dragTo(list,catalog("Probe"),space,0,Rescan));
     QElapsedTimer rescan;rescan.start();
     while(w.library->scanning() && rescan.elapsed()<3000)QApplication::processEvents(QEventLoop::AllEvents,20);
     CHECK(!w.library->scanning() && w.song.trackCount()==0 && !w.history.canUndo());
-    CHECK(dragTo(list,catalog("lead"),space,0,Release,"drop-blank"));
-    CHECK(w.song.trackCount()==1 && w.track==0 && w.mixer->selectedBus()==0 && w.trackTitle(0)=="Lead");
+    CHECK(dragTo(list,catalog("Probe"),space,0,Release));
+    CHECK(trust(false) && !w.song.trackCount() && !w.history.canUndo());
+    CHECK(dragTo(list,catalog("Probe"),space,0,Release,"drop-blank"));
+    CHECK(trust(true) && wait([&]{return w.ay->ready(0);}) && w.song.tracks[0].ay.binding);
+    CHECK(w.song.trackCount()==1 && w.track==0 && w.mixer->selectedBus()==0 && w.trackTitle(0)=="Probe");
     w.undo();CHECK(a->rows.empty());w.undo(true);
     w.edit([&]{
         int beat=0;
@@ -255,19 +277,23 @@ int playlistDropSmoke(const QString& dir){
             w.clip().notes.push_back({w.song.nextId++,beat++*PPQ,3*Step,pitch,96});
     });
     const auto notes=w.clip().notes;
-    CHECK(dragTo(list,catalog("bass"),space,1,Release,"drop-next"));
+    tabs->setCurrentIndex(2);workflow::pump();CHECK(list->model()->rowCount()==3);
+    CHECK(dragTo(list,catalog("Bass"),space,1,Release,"drop-next"));
+    CHECK(wait([&]{return w.song.trackCount()==2;}));
     CHECK(w.song.trackCount()==2 && w.track==1 && w.mixer->selectedBus()==1 && w.trackTitle(1)=="Bass");
     auto before=std::make_unique<Song>(w.song);
-    CHECK(dragTo(list,catalog("drums"),a->cell(0,0).center(),0,Decline));
+    CHECK(dragTo(list,catalog("Drums"),a->cell(0,0).center(),0,Decline));
     CHECK(w.song==*before && w.track==1 && w.mixer->selectedBus()==1);
     auto* swap=w.browser->findChild<QPushButton*>("catalogReplace");
     CHECK(swap && swap->isVisible() && swap->accessibleName()=="Replace · Bass");
-    CHECK(dragTo(list,catalog("drums"),a->cell(0,0).center(),0,Release,"drop-replace"));
-    CHECK(w.song.trackCount()==2 && w.song.tracks[0].source(0)==0 && w.song.tracks[0].clips[0].notes==notes);
+    CHECK(dragTo(list,catalog("Drums"),a->cell(0,0).center(),0,Release,"drop-replace"));
+    CHECK(wait([&]{return bool(w.song.tracks[0].sample.data);}));
+    CHECK(w.song.trackCount()==2 && !w.song.tracks[0].ay.binding && w.song.tracks[0].clips[0].notes==notes);
+    CHECK(w.song.tracks[0].sample.rootKey==60);
     CHECK(w.song.tracks[1]==before->tracks[1] && w.mixer->selectedBus()==0);
     w.undo();CHECK(w.song==*before);
     const int curve=w.placeAutomation({Param::Gain,1},0,0,PPQ*4);
-    CHECK(curve && dragTo(list,catalog("bass"),a->automationRect(curve).center(),-1,Reject));
+    CHECK(curve && dragTo(list,catalog("Bass"),a->automationRect(curve).center(),-1,Reject));
     w.undo();CHECK(w.song==*before);
     tabs->setCurrentIndex(0);QApplication::processEvents();
     auto* tree=browser->view;
@@ -290,7 +316,8 @@ int playlistDropSmoke(const QString& dir){
     CHECK(matchingKeys(a) && !a->addTrack->isEnabled());
     w.edit([&]{w.song.removeTrack(3);});a->scroll->setValue(a->scroll->maximum());
     CHECK(a->band(int(a->rows.size())).bottom()<a->height());
-    CHECK(dragTo(list,catalog("lead"),{a->xAt(PPQ),a->height()-20},devices::Master-1,Release,"drop-narrow"));
+    CHECK(dragTo(list,catalog("Probe"),{a->xAt(PPQ),a->height()-20},devices::Master-1,Release,"drop-narrow"));
+    CHECK(trust(true) && wait([&]{return w.ay->ready(3);}) && w.song.tracks[3].ay.binding);
     CHECK(w.song.trackCount()==devices::Master && w.track==3 && w.mixer->selectedBus()==3);
     CHECK(a->cell(3,0).top()>=a->head() && a->cell(3,0).bottom()<a->height());
     // At capacity even a tall screen has no legal insertion target.
@@ -298,7 +325,7 @@ int playlistDropSmoke(const QString& dir){
     const auto spare=a->band(int(a->rows.size())).center();
     CHECK(a->rect().contains(spare));
     *before=w.song;
-    CHECK(dragTo(list,catalog("drums"),spare,-1,Reject) && w.song==*before);
+    CHECK(dragTo(list,catalog("Probe"),spare,-1,Reject) && w.song==*before);
     w.prefs.touch=true;w.applyDensity();w.resize(900,620);QApplication::processEvents();
     CHECK(matchingKeys(a) && a->addTrack->height()==44);
     return 0;
@@ -349,10 +376,27 @@ int playlistSmoke(Window& w,const QString& dir){
         QApplication::processEvents();
         auto* picker=w.findChild<QDialog*>("instrumentCatalog");
         CHECK(picker && picker->isVisible());
+        auto* items=picker->findChild<QListView*>("catalogResults");
+        auto* guide=picker->findChild<QLabel*>("pluginGuide");
+        CHECK(items && !items->model()->rowCount() && guide && guide->isVisible() && guide->openExternalLinks());
+        if(path==8){
+            CHECK(picker->grab().save(dir+"/empty-instrument-picker.png"));
+            // Exercise the real link hitbox without sending the test system
+            // to GitHub or starting a browser on the Windows runner.
+            guide->setOpenExternalLinks(false);
+            QString url;QObject guard;
+            QObject::connect(guide,&QLabel::linkActivated,&guard,[&](QString target){url=target;});
+            tap(guide,guide->rect().center());
+            CHECK(url=="https://github.com/Nyan33/ayaori#external-instruments");
+        }
         picker->reject();pump();
         CHECK(a->rows.empty() && !w.history.canUndo() && w.mode==View::Arrange);
         CHECK(w.views[int(View::Arrange)]->isChecked() && !w.views[int(View::Piano)]->isChecked());
     }
+    auto* midi=w.addMenu->findChild<QAction*>("addMidiOut");
+    CHECK(midi && midi->isEnabled());midi->trigger();pump();
+    CHECK(w.song.trackCount()==1 && w.song.rack.instruments[0].midiPort==1 && w.trackTitle(0)=="MIDI Out");
+    w.undo();CHECK(!w.song.trackCount() && !w.history.canUndo());
     CHECK(trackWorkflow(w,dir)==0);
     w.load(demo());pump();
     auto at=[&](int quarters,int y=29){return QPoint(a->xAt(quarters*PPQ),y);};

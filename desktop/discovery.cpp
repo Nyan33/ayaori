@@ -107,7 +107,7 @@ bool describe(Entry& e,const QFileInfo& f,Source source,const QString& ext){
     if(!folder && (ext=="sf2" || (source==Source::Samples && ext=="wav"))){
         bool font=ext=="sf2";
         e.device=font?Device::Font:Device::Wave;
-        e.role=font?Role::Instrument:Role::Sample;
+        e.role=Role::Sample;
         e.category=font?"SoundFont":"WAV";
         e.reason=riffStatus(f,font);
         return true;
@@ -164,8 +164,10 @@ Scan discover(const Folders& folders,const StopFlag& stop,ScanConfig options){
                 result.warnings.push_back("Folder unavailable: "+QDir::toNativeSeparators(path));continue;
             }
             if(source==Source::Plugins && portableData(f.fileName()))continue;
-            if(source==Source::Plugins && f.suffix().compare("vst3",Qt::CaseInsensitive)==0){
-                if(!linked(f))collect(QFileInfo(real),source,"vst3");
+            const auto ext=f.suffix().toLower();
+            if(source==Source::Samples && pluginBundle(ext))continue;
+            if(source==Source::Plugins && (ext=="vst3"||ext=="ayplug")){
+                if(!linked(f))collect(QFileInfo(real),source,ext);
             }else dirs.append({real,0});
         }
         // Explicit stack so we never descend into a plug-in bundle, junction

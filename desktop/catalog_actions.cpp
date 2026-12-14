@@ -29,9 +29,9 @@ SoundSource decode(const Entry& e){
 }
 }
 void Window::picker(bool effects,int target,int anchor,bool replace,bool vstOnly){
-    if(target<0 || target>devices::Master || (!effects&&target==devices::Master))return;
+    if(target<0 || target>=int(song.rack.bus.size()) || (!effects&&target>=devices::Master))return;
     if(effects&&!channelVisible(song,target)){error("Add an instrument track first.");return;}
-    const bool external=target!=devices::Master && !replace && !anchor;
+    const bool external=target<devices::Master && !replace && !anchor;
     const bool relink=vstOnly && external && bool(effects?song.tracks[target].externalFx.source.binding:
                                                          song.tracks[target].external.binding);
     auto d=new QDialog(this);
@@ -44,7 +44,7 @@ void Window::picker(bool effects,int target,int anchor,bool replace,bool vstOnly
     auto top=row(bar(layout,32),7,4);
     label(top,title,ink,15,true);top->addStretch();
     auto titleFont=type(14,true);
-    label(top,QFontMetrics(titleFont).elidedText(dest,Qt::ElideMiddle,180),trackColor[target],14,true);
+    label(top,QFontMetrics(titleFont).elidedText(dest,Qt::ElideMiddle,180),target<devices::Master?trackColor[target]:amber,14,true);
     auto panel=new CatalogView(*this,effects?CatalogUse::Effect:CatalogUse::Instrument,target,replace,external);
     layout->addWidget(panel,1);
     if(relink){
@@ -62,10 +62,11 @@ void Window::picker(bool effects,int target,int anchor,bool replace,bool vstOnly
     d->resize(388,prefs.touch?514:416);d->open();panel->focusSearch();
 }
 void Window::install(const Entry& entry,int target,int anchor,bool replace,bool relink){
-    if(target<0||target>devices::Master||!entry.available())return;
-    if(entry.device==Device::Ayplug){ay->attach(entry,target);return;}
+    if(target<0||target>=int(song.rack.bus.size())||!entry.available())return;
+    if(target>=devices::Master && entry.device!=Device::Insert)return;
+    if(entry.device==Device::Ayplug){if(entry.role==Role::Instrument)ay->attach(entry,target);return;}
     if(entry.device==Device::Vst3){
-        if(target==devices::Master || anchor || replace)return;
+        if(anchor || replace || !pluginEntry(entry))return;
         const bool effect=entry.role==Role::Effect;
         if(effect && song.rack.instruments[target].midiPort){
             error("MIDI Out sends notes only. Add effects to the receiving audio track.");
@@ -73,6 +74,7 @@ void Window::install(const Entry& entry,int target,int anchor,bool replace,bool 
         }
         if(effect&&!channelVisible(song,target)){error("Add an instrument track first.");return;}
         const auto& channel=song.tracks[target];
+        if(effect && channel.ay.binding){error("Use Mixer tools on AyPlug instrument tracks.");return;}
         const auto& prior=effect?channel.externalFx.source.binding:channel.external.binding;
         const bool keep=prior&&relink;
         if(keep&&!entry.vstClass.isEmpty()&&entry.vstClass.toStdString()!=prior->classId){
@@ -96,7 +98,7 @@ void Window::install(const Entry& entry,int target,int anchor,bool replace,bool 
     if(entry.device==Device::Insert){
         auto* effect=devices::describeFx(entry.key.toStdString());
         if(!effect || (effect->latencyFrames && effect->type!=devices::Fx::Neptunia))return;
-        if(target!=devices::Master && song.rack.instruments[target].midiPort){
+        if(target<devices::Master && song.rack.instruments[target].midiPort){
             error("MIDI Out sends notes only. Add effects to the receiving audio track.");
             return;
         }
@@ -111,7 +113,6 @@ void Window::install(const Entry& entry,int target,int anchor,bool replace,bool 
         if(mode!=View::Mixer)status->setText(entry.name+"  →  "+channelName(song,target));
         return;
     }
-    if(target==devices::Master)return;
     const auto request=++libraryTicket[target];
     if(entry.device==Device::Kinu){
         auto& current=song.rack.instruments[target];
@@ -170,7 +171,7 @@ void Window::install(const Entry& entry,int target,int anchor,bool replace,bool 
         auto& sourceSample=song.tracks[target].sample;
         song.tracks[target].external={};song.tracks[target].ay={};
         if(result.wave){
-            const int root=sampleRoot(song.tracks[target],target);
+            const int root=sampleRoot(before.tracks[target],target);
             sourceSample={result.wave,root};
             if(current.midiPort)current={};
             current.enabled=false;

@@ -4,6 +4,7 @@
 #include "library.hpp"
 #include <QCheckBox>
 #include <QMessageBox>
+#include <QMenu>
 #include <QTabBar>
 #include <QTabWidget>
 #include <QKeyEvent>
@@ -83,6 +84,10 @@ void selectVst(QWidget& owner,const QString& module,bool load,const QString& scr
         throw std::runtime_error("Category and VST3 format filters must be independent");
     const auto path=QFileInfo(module).canonicalFilePath();
     const auto key="file:"+Folders::identity(path);
+    query->setText("no_such_instrument_or_fx_738291");
+    if(list->model()->rowCount() ||
+       (owner.findChild<QPushButton*>("legacyVst") && owner.findChild<QPushButton*>("legacyVst")->isVisible()))
+        throw std::runtime_error("Nonmatching VST3 entries leaked through search");
     query->setText(QFileInfo(module).completeBaseName());
     QModelIndex matching;
     for(int row=0;row<list->model()->rowCount();++row){
@@ -90,10 +95,24 @@ void selectVst(QWidget& owner,const QString& module,bool load,const QString& scr
         const auto candidate=index.data(Qt::UserRole).toString();
         if(candidate==key||candidate.startsWith(key+":")){matching=index;break;}
     }
-    if(!matching.isValid())throw std::runtime_error("Fixture missing in the VST3 list");
-    list->setCurrentIndex(matching);list->setFocus();
-    QApplication::processEvents();
-    if(!apply->isEnabled() || !list->isVisible())throw std::runtime_error("VST3 shown as inventory only");
+    QMenu* unclassified=nullptr;
+    QAction* explicitChoice=nullptr;
+    if(matching.isValid()){
+        list->setCurrentIndex(matching);list->setFocus();
+        QApplication::processEvents();
+        if(!apply->isEnabled() || !list->isVisible())throw std::runtime_error("VST3 shown as inventory only");
+    }else{
+        // ADelay and other pre-moduleinfo packages have no safe declared
+        // role. They are never ordinary results in both fixed-role lists.
+        auto* button=owner.findChild<QPushButton*>("legacyVst");
+        if(!button || !button->isVisible())throw std::runtime_error("No unclassified VST3 action");
+        button->click();QApplication::processEvents();
+        unclassified=qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        if(!unclassified || unclassified->objectName()!="unclassifiedMenu")
+            throw std::runtime_error("No unclassified VST3 menu");
+        for(auto* item:unclassified->actions())if(item->data().toString()==key)explicitChoice=item;
+        if(!explicitChoice)throw std::runtime_error("VST3 fixture neither typed nor available on request");
+    }
     if(!screenshot.isEmpty()&&!owner.grab().save(screenshot))throw std::runtime_error("Could not capture VST picker");
     bool prompted=false;
     QObject guard;
@@ -107,7 +126,8 @@ void selectVst(QWidget& owner,const QString& module,bool load,const QString& scr
         prompt->button(load?QMessageBox::Yes:QMessageBox::Cancel)->click();
     });
     QKeyEvent keyPress(QEvent::KeyPress,Qt::Key_Return,Qt::NoModifier);
-    if(auto* swap=owner.findChild<QPushButton*>("catalogReplace");swap && swap->isVisible())swap->click();
+    if(explicitChoice){unclassified->hide();explicitChoice->trigger();}
+    else if(auto* swap=owner.findChild<QPushButton*>("catalogReplace");swap && swap->isVisible())swap->click();
     else QApplication::sendEvent(list,&keyPress);
     QApplication::processEvents();
     if(!prompted||QApplication::activeModalWidget())
@@ -127,6 +147,16 @@ void pickerWorkflow(Window& w,const QDir& out,const QString& module,const QStrin
     waitFor([&]{return bool(w.vstSnapshot()[0]);},"Could not bind from Add Instrument");
     if(!w.song.tracks[0].active || !w.song.tracks[0].external.binding || w.song.tracks[0].name.empty())
         throw std::runtime_error("VST3 did not activate and name the first track");
+    {
+        const auto previous=std::make_unique<Song>(w.song),saved=std::make_unique<Song>(w.saved);
+        const auto rendered=w.vstSnapshot()[0];
+        auto* replace=w.findChild<QAction*>("vstChangeSource");
+        if(!replace)throw std::runtime_error("No VST3 source action");
+        replace->trigger();
+        selectVst(*activePicker(),module,false);
+        if(w.song!=*previous || w.saved!=*saved || w.track!=0 || w.vstSnapshot()[0]!=rendered)
+            throw std::runtime_error("Declining a replacement lost the original instrument");
+    }
     w.undo();
     if(w.song!=Song::blank())throw std::runtime_error("One undo did not remove the entire new track");
     w.undo(true);

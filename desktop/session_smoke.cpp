@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "window.hpp"
 #include "channels.hpp"
+#include "browser.hpp"
+#include <QElapsedTimer>
 #include "smoke_input.hpp"
 #include "export.hpp"
 #include "src/devices/ui/insert_list.hpp"
@@ -46,6 +48,13 @@ int sessionSmoke(const QString& dir){
     QScrollArea viewport;
     const auto folder=tmp.filePath("Studio");
     CHECK(QDir().mkpath(folder));
+    // User-supplied WAVs, outside the installed application. This fixture
+    // deliberately contains no plug-in and does not seed the session.
+    auto source=compile(demo());source.frames=Rate/4;
+    for(const auto& name:QStringList{"Lead","Bass","Drums"}){
+        source.frames+=100;
+        writeWav(source,pathOf(folder+"/"+name+".wav"));
+    }
     auto owner=std::make_unique<Window>(true,tmp.filePath("studio.json"),folder);
     auto& w=*owner;auto* a=w.arrange;auto* r=w.roll;
     const QSize size(1440,900);
@@ -72,8 +81,37 @@ int sessionSmoke(const QString& dir){
         tap(r,point);
         return w.clip().notes.size()==count+1 && w.clip().notes.back().pitch==pitch;
     };
-    CHECK(choose(w,a->addTrack,"lead") && w.song.trackCount()==1 && openRoll(0));
-    // The first track must show a Lead octave, not the legacy drum layout.
+    auto addWav=[&](QString name){
+        auto* b=w.browser;
+        if(!b->isVisible())w.toggleBrowser();
+        if(!b->view->isVisible())return false;
+        const auto file=folder+"/"+name+".wav";
+        QElapsedTimer clock;clock.start();
+        while(b->filtered->rowCount(b->view->rootIndex())<3 && clock.elapsed()<5000)pump();
+        auto idx=b->filtered->mapFromSource(b->fs->index(file));
+        if(!idx.isValid())return false;
+        b->view->setCurrentIndex(idx);
+        while((b->selection!=file || !b->sample) && clock.elapsed()<5000)pump();
+        if(!b->sample || !b->assign->isVisible() || !b->assign->isEnabled())return false;
+        tap(b->assign,b->assign->rect().center());
+        w.window()->activateWindow();w.setFocus();pump();
+        return w.song.tracks[w.track].sample.data && w.song.tracks[w.track].sample.rootKey==60;
+    };
+    CHECK(addWav("Lead") && w.song.trackCount()==1);
+    {
+        const auto before=std::make_unique<Song>(w.song);
+        const auto saved=std::make_unique<Song>(w.saved);
+        auto* replace=w.findChild<QAction*>("sampleChangeSource");
+        CHECK(replace);replace->trigger();pump();
+        auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        CHECK(dialog && dialog->objectName()=="instrumentCatalog");
+        auto* items=dialog->findChild<QListView*>("catalogResults");
+        CHECK(items && !items->model()->rowCount());
+        key(*dialog,Qt::Key_Escape);w.window()->activateWindow();w.setFocus();pump();
+        CHECK(w.track==0 && w.song==*before && w.saved==*saved && w.history.canUndo());
+    }
+    CHECK(openRoll(0));
+    // The first track uses the sample's root, not the legacy drum layout.
     key(*w.scaleMode,Qt::Key_Down);key(*w.scaleMode,Qt::Key_Down);
     CHECK(w.song.scaleMode==2 && !w.song.scaleSnap);
     CHECK(sampleRoot(w.song.tracks[0],0)==60);
@@ -84,15 +122,12 @@ int sessionSmoke(const QString& dir){
     const auto first=w.song.tracks[0];
     key(w,Qt::Key_F7);CHECK(a->isVisible() && w.mode==View::Arrange);
     for(int t=1;t<=3;++t){
-        CHECK(choose(w,a->addTrack,t==1?"bass":t==2?"drums":"lead"));
+        CHECK(addWav(t==1?"Bass":t==2?"Drums":"Lead"));
         CHECK(w.track==t && w.song.trackCount()==t+1 && w.song.tracks[0]==first && openRoll(t));
-        if(t==2){
-            CHECK(!w.scaleSnap->isEnabled() && !w.scaleSnap->isChecked());
-            CHECK(!w.scaleSnap->isVisible() && !w.scaleMode->isVisible() && !w.scaleRoot->isVisible());
-            CHECK(draw(2,42)); // An F-sharp hat stays on its mapped key even under C minor.
-        }else CHECK(w.scaleSnap->isVisible() && w.scaleSnap->isChecked());
+        // A filename does not turn a single WAV into a mapped drum kit.
+        CHECK(w.scaleSnap->isVisible() && w.scaleSnap->isChecked());
         for(int i=0;i<8;++i){
-            const int pitch=t==1?(i%4==3?43:36):t==2?(i%2?38:36):(i%2?67:60);
+            const int pitch=t==1?(i%4==3?55:48):t==2?(i%2?62:60):(i%2?67:60);
             CHECK(draw(i*8,pitch));
         }
         key(w,Qt::Key_F7);

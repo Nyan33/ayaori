@@ -137,19 +137,21 @@ void Browser::applyDensity(){
     view->doItemsLayout();
 }
 Browser::Browser(Window& owner,const QString& path):w(owner) {
-    setObjectName("browser");setAccessibleName("Files and plug-ins");setMinimumWidth(192);setMaximumWidth(440);
+    setObjectName("browser");setAccessibleName("Files, plug-ins and samples");setMinimumWidth(192);setMaximumWidth(440);
     auto outer=column(this);
     auto tabs=new QTabBar;
     tabs->setObjectName("browserPages");tabs->setAccessibleName("Browse library");
     tabs->setDrawBase(false);tabs->setFixedHeight(32);tabs->setExpanding(true);
-    tabs->addTab("Files");tabs->addTab("Plug-ins");outer->addWidget(tabs);
+    tabs->addTab("Files");tabs->addTab("Plug-ins");tabs->addTab("Samples");
+    tabs->setStyleSheet("QTabBar#browserPages::tab {padding: 6px 5px;}");
+    outer->addWidget(tabs);
     auto stack=new QStackedWidget;outer->addWidget(stack,1);
     auto files=new QWidget;stack->addWidget(files);
     catalog=new CatalogView(w,CatalogUse::Sidebar);stack->addWidget(catalog);
     catalog->choose=[this](Entry e,int target){w.install(e,target);};
     connect(tabs,&QTabBar::currentChanged,this,[this,stack](int index){
-        stack->setCurrentIndex(index);
-        if(index){w.sound.stopPreview();catalog->focusSearch();catalog->sync();}
+        stack->setCurrentIndex(index?1:0);
+        if(index){w.sound.stopPreview();catalog->showSamples(index==2);catalog->focusSearch();catalog->sync();}
         else search->setFocus();
     });
     box=column(files);

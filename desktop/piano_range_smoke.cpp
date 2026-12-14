@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "window.hpp"
+#include "legacy_fixture.hpp"
 #include "smoke_input.hpp"
 #include "export.hpp"
 #include "project.hpp"
@@ -247,7 +248,7 @@ int pianoRangeSmoke(const QString& dir){
         sendMouse(a,pos,QEvent::MouseButtonDblClick);pump();
         return r->isVisible() && !a->isVisible() && w.track==0;
     };
-    CHECK(choose(w,a->addTrack,"lead") && openAt(0));
+    CHECK(workflow::legacySource(w,"lead") && openAt(0));
     CHECK(w.slot==0 && r->horizontal->isVisible() && r->page.first==0);
     CHECK(r->pitchName(12)=="C0" && r->pitchName(24)=="C1" &&
           r->pitchName(60)=="C4" && r->pitchName(107)=="B7");

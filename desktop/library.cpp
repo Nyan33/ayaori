@@ -2,34 +2,19 @@
 #include "library.hpp"
 #include <QMimeData>
 #include <QUrl>
-#include "../src/devices/fx.hpp"
 #include <QFutureWatcher>
 #include <QtConcurrent/QtConcurrentRun>
 
 namespace ui {
-QList<Entry> builtins(){
-    QList<Entry> out;
-    out.append({"kinu","Kinu","Synth","Wavetable · Sample · Filter · LFO",{},Role::Instrument,Device::Kinu,{}});
-    out.append({"drums","Drums","Instrument","Built-in drum kit",{},Role::Instrument,Device::Native,{}});
-    out.append({"bass","Bass","Instrument","Built-in bass",{},Role::Instrument,Device::Native,{}});
-    out.append({"lead","Lead","Instrument","Built-in lead",{},Role::Instrument,Device::Native,{}});
-    out.append({"midi-out","MIDI Out","Routing","Silent notes for effects on the same internal MIDI port",{},Role::Instrument,Device::MidiOut,{}});
-    out.append({"native","Track source","Instrument","Restore the original track sound",{},Role::Instrument,Device::Native,{}});
-    out.append({"factory","Thread Studies","SoundFont","Two factory patches",{},Role::Instrument,Device::Factory,{}});
-    auto asText=[](std::string_view s){return QString::fromUtf8(s.data(),qsizetype(s.size()));};
-    for(const auto& item:ayaori::devices::FxCatalog){
-        if(!item.latencyFrames || item.type==ayaori::devices::Fx::Neptunia)out.append({asText(item.key),asText(item.name),asText(item.category),
-                                          asText(item.detail),{},Role::Effect,Device::Insert,{}});
-    }
-    return out;
-}
-Library::Library(QObject* parent,ScanConfig options):QAbstractListModel(parent),config(options),items(builtins()){}
+Library::Library(QObject* parent,ScanConfig options):QAbstractListModel(parent),config(options){}
 Library::~Library(){if(running)running->store(true);}
 Qt::ItemFlags Library::flags(const QModelIndex& idx) const{
     auto base=QAbstractListModel::flags(idx);
     auto e=entry(idx.row());
     base&=~Qt::ItemIsDragEnabled;
-    return e&&e->available()&&e->role!=Role::Effect&&e->key!="native"?base|Qt::ItemIsDragEnabled:base;
+    if(e && e->available() && (e->device==Device::Wave || e->device==Device::Font ||
+       (pluginEntry(*e) && e->role==Role::Instrument)))base|=Qt::ItemIsDragEnabled;
+    return base;
 }
 QMimeData* Library::mimeData(const QModelIndexList& indexes) const {
     if(indexes.size()!=1||!flags(indexes.front()).testFlag(Qt::ItemIsDragEnabled))return nullptr;
@@ -44,7 +29,10 @@ QVariant Library::data(const QModelIndex& idx,int role) const {
     if(!idx.isValid() || !item)return {};
     switch(role){
     case Qt::DisplayRole:return item->name;
-    case Qt::AccessibleTextRole:return item->name+" • "+item->category+(item->reason.isEmpty()?"":" • "+item->reason);
+    case Qt::AccessibleTextRole:{
+        const auto role=item->role==Role::Instrument?" • Instrument":item->role==Role::Effect?" • Effect":"";
+        return item->name+role+" • "+item->category+(item->reason.isEmpty()?"":" • "+item->reason);
+    }
     case Qt::ToolTipRole:return ((item->reason.isEmpty()?item->detail:item->reason)+(item->location.isEmpty()?"":"\n"+item->location)).toHtmlEscaped();
     case Qt::UserRole:return item->key;
     default:return {};
@@ -52,8 +40,7 @@ QVariant Library::data(const QModelIndex& idx,int role) const {
 }
 void Library::reset(Scan scan){
     beginResetModel();
-    items=builtins();
-    items.append(std::move(scan.entries));
+    items=std::move(scan.entries);
     problems=std::move(scan.warnings);
     endResetModel();
 }

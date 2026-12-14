@@ -16,7 +16,9 @@ inline QString trackLabel(QString text){
 // to be free. Replacing an assigned sample keeps its original root.
 inline int sampleRoot(const ayaori::Track& channel,int index){
     if(channel.sample.data)return channel.sample.rootKey;
-    if(!channel.active)return 60;
+    // External instruments do not inherit an implied drum/bass map
+    // just because they occupied the first or second slot.
+    if(!channel.active || (channel.generator<0 && (channel.external.binding || channel.ay.binding)))return 60;
     const auto source=channel.source(index);
     return source==0?36:source==1?41:60;
 }

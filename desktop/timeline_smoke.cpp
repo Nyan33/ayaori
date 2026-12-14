@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "window.hpp"
+#include "legacy_fixture.hpp"
 #include "smoke_input.hpp"
 #include "export.hpp"
 #include <QDialog>
@@ -372,7 +373,7 @@ int timelineSmoke(const QString& dir){
         return r->isVisible() && !a->isVisible() && w.track==0;
     };
     auto note=[&](int i,int pitch){tap(r,r->noteRect({0,i*Step,Step,pitch,0}).center());};
-    CHECK(choose(w,a->addTrack,"lead") && openAt(0));
+    CHECK(workflow::legacySource(w,"lead") && openAt(0));
     note(0,60);note(2,63);note(8,67);note(12,65);
     CHECK(w.clip().notes.size()==4 && w.song.endTick()==ClipTicks);
     key(w,Qt::Key_F7);CHECK(a->isVisible());
@@ -490,7 +491,7 @@ int timelineSmoke(const QString& dir){
     CHECK(w.tick()==start(129)+24*PPQ && w.song.meter.position(w.tick()).bar==137);
     CHECK(w.song.endTick()==SongTicks);
     w.newProject();
-    CHECK(choose(w,a->addTrack,"lead") && navigate(w,129) && openAt(start(129)+PPQ));
+    CHECK(workflow::legacySource(w,"lead") && navigate(w,129) && openAt(start(129)+PPQ));
     note(0,60);CHECK(w.clip().notes.size()==1);
     // Duplicate a remote clip adjacent to itself, never at the old 5th bar.
     key(w,Qt::Key_D,Qt::ControlModifier);

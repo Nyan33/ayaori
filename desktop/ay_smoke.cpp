@@ -64,7 +64,13 @@ void pick(Window& w,const native::Package& pkg,QDir output){
     auto* query=picker->findChild<QLineEdit*>("catalogSearch");
     auto* list=picker->findChild<QListView*>("catalogResults");
     auto* apply=picker->findChild<QPushButton*>("catalogApply");
-    verify(query && list && apply);query->setText(pkg.name);pump();
+    verify(query && list && apply);
+    for(const auto& term:QStringList{"Ayaori","Piano","AYPLUG","VST3",pkg.pin.left(10)}){
+        if(pkg.name.contains(term,Qt::CaseInsensitive))continue;
+        query->setText(term);pump();
+        verify(!list->model()->rowCount() && !apply->isEnabled());
+    }
+    query->setText(pkg.name.toUpper());pump();
     verify(list->model()->rowCount()==1);
     auto index=list->model()->index(0,0);
     tap(list->viewport(),list->visualRect(index).center());

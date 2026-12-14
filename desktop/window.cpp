@@ -193,6 +193,13 @@ void Window::buildMenus() {
     addMenu=menus->addMenu("&Add");
     auto* add=addMenu->addAction("Add &Plug-in…",QKeySequence("Ctrl+Shift+T"),this,[this]{addInstrument();});
     add->setObjectName("addInstrumentTrack");
+    // Internal MIDI routing is deliberately not a synthesizer result.
+    auto* midi=addMenu->addAction("&MIDI Out",this,[this]{
+        const int target=freeTrack();
+        if(target>=0)install({"midi-out","MIDI Out","Routing",{},{},Role::Instrument,Device::MidiOut,{}},target);
+    });
+    midi->setObjectName("addMidiOut");
+    connect(addMenu,&QMenu::aboutToShow,this,[this,midi]{midi->setEnabled(freeTrack()>=0);});
     optionsMenu=menus->addMenu("&Options");
     auto option=[&](QString label,SettingsPage page){
         auto* action=optionsMenu->addAction(label,this,[this,page]{settings(page);});
@@ -233,9 +240,19 @@ void Window::buildMenus() {
     keyAction->setCheckable(true);
     keyAction->setAutoRepeat(false);
     keyAction->setObjectName("liveVstKeys");
-    auto* detachInstrument=vst->addAction("Detach instrument",this,[this]{
-        if(song.tracks[track].external.binding)edit([this]{song.tracks[track].external={};});
+    // Clearing a new source used to reveal whichever historical generator
+    // happened to own this numerical slot. Only restore an actual backing
+    // source. Otherwise keep the current sound until a replacement succeeds.
+    auto hasBacking=[this]{
+        const auto& channel=song.tracks[track];
+        return channel.generator>=0 || channel.sample.data || song.rack.instruments[track].enabled;
+    };
+    auto* detachInstrument=vst->addAction("Replace instrument…",this,[this,hasBacking]{
+        if(!song.tracks[track].external.binding)return;
+        if(!hasBacking()){picker(false,track);return;}
+        edit([this]{song.tracks[track].external={};});
     });
+    detachInstrument->setObjectName("vstChangeSource");
     vst->addSeparator();
     auto* attachFx=vst->addAction("Attach / relink effect…",this,[this]{chooseVstFx();});
     auto* mixFx=vst->addAction("Effect mix…",this,[this]{
@@ -254,6 +271,7 @@ void Window::buildMenus() {
         const auto& channel=song.tracks[track];
         parameters->setEnabled(channel.external.binding && !vstSlots[track].selectedBundle.isEmpty());
         detachInstrument->setEnabled(bool(channel.external.binding));
+        detachInstrument->setText(hasBacking()?"Detach instrument":"Replace instrument…");
         attachFx->setEnabled(channel.active);
         for(auto* action:{mixFx,bypassFx,detachFx})action->setEnabled(bool(channel.externalFx.source.binding));
         bypassFx->setChecked(channel.externalFx.bypass);
@@ -280,14 +298,27 @@ void Window::buildMenus() {
                                         notes,sample.rootKey-24,false,&ok);
         if(ok)edit([&]{sample.rootKey=24+int(notes.indexOf(name));});
     });
-    auto reset=sampleMenu->addAction("Restore built-in instrument",this,[this]{
-        edit([&]{song.tracks[track].sample={};});
+    auto hasPatch=[this]{
+        const auto& instrument=song.rack.instruments[track];
+        return instrument.font || instrument.kinu;
+    };
+    auto reset=sampleMenu->addAction("Replace instrument…",this,[this,hasPatch]{
+        const auto& channel=song.tracks[track];
+        if(!channel.sample.data || channel.external.binding || song.rack.instruments[track].enabled)return;
+        if(channel.generator<0 && !hasPatch()){picker(false,track);return;}
+        edit([&]{
+            song.tracks[track].sample={};
+            if(hasPatch())song.rack.instruments[track].enabled=true;
+        });
     });
-    connect(projectMenu,&QMenu::aboutToShow,this,[this,sampleMenu,rootKey,reset]{
+    reset->setObjectName("sampleChangeSource");
+    connect(projectMenu,&QMenu::aboutToShow,this,[this,sampleMenu,rootKey,reset,hasPatch]{
         const auto& slot=song.tracks[track].sample;
-        sampleMenu->menuAction()->setVisible(bool(slot.data));
+        sampleMenu->menuAction()->setVisible(slot.data && !song.tracks[track].external.binding &&
+                                           !song.rack.instruments[track].enabled);
         rootKey->setText(slot.data?trackTitle(track)+" sample root: "+noteName(slot.rootKey)+"…":"Sample root note…");
-        reset->setText("Restore "+trackTitle(track)+" instrument");
+        reset->setText(song.tracks[track].generator>=0 || hasPatch()?
+                       "Restore previous instrument":"Replace instrument…");
     });
     for(auto key:{Qt::Key_Space,Qt::Key_Home,Qt::Key_Escape}){
         auto s=new QShortcut(QKeySequence(key),this);

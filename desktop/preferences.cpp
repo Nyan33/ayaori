@@ -3,6 +3,7 @@
 #include "window.hpp"
 #include "browser.hpp"
 #include "library.hpp"
+#include "plugin_guide.hpp"
 #include <QApplication>
 #include <QAudioDevice>
 #include <QCheckBox>
@@ -12,6 +13,7 @@
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QListWidget>
+#include <QKeyEvent>
 #include <QMediaDevices>
 #include <QPushButton>
 #include <QTabBar>
@@ -24,11 +26,19 @@ void quiet(QLabel* label){
     label->setWordWrap(true);
     label->setStyleSheet("color:#aab1bb");
 }
+// Enter inserts a folder into the draft. It must not also invoke the
+// dialog's default Apply action (and thereby bypass Cancel).
+class FolderInput final : public QLineEdit {
+    void keyPressEvent(QKeyEvent* key) override {
+        QLineEdit::keyPressEvent(key);
+        if(key->key()==Qt::Key_Return || key->key()==Qt::Key_Enter)key->accept();
+    }
+};
 struct LibraryPage final : QWidget {
     Folders& folders;
     Source source;
     QListWidget* list=new QListWidget;
-    QLineEdit* path=new QLineEdit;
+    QLineEdit* path=new FolderInput;
     QLabel* notice=new QLabel;
     QPushButton* remove=new QPushButton("Remove");
     QCheckBox* system=nullptr;
@@ -92,10 +102,11 @@ struct LibraryPage final : QWidget {
         add->setEnabled(false);
         connect(path,&QLineEdit::textChanged,this,[add](const QString& text){add->setEnabled(!text.trimmed().isEmpty());});
         notice->setTextFormat(Qt::PlainText);notice->setStyleSheet("color:palette(highlight)");layout->addWidget(notice);
-        auto note=new QLabel(!plugins?"WAV and SoundFont files in subfolders appear in the browser.":
-            hasWorker?"VST3 plug-ins appear in Add Instrument and Add FX. Scanning never runs them.":
-                      "VST3 loading needs the optional Studio worker. Scanning only lists installed plug-ins.");
+        auto note=new QLabel(!plugins?"Find WAV and SoundFont files in the browser’s Samples tab.":
+            hasWorker?"Add the folder containing the extracted .ayplug or .vst3 bundle. Scanning never runs plug-ins.":
+                      "Add the folder containing the extracted .ayplug bundle. Loading VST3 also requires the Studio worker.");
         quiet(note);layout->addWidget(note);
+        if(plugins)layout->addWidget(pluginGuide());
         connect(list,&QListWidget::currentRowChanged,this,[this](int i){remove->setEnabled(i>=0);});
         connect(remove,&QPushButton::clicked,this,[this]{
             auto i=list->currentRow();if(folders.remove(source,i))refill(i);

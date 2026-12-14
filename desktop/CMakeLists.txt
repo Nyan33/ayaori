@@ -180,13 +180,6 @@ set_tests_properties(desktop_timeline PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=of
 add_test(NAME desktop_phrase COMMAND AyaoriStudio --smoke-phrase "${CMAKE_CURRENT_BINARY_DIR}/proof-phrase")
 set_tests_properties(desktop_phrase PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
 
-# The minimal QPA plugin routes real QDrag transactions. Offscreen does not.
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET Qt6::QMinimalIntegrationPlugin)
-    add_test(NAME desktop_playlist_drop COMMAND AyaoriStudio --smoke-drop "${CMAKE_CURRENT_BINARY_DIR}/drop-proof")
-    set_tests_properties(desktop_playlist_drop PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=minimal:enable_fonts"
-                         SKIP_RETURN_CODE 77 TIMEOUT 60)
-endif()
-
 target_sources(AyaoriStudio PRIVATE icon_smoke.cpp)
 foreach(dpi IN ITEMS 1 1.25 1.5 1.75 2)
     add_test(NAME desktop_icons_${dpi} COMMAND AyaoriStudio --smoke-icons "${CMAKE_CURRENT_BINARY_DIR}/proof-icons-${dpi}")
@@ -217,4 +210,13 @@ if(WIN32 OR (CMAKE_SYSTEM_NAME STREQUAL "Linux"))
         "-DROOT=${CMAKE_CURRENT_BINARY_DIR}/proof-ayplug"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/ayplug.cmake")
     set_tests_properties(desktop_ayplug PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 150)
+    # Offscreen cannot deliver platform drags. Use an independently pinned
+    # test-only instrument, never an installed plug-in or a fabricated row.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET Qt6::QMinimalIntegrationPlugin)
+        add_test(NAME desktop_playlist_drop COMMAND "${CMAKE_COMMAND}"
+            "-DMODULE=$<TARGET_FILE:ay_test_probe>" "-DSTUDIO=$<TARGET_FILE:AyaoriStudio>"
+            "-DTARGET=${ay_target}" "-DROOT=${CMAKE_CURRENT_BINARY_DIR}/drop-proof" -DDROP=ON
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/ayplug.cmake")
+        set_tests_properties(desktop_playlist_drop PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=minimal:enable_fonts" TIMEOUT 60)
+    endif()
 endif()
