@@ -82,6 +82,24 @@ target_sources(AyaoriStudio PRIVATE startup_smoke.cpp)
 add_test(NAME desktop_startup COMMAND AyaoriStudio --smoke-startup
     "${CMAKE_CURRENT_BINARY_DIR}/proof-startup" "${AYAORI_PACKAGE_STARTUP_JINGLE}")
 set_tests_properties(desktop_startup PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 20)
+target_sources(AyaoriStudio PRIVATE selector.cpp selector_smoke.cpp)
+add_test(NAME desktop_selectors COMMAND AyaoriStudio --smoke-selectors "${CMAKE_CURRENT_BINARY_DIR}/proof-selectors")
+set_tests_properties(desktop_selectors PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
+set(ayaori_hardware "${PROJECT_SOURCE_DIR}/branding/hardware")
+qt_add_resources(AyaoriStudio ayaori_hardware_art
+    PREFIX "/ayaori/hardware" BASE "${ayaori_hardware}"
+    FILES
+        "${ayaori_hardware}/combo-up.png"
+        "${ayaori_hardware}/combo-open.png"
+        "${ayaori_hardware}/combo-down.png"
+        "${ayaori_hardware}/popup.png"
+        "${ayaori_hardware}/row-hover.png"
+        "${ayaori_hardware}/row-selected.png"
+        "${ayaori_hardware}/row-down.png"
+        "${ayaori_hardware}/format-off.png"
+        "${ayaori_hardware}/format-on.png"
+        "${ayaori_hardware}/format-off-down.png"
+        "${ayaori_hardware}/format-on-down.png")
 qt_add_resources(AyaoriStudio console_art
     PREFIX "/console" BASE "${CMAKE_CURRENT_SOURCE_DIR}/.."
     FILES "${CMAKE_CURRENT_SOURCE_DIR}/../ayaori-knob.png"
