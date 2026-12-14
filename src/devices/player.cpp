@@ -459,6 +459,7 @@ Cue::Cue(const Song& source, int track, int pitch, int velocity, int rate) {
     auto& routes=preview.rack.routing;
     const auto& graph=source.rack.routing;
     routes.groups=graph.groups;
+    routes.masterPan=graph.masterPan;
     routes.outputs[track]=graph.outputs[track];
     for(int i=FirstBus;i<BusCount;++i) {
         routes.outputs[i]=graph.outputs[i];

@@ -68,6 +68,9 @@ void floorAndCeiling(int rate) {
     CHECK(!silent(unity));
     graph.masterPan=100;
     const auto right=capture(s,rate);
+    const auto cue=Cue(s,0,66,100,rate).audio;
+    CHECK(!silent(cue));
+    for(size_t i=0;i<cue.size();i+=2)CHECK(!cue[i]);
     graph.masterPan=50;
     graph.groups.front().pan=0;
     const auto left=capture(s,rate);
