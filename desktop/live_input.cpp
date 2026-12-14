@@ -30,7 +30,7 @@ void Window::keyHint() {
     const int first=roll->keys.base,last=std::min(first+12,HighestKey);
     const auto layout=last-first==12?"A W S E D F T G Y H U J K":"A W S E D F T G Y H U J";
     status->setText(QString("Live VST3   %1–%2     •     %3     •     Z / X   Octave     •     Esc   Stop     •     Dry monitor")
-                    .arg(noteName(first),noteName(last),layout));
+                    .arg(pitchLabel(first,prefs.noteLabels),pitchLabel(last,prefs.noteLabels),layout));
 }
 
 void Window::toggleKeys() {

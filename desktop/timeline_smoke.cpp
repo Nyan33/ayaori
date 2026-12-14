@@ -175,6 +175,129 @@ int checkNoteRender(Window& w,int count,int spacing){
     std::printf("Note selection: %d spans, minimum peak %d, project reopen + 48 kHz WAV vs live 113 passed.\n",count,minimum);
     return 0;
 }
+// Pan after resizing rows and changing time zoom; the data and playhead
+// must not follow the viewport, and cancelling restores both axes.
+bool viewPan(Window& w,TimelinePane& owner,QPoint start){
+    const int tick=w.tick(),first=owner.page.first,base=owner.panAxis().value;
+    auto middle=[&](QPoint p,QEvent::Type type){
+        auto button=type==QEvent::MouseMove?Qt::NoButton:Qt::MiddleButton;
+        auto held=type==QEvent::MouseButtonRelease?Qt::NoButton:Qt::MiddleButton;
+        QMouseEvent e(type,p,owner.mapToGlobal(p),button,held,Qt::NoModifier);
+        QApplication::sendEvent(&owner,&e);
+    };
+    middle(start,QEvent::MouseButtonPress);
+    const auto to=start-QPoint(82,25);
+    middle(to,QEvent::MouseMove);
+    const bool moved=owner.page.first>first;
+    key(owner,Qt::Key_Escape);
+    middle(to,QEvent::MouseButtonRelease);
+    return moved && owner.page.first==first && owner.panAxis().value==base && w.tick()==tick;
+}
+// Real corner buttons and their menus, not private calls to zoom/lane logic.
+bool viewChoice(Button* key,const char* name,bool enabled=true){
+    bool reached=false;
+    QTimer::singleShot(0,key,[&]{
+        auto* menu=qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        if(!menu)return;
+        auto* a=menu->findChild<QAction*>(name);
+        reached=a && a->isEnabled()==enabled;
+        if(reached && enabled){
+            menu->setActiveAction(a);ui::key(*menu,Qt::Key_Return);
+        }
+        if(menu->isVisible())menu->close();
+    });
+    tap(key,key->rect().center());workflow::pump();
+    // The offscreen plug-in does not reactivate the owner after QMenu.
+    key->window()->activateWindow();key->parentWidget()->setFocus();workflow::pump();
+    return reached;
+}
+int viewControls(Window& w,const QString& dir){
+    using workflow::pump;
+    auto fixture=Song::blank();
+    CHECK(fixture.activate(2)&&fixture.activate(0));
+    fixture.tracks[2].clips[0].notes={{fixture.nextId++,0,4*Step,61,97},
+                                      {fixture.nextId++,4*Step,4*Step,68,95}};
+    fixture.scaleRoot=1;fixture.scaleMode=1;fixture.scaleSnap=true;
+    w.load(std::move(fixture));refocus(w);
+    const auto song=std::make_unique<Song>(w.song);
+    auto* a=w.arrange;auto* r=w.roll;
+    const auto visible=a->page.length;
+    const auto h=a->lineHeight();
+    CHECK(viewChoice(a->viewKey,"rowsTaller") && a->lineHeight()>h && a->page.length==visible);
+    CHECK(viewChoice(a->viewKey,"timeIn") && a->page.length<visible && a->lineHeight()>h);
+    CHECK(viewPan(w,*a,{a->left()+a->span()/2,a->head()+26}));
+    CHECK(viewChoice(a->viewKey,"timeOut") && a->page.length==visible);
+    CHECK(viewChoice(a->viewKey,"rowsReset") && a->lineHeight()==h);
+    CHECK(!w.history.canUndo() && *song==w.song);
+    w.select(2,0);refocus(w);key(w,Qt::Key_F7);CHECK(r->isVisible());
+    const auto oldRows=r->rows,length=r->page.length;
+    CHECK(viewChoice(r->viewKey,"rowsTaller") && r->rows<oldRows && r->page.length==length);
+    CHECK(viewChoice(r->viewKey,"timeIn") && r->page.length<length && r->rows<oldRows);
+    CHECK(viewPan(w,*r,r->gridRect().center()));
+    CHECK(viewChoice(r->viewKey,"timeFit") && r->page.first==0);
+    CHECK(viewChoice(r->viewKey,"rowsReset") && r->rows==oldRows);
+    CHECK(!w.history.canUndo() && *song==w.song);
+    const auto normal=r->gridRect();
+    CHECK(viewChoice(r->viewKey,"laneHeight") && r->tallLane && r->gridRect().height()<normal.height());
+    CHECK(viewChoice(r->viewKey,"lanePan") && r->lane==Roll::NoteLane::Pan);
+    const int x=r->noteRect(w.clip().notes[0]).left()+3;
+    auto handle=[&]{return QPoint(x,r->laneY(w.clip().notes[0]));};
+    const int zero=handle().y();
+    drag(r,handle(),{x,zero-25});
+    CHECK(w.clip().notes[0].pan>0 && w.clip().notes[0].fine==0 && w.clip().notes[0].velocity==97);
+    CHECK(w.grab().save(dir+"/Lane-pan.png"));
+    key(*r,Qt::Key_Z,Qt::ControlModifier);CHECK(*song==w.song && !w.history.canUndo());
+    CHECK(viewChoice(r->viewKey,"laneFine") && r->lane==Roll::NoteLane::Fine);
+    drag(r,handle(),{x,zero+17},Qt::ShiftModifier);
+    CHECK(w.clip().notes[0].fine==-17 && w.clip().notes[0].pan==0 && w.clip().notes[0].velocity==97);
+    CHECK(r->hoverText(handle()).contains("-17 ct"));
+    key(*r,Qt::Key_Z,Qt::ControlModifier);
+    CHECK(*song==w.song && !w.history.canUndo());
+    sendMouse(r,handle(),QEvent::MouseButtonPress);
+    sendMouse(r,{x,zero-35},QEvent::MouseMove);
+    key(*r,Qt::Key_Escape);
+    sendMouse(r,{x,zero-35},QEvent::MouseButtonRelease);
+    CHECK(*song==w.song && !w.history.canUndo());
+    CHECK(viewChoice(r->viewKey,"laneToggle") && !r->velocityLane);
+    CHECK(viewChoice(r->viewKey,"laneHeight") && !r->tallLane && r->velocityLane);
+    CHECK(r->gridRect()==normal);
+    w.select(0,0);pump();
+    CHECK(r->lane==Roll::NoteLane::Velocity && viewChoice(r->viewKey,"lanePan",false));
+    CHECK(viewChoice(r->viewKey,"laneFine",false));
+    w.select(2,0);pump();
+    auto notation=[&](NoteLabels labels,bool accept){
+        bool shown=false;
+        QTimer::singleShot(0,&w,[&]{
+            auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if(!dialog)return;
+            auto* field=dialog->findChild<QComboBox*>("noteLabels");
+            if(!field || !field->isVisible()){dialog->reject();return;}
+            field->setCurrentIndex(int(labels));shown=true;
+            if(accept)dialog->accept();else dialog->reject();
+        });
+        w.settings(SettingsPage::Editing);w.activateWindow();r->setFocus();pump();
+        return shown && !w.history.canUndo() && *song==w.song;
+    };
+    const auto spelling=r->pitchName(61);
+    constexpr const char* sharp[]{"C","C♯","D","D♯","E","F","F♯","G","G♯","A","A♯","B"};
+    constexpr const char* flat[]{"C","D♭","D","E♭","E","F","G♭","G","A♭","A","B♭","B"};
+    for(int midi=LowestKey;midi<=HighestKey;++midi){
+        const auto octave=QString::number(midi/12-1);
+        CHECK(pitchLabel(midi,NoteLabels::Sharps)==sharp[midi%12]+octave);
+        CHECK(pitchLabel(midi,NoteLabels::Flats)==flat[midi%12]+octave);
+    }
+    CHECK(notation(NoteLabels::Flats,false) && r->pitchName(61)==spelling);
+    CHECK(notation(NoteLabels::Flats,true) && r->pitchName(61)=="D♭4");
+    CHECK(readPreferences(w.settingsPath).noteLabels==NoteLabels::Flats);
+    CHECK(w.scaleRoot->currentText()=="D♭" && w.song.scaleRoot==1 && w.song.scaleSnap);
+    CHECK(r->hoverText(r->noteRect(w.clip().notes[0]).center()).startsWith("D♭4"));
+    CHECK(notation(NoteLabels::Sharps,true) && r->pitchName(61)=="C♯4");
+    CHECK(w.scaleRoot->currentText()=="C♯");
+    CHECK(notation(NoteLabels::Automatic,true) && r->pitchName(61)==spelling);
+    w.newProject();refocus(w);
+    return 0;
+}
+
 int melodicMotif(Window& w){
     using workflow::pump;
     auto fixture=Song::blank();
@@ -619,7 +742,34 @@ int liveThumbnail(Window& w,const QString& dir,int passes){
         if(!firstFrame)w.grab().save(dir+"/Touch-first.png");
         for(int i=0;i<5;++i)pump();
         CHECK(checkBanks());
+        auto viewAccessible=[](Button* button){
+            auto* panel=button->parentWidget();
+            return button->isVisible() && button->width()>=44 && button->height()>=44
+                && panel->rect().contains(button->geometry())
+                && panel->childAt(button->geometry().center())==button;
+        };
+        CHECK(viewAccessible(a->viewKey) && viewAccessible(r->viewKey));
+        CHECK(!a->viewKey->geometry().intersects(a->addCurve->geometry()));
+        CHECK(r->viewKey->geometry().right()<r->gridRect().left());
         CHECK(w.grab().save(dir+"/Erase-touch-820.png"));
+        bool menuSeen=false;
+        r->viewKey->setFocus(Qt::TabFocusReason);pump();
+        QTimer::singleShot(0,r->viewKey,[&]{
+            auto* menu=qobject_cast<QMenu*>(QApplication::activePopupWidget());
+            if(!menu)return;
+            auto* last=menu->findChild<QAction*>("laneToggle");
+            const auto row=last?menu->actionGeometry(last):QRect{};
+            menuSeen=menu==r->viewKey->menu() && menu->grab().save(dir+"/View-menu-touch.png")
+                && !row.isEmpty() && menu->rect().contains(row) && menu->height()<=512;
+            if(menuSeen){
+                menu->setActiveAction(last);key(*menu,Qt::Key_Return);
+            }
+            if(menu->isVisible())menu->close();
+        });
+        key(*r->viewKey,Qt::Key_Return);
+        CHECK(menuSeen && !r->viewKey->menu()->isVisible() && !r->velocityLane);
+        w.activateWindow();r->setFocus();pump();
+        tap(r,{12,r->gridRect().bottom()+8});CHECK(r->velocityLane);
         CHECK(firstFrame);
         w.applyPreferences(initial);w.resize(1440,900);pump();
     }
@@ -638,6 +788,7 @@ int timelineSmoke(const QString& dir){
     auto& w=*owner;auto* a=w.arrange;auto* r=w.roll;
     w.resize(1440,900);w.show();refocus(w);
     CHECK(!selectionBoundary(w));
+    CHECK(!viewControls(w,dir));
     CHECK(!melodicMotif(w));
     CHECK(!motifSelection(w,dir));
     CHECK(!fineGridDrums(w));

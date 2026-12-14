@@ -25,7 +25,8 @@ enum class SettingsPage {Audio,Editing,Plugins,Samples,Theme};
 class LoadMeter;
 struct Window;
 namespace native { struct Host; }
-QString tonicName(int root,int mode);
+QString tonicName(int root,int mode,NoteLabels labels=NoteLabels::Automatic);
+QString pitchLabel(int pitch,NoteLabels labels);
 struct Browser;
 struct Entry;
 class Library;
@@ -83,6 +84,9 @@ struct Arrangement:TimelinePane {
     };
     QPushButton* addTrack;
     Button* addCurve;
+    Button* viewKey=nullptr;
+    int rowZoom=0;
+    void installViewMenu();
     QScrollBar *scroll,*horizontal;
     double scrollResidual=0.;
     int lastPlaying=-1;
@@ -193,7 +197,18 @@ struct Roll:TimelinePane {
     }();
     Scale scale() const;
     void fitPitchRange(int track,int slot,bool reset);
-    bool velocityLane=true;
+    // One expression lane at a time; velocity is always available, while
+    // balance and tuning must be supported by this particular instrument.
+    enum class NoteLane { Velocity, Pan, Fine };
+    NoteLane lane=NoteLane::Velocity;
+    bool velocityLane=true,tallLane=false;
+    Button* viewKey=nullptr;
+    void installViewMenu();
+    void syncView();
+    QString laneTitle(bool compact=false) const;
+    QString laneText(const Note&) const;
+    int laneY(const Note&) const;
+    void editLane(Note&,QPoint,Qt::KeyboardModifiers);
     QString hoverText(QPoint) const;
     void drawEditHint(QPainter&) const;
     int activeSlide=-1;
@@ -265,10 +280,10 @@ struct Roll:TimelinePane {
         QRect area() const { return QRect(origin,last).normalized(); }
     };
     std::optional<Marquee> marquee;
-    std::unordered_set<int> group;
+    std::unordered_set<int> selectionIds;
     std::vector<Note> copied;
     bool chosen(int id) const {
-        return selected==id || (selected>=0 && group.contains(selected) && group.contains(id));
+        return selected==id || (selected>=0 && selectionIds.contains(selected) && selectionIds.contains(id));
     }
     bool highlighted(const Note&) const;
     void readySelection();

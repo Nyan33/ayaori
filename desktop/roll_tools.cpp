@@ -157,7 +157,7 @@ void Window::buildTools(QBoxLayout* box){
 }
 void Window::syncRollTools(){
     for(int pc=0;pc<scaleRoot->count();++pc){
-        const auto name=tonicName(pc,song.scaleMode);
+        const auto name=tonicName(pc,song.scaleMode,prefs.noteLabels);
         if(name!=scaleRoot->itemText(pc))scaleRoot->setItemText(pc,name);
     }
     scaleRoot->setCurrentIndex(song.scaleRoot);

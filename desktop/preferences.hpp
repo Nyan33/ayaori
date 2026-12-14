@@ -7,7 +7,10 @@
 namespace ui {
 enum class Theme { Graphite, Midnight, Olive };
 enum class Accent { Automatic, Amber, Sky, Mint, Lilac, Rose };
+// This is an editor notation choice, never a project transposition.
+enum class NoteLabels { Automatic, Sharps, Flats };
 struct Preferences {
+    NoteLabels noteLabels=NoteLabels::Automatic;
     Theme theme=Theme::Graphite;
     Accent accent=Accent::Automatic;
     Folders folders;

@@ -29,10 +29,17 @@
 namespace ui {
 namespace {
 bool matchingKeys(Arrangement* a){
-    const auto plus=a->addTrack->geometry(),curve=a->addCurve->geometry();
+    const auto plus=a->addTrack->geometry(),curve=a->addCurve->geometry(),view=a->viewKey->geometry();
     const QRect header(0,0,a->left(),a->head());
-    return plus.size()==curve.size() && plus.width()==plus.height() && plus.top()==curve.top() &&
-           plus.left()==12 && plus.right()<curve.left() && header.contains(plus) && header.contains(curve) &&
+    // A compact 148-DIP header fits three full 44-DIP touch targets,
+    // four DIP apart, with four DIP left on either side. No target may shrink.
+    const int inset=header.width()==148 && plus.width()==44?4:12;
+    return plus.size()==curve.size() && view.size()==plus.size() && plus.width()==plus.height() &&
+           plus.top()==curve.top() && plus.top()==view.top() &&
+           plus.left()==inset && view.right()==header.right()-inset &&
+           plus.right()+4<curve.left() && curve.right()+4<view.left() &&
+           header.contains(plus) && header.contains(curve) && header.contains(view) &&
+           a->childAt(view.center())==a->viewKey &&
            a->childAt(plus.center())==a->addTrack && a->childAt(curve.center())==a->addCurve &&
            a->addTrack->text().isEmpty() && a->addTrack->accessibleName()=="Add instrument track" &&
            (a->addTrack->isEnabled()?a->addTrack->toolTip().contains("Ctrl+Shift+T"):

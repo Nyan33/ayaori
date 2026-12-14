@@ -34,13 +34,25 @@
   names the track and linked passage. With **B**, click to add and hear,
   drag to move, drag the edge for length, or right-click to erase. **V**
   selects without adding or erasing. **E** erases. Double-click a note for
-  its properties. Drag velocity handles, Ctrl-drag notes to copy.
+  its properties. Ctrl-drag empty space to select, or Ctrl-drag selected
+  notes to copy them. **Ctrl+D** repeats the selected phrase and selects the
+  copy. **Ctrl+Shift+D** copies the entire pattern into the free slot.
   The scale selector changes the guide; pitch snap affects new pitches only
   while enabled. **Chromatic** disables both. **↑/↓** step one scale degree
-  with snap on. A timing edit leaves an accidental intact. Click **Velocity**
-  to fold the lane; hover over a note to see its length and velocity.
-  Right-click the roll ruler to set a repeat length, then drag a placement's right
-  edge to repeat rather than stretch. **Ctrl+D** copies one pass immediately after the placement if the second source is free.
+  with snap on. A timing edit leaves an accidental intact. For fixed sharps
+  or flats choose **Note names** on the Editing page of Preferences. The
+  spelling does not change note numbers or the key.
+- Open the **⌄** corner menu in either editor. Zoom in time independently
+  of track height (Arrangement) or note height (Piano Roll). The piano
+  menu also switches the bottom lane between **Velocity**, **Pan** and
+  **Fine pitch** where supported. Choose **Large lane** for more room.
+  Drag a handle, or Shift-drag for one percent or cent per pixel. Click
+  the lane title to fold or reopen it.
+- In Arrangement, pulling the right edge back out first reveals hidden
+  notes, then repeats the source. **Shift+drag** instead repeats the
+  visible portion of a right-trimmed pattern; it moves the source end
+  without deleting the tail. **Ctrl+D** makes an independent copy of the
+  pattern immediately after the placement if the other slot is free.
 - Hold the **middle mouse button** and drag in Arrangement or Piano Roll
   to move in time and vertically. Escape cancels the gesture. **Ctrl+G**
   goes to a song bar; **Ctrl+0** fits the song or open source. Piano Roll

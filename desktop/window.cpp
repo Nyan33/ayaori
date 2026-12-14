@@ -66,6 +66,7 @@ Window::Window(bool test,QString settingsFile,QString folder):testing(test),sett
         roll->addAction(action);
     }
     bottom->addWidget(roll,1);
+    roll->installViewMenu();
     roll->bindTimeline();bottom->addWidget(roll->horizontal);
     split->addWidget(rollBox);
     split->setSizes({226,620});
@@ -301,7 +302,7 @@ void Window::buildMenus() {
         auto& sample=song.tracks[track].sample;
         if(!sample.data)return;
         QStringList notes;
-        for(int i=24;i<=95;++i)notes.append(noteName(i));
+        for(int i=24;i<=95;++i)notes.append(pitchLabel(i,prefs.noteLabels));
         bool ok=false;
         auto name=QInputDialog::getItem(this,"Sample root",trackTitle(track)+" plays unpitched at:",
                                         notes,sample.rootKey-24,false,&ok);
@@ -325,7 +326,7 @@ void Window::buildMenus() {
         const auto& slot=song.tracks[track].sample;
         sampleMenu->menuAction()->setVisible(slot.data && !song.tracks[track].external.binding &&
                                            !song.rack.instruments[track].enabled);
-        rootKey->setText(slot.data?trackTitle(track)+" sample root: "+noteName(slot.rootKey)+"…":"Sample root note…");
+        rootKey->setText(slot.data?trackTitle(track)+" sample root: "+pitchLabel(slot.rootKey,prefs.noteLabels)+"…":"Sample root note…");
         reset->setText(song.tracks[track].generator>=0 || hasPatch()?
                        "Restore previous instrument":"Replace instrument…");
     });
@@ -673,6 +674,7 @@ void Window::sync(){
     tempo->setValue(song.value(Tempo,tick()));
     tempo->setStyleSheet(song.find(Tempo)?"color:palette(highlight)":"");
     roll->syncTimeline();
+    roll->syncView();
     syncRollTools();
 #ifdef AYAORI_HAS_NOTE_SLIDES
     bool supported=roll->canGlide();
@@ -794,7 +796,7 @@ void Window::load(Song content,QString path){
     mixer->reset();
     roll->activeSlide=roll->selected=-1;
     track=0;slot=0;
-    roll->group.clear();roll->lengths={};roll->referenceTick=-1;roll->fullLength=false;roll->pageClip=-1;
+    roll->selectionIds.clear();roll->lengths={};roll->referenceTick=-1;roll->fullLength=false;roll->pageClip=-1;
     for(int t=0;t<int(song.tracks.size());++t)roll->fitPitchRange(t,0,true);
     // Opening the last used slot implicitly would jump long sessions to
     // the bottom. Start at the first occupied channel, skipping holes.

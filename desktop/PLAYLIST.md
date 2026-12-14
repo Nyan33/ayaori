@@ -116,6 +116,22 @@ stay in place. Dropping onto an automation lane does nothing.
   To make an independent variation, use the other slot rather than editing
   a linked pass. A playback loop does not change note or clip lengths.
 
+## Editor view and note expression
+
+- The corner chevron in each editor changes time zoom and row height
+  independently. **Fit song** and **Fit source** change the view, not
+  the loop, notes or duration. Middle-drag still pans in two dimensions.
+- In the Piano Roll view menu, choose **Velocity**, **Pan** or **Fine pitch**.
+  Only supported lanes are enabled. Velocity sets the initial note level;
+  a slide's optional volume is a separate target, not a second velocity.
+  Positive pan is right. Fine pitch is measured in cents (100 per semitone).
+  Shift-drag for one cent or one percent per pixel; the centre line is zero.
+- **Large lane** expands the lane. Click its title to collapse/restore it.
+  Escape cancels the draft; Ctrl+Z reverses one completed drag.
+- **Options → Editing → Note names** chooses Automatic (follow the scale),
+  Sharps (C♯) or Flats (D♭). This preference changes spelling only.
+  It never rewrites the song, MIDI key numbers, scale or snap.
+
 ## Automate a parameter
 
 Select time on the ruler and a track, then click the curve icon next to

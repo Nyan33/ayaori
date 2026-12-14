@@ -34,6 +34,7 @@ Preferences readPreferences(const QString& path){
     };
     p.velocity=bounded("velocity",1,127,defaults.velocity);
     p.snap=bounded("snap",0,3,defaults.snap);
+    p.noteLabels=NoteLabels(bounded("noteLabels",0,int(NoteLabels::Flats),int(defaults.noteLabels)));
     p.initialBpm=bounded("newBpm",60,200,defaults.initialBpm);
     p.ghosts=o.value("ghosts").toBool(defaults.ghosts);
     p.audition=o.value("audition").toBool(defaults.audition);
@@ -68,7 +69,7 @@ bool writePreferences(const QString& path,const Preferences& p) {
                   {"startupSound",p.startupSound},{"startupWav",p.startupWav},
                   {"outputId",QString::fromLatin1(p.outputId.toBase64())},
                   {"bufferFrames",p.bufferFrames},{"velocity",p.velocity},{"snap",p.snap},
-                  {"newBpm",p.initialBpm},{"ghosts",p.ghosts},{"audition",p.audition},{"hints",p.hints},{"touch",p.touch}};
+                  {"noteLabels",int(p.noteLabels)},{"newBpm",p.initialBpm},{"ghosts",p.ghosts},{"audition",p.audition},{"hints",p.hints},{"touch",p.touch}};
     auto data=QJsonDocument(o).toJson();
     return data.size()<=limitBytes && f.write(data)==data.size()&&f.commit();
 }

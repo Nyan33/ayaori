@@ -213,6 +213,11 @@ void Window::settings(SettingsPage initial){
     bpm->setSuffix(" BPM");
     auto snap=new Selector;snap->setObjectName("snap");snap->addItems({"1/16","1/8","1/4","1/2"});
     snap->setCurrentIndex(prefs.snap);editing->addRow("Snap",snap);
+    auto labels=new Selector;labels->setObjectName("noteLabels");
+    labels->setAccessibleName("Note names");
+    labels->setToolTip("Spelling only. MIDI pitches, highlight and snap stay unchanged.");
+    labels->addItems({"Automatic · follow scale","Sharps · C♯","Flats · D♭"});
+    labels->setCurrentIndex(int(prefs.noteLabels));editing->addRow("Note names",labels);
     auto velocity=number(editing,"velocity","Note velocity",1,127,prefs.velocity);
     auto ghosts=option(editing,"ghosts","Show ghost notes",prefs.ghosts);
     auto touch=option(editing,"touch","Larger controls for touch",prefs.touch);
@@ -263,6 +268,7 @@ void Window::settings(SettingsPage initial){
             audition->setChecked(p.audition);startup->setChecked(p.startupSound);jingle->clear();
         }else if(tab==editing->parentWidget()){
             touch->setChecked(p.touch);snap->setCurrentIndex(p.snap);velocity->setValue(p.velocity);
+            labels->setCurrentIndex(int(p.noteLabels));
             bpm->setValue(p.initialBpm);ghosts->setChecked(p.ghosts);
         }else{theme->setCurrentIndex(int(p.theme));accent->setCurrentIndex(int(p.accent));}
     });
@@ -278,6 +284,7 @@ void Window::settings(SettingsPage initial){
     next.startupSound=startup->isChecked();next.startupWav=jingle->text();
     next.audition=audition->isChecked();next.snap=snap->currentIndex();next.initialBpm=bpm->value();
     next.touch=touch->isChecked();next.theme=Theme(theme->currentIndex());next.accent=Accent(accent->currentIndex());
+    next.noteLabels=NoteLabels(labels->currentIndex());
     next.velocity=velocity->value();next.ghosts=ghosts->isChecked();
     if(!writePreferences(settingsPath,next)){
         revert();error("Cannot safely save preferences. Check access or move the incompatible preferences file first.");return;

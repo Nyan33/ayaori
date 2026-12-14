@@ -14,11 +14,11 @@ void Roll::readySelection(){
     // Project/clip changes and undo can discard previously selected IDs.
     // In particular, IDs are allowed to reappear after undo followed by an
     // unrelated insert. Never let a dead selection latch onto a new note.
-    if(selected<0 || !group.contains(selected))group.clear();
-    else if(!group.empty()){
+    if(selected<0 || !selectionIds.contains(selected))selectionIds.clear();
+    else if(!selectionIds.empty()){
         std::unordered_set<int> present;
-        for(const auto& n:w.clip().notes)if(group.contains(n.id))present.insert(n.id);
-        group=std::move(present);
+        for(const auto& n:w.clip().notes)if(selectionIds.contains(n.id))present.insert(n.id);
+        selectionIds=std::move(present);
     }
     const bool piano=w.mode==View::Piano;
     w.selectNotesAction->setEnabled(piano && !w.clip().notes.empty());
@@ -30,8 +30,8 @@ void Roll::readySelection(){
 void Roll::selectNotes(std::unordered_set<int> ids){
     activeSlide=-1;
     selected=-1;
-    group=std::move(ids);
-    for(const auto& n:w.clip().notes)if(group.contains(n.id)){selected=n.id;break;}
+    selectionIds=std::move(ids);
+    for(const auto& n:w.clip().notes)if(selectionIds.contains(n.id)){selected=n.id;break;}
     readySelection();update();
 }
 void Roll::selectAllNotes(){

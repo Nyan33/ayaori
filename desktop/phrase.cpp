@@ -81,14 +81,24 @@ QString format(Spelling name){
         QString(std::abs(name.offset),QChar(name.offset<0?0x266d:0x266f));
 }
 }
+QString pitchLabel(int pitch,NoteLabels labels){
+    if(labels==NoteLabels::Automatic)return noteName(pitch);
+    return tonicName(pitch%12,0,labels)+QString::number(pitch/12-1);
+}
 QString Roll::pitchName(int pitch) const{
     auto key=scale();
-    if(!key.mode)return noteName(pitch);
+    if(w.prefs.noteLabels!=NoteLabels::Automatic || !key.mode)
+        return pitchLabel(pitch,w.prefs.noteLabels);
     const auto name=spell(key,pitch%12);
     const int octave=(pitch-letters[name.letter]-name.offset)/12-1;
     return format(name)+QString::number(octave);
 }
-QString tonicName(int root,int mode){
-    return format(spell({root,mode,false},root));
+QString tonicName(int root,int mode,NoteLabels labels){
+    if(labels==NoteLabels::Automatic)return format(spell({root,mode,false},root));
+    // Fixed spelling always uses a natural key or a single accidental.
+    // In particular, switching away from B♯ or C♭ must fix the octave too.
+    auto name=spell({root,0,false},root);
+    if(labels==NoteLabels::Flats && name.offset==1)name={name.letter+1,-1};
+    return format(name);
 }
 }

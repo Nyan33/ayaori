@@ -118,6 +118,7 @@ Arrangement::Arrangement(Window& owner):TimelinePane(owner){
     addCurve->setParent(this);
     addCurve->setObjectName("addAutomationClip");
     connect(addCurve,&QToolButton::clicked,this,[this]{chooseAutomation(w.track);});
+    installViewMenu();
     scroll=new QScrollBar(Qt::Vertical,this);
     scroll->hide();bindTimeline();
     connect(scroll,&QScrollBar::valueChanged,this,[this]{dropRow=-1;update();});
@@ -140,7 +141,7 @@ Arrangement::Arrangement(Window& owner):TimelinePane(owner){
 }
 int Arrangement::left() const{return width()<820?148:176;}
 int Arrangement::head() const{return w.prefs.touch?54:42;}
-int Arrangement::lineHeight() const{return w.prefs.touch?92:72;}
+int Arrangement::lineHeight() const{return (w.prefs.touch?92:72)+rowZoom*12;}
 int Arrangement::span() const{return std::max(1,width()-left()-(scroll->isHidden()?0:scroll->width()));}
 int Arrangement::xAt(int tick) const{return left()+page.pixel(tick,span());}
 int Arrangement::tickAt(int x,int unit)const{
@@ -196,11 +197,13 @@ void Arrangement::sync(){
     for(int i=0;i<int(w.song.tracks.size());++i)if(w.song.tracks[i].active)addRows(i);
     if(selectedId && !w.song.clipById(selectedId))selectedId=0;
     const int h=head(),size=w.prefs.touch?44:32;
-    addTrack->setFixedSize(size,size);addTrack->move(12,(h-size)/2);
+    const int inset=std::min(12,(left()-3*size-8)/2);
+    addTrack->setFixedSize(size,size);addTrack->move(inset,(h-size)/2);
     addTrack->setEnabled(w.freeTrack()>=0);
     addTrack->setToolTip(addTrack->isEnabled()?"Add instrument track   Ctrl+Shift+T":
         QString("All %1 instrument tracks are in use.").arg(w.song.tracks.size()));
-    addCurve->setFixedSize(size,size);addCurve->move(12+size+4,(h-size)/2);
+    addCurve->setFixedSize(size,size);addCurve->move(inset+size+4,(h-size)/2);
+    viewKey->setFixedSize(size,size);viewKey->move(left()-size-inset,(h-size)/2);
     const int available=std::max(1,bottom()-h);
     scroll->setGeometry(width()-12,h,12,available);
     // Leave room to drop below the last channel even in a long project.

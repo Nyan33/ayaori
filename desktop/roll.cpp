@@ -48,7 +48,7 @@ QString Roll::hoverText(QPoint pos) const {
     auto g=gridRect();
     if(pos.x()<g.left()){
         if(pos.y()<g.top())return w.prefs.audition?"Disable note preview":"Enable note preview";
-        if(pos.y()>g.bottom())return velocityLane?"Collapse velocity editor":"Expand velocity editor";
+        if(pos.y()>g.bottom())return (velocityLane?"Collapse ":"Expand ")+laneTitle()+" · View for other lanes";
         return pitchName(pitchAt(pos));
     }
     if(pos.y()<g.top()){
@@ -67,6 +67,8 @@ QString Roll::hoverText(QPoint pos) const {
     const int index=hit(pos,pos.y()>g.bottom());
     if(index<0)return {};
     const auto& n=w.clip().notes[index];
+    if(pos.y()>g.bottom())return laneTitle()+" · "+laneText(n)+
+        (lane==NoteLane::Velocity?"":" · Shift-drag for single steps");
     return QString("%1   ·   Length %2/16   ·   Velocity %3").arg(pitchName(n.pitch)).arg(n.length/Step).arg(n.velocity);
 }
 void Roll::drawEditHint(QPainter& painter) const {
@@ -82,8 +84,7 @@ void Roll::drawEditHint(QPainter& painter) const {
         }else
 #endif
         if(drag->action==Action::Velocity){
-            anchor.moveTop(height()-5-(height()-gridRect().bottom()-16)*n.velocity/127);
-            hint=QString::number(n.velocity);
+            anchor.moveTop(laneY(n));hint=laneText(n);
         }else hint=QString("%1  ·  %2/16").arg(pitchName(n.pitch)).arg(n.length/Step);
         const auto font=type(12,true);
         const int tooltipWidth=QFontMetrics(font).horizontalAdvance(hint)+14;
@@ -121,9 +122,12 @@ int Roll::sourceAt(QPoint p) const {
     return std::max(Step,page.tick(p.x()-g.x(),g.width()));
 }
 QRect Roll::gridRect() const{
-    const int left=width()<840?60:82;
-    const int velocityHeight=velocityLane?std::clamp(height()/5,42,128):20;
-    return {left,31,width()-left,height()-31-velocityHeight-3};
+    const int left=w.prefs.touch?90:width()<840?60:82;
+    const int top=w.prefs.touch?48:31;
+    const int normal=std::clamp(height()/5,42,128);
+    const int expanded=std::min({height()*2/5,256,height()-top-94});
+    const int laneHeight=velocityLane?(tallLane?std::max(normal,expanded):normal):20;
+    return {left,top,width()-left,height()-top-laneHeight-3};
 }
 QRect Roll::noteRect(const Note& n) const{
     auto g=gridRect();
@@ -174,12 +178,12 @@ void Roll::paintEvent(QPaintEvent*){
         }
     }
     p.fillRect(0,0,g.x()-1,g.y(),deck);
-    glyph(p,G::Sound,QRectF(12,6,18,18),w.prefs.audition?amber:low);
+    glyph(p,G::Sound,QRectF(w.prefs.touch?13:7,(g.y()-18)/2,18,18),w.prefs.audition?amber:low);
     const auto pass=passage();
     ruler(p,QRect(g.x(),0,g.width(),g.y()),pass.origin+page.first,spanTicks(),w.song.meter);
     p.fillRect(0,velY,g.x()-1,velHeight,deck);
     p.fillRect(g.x(),velY,g.width(),velHeight,bed);
-    text(p,QRect(5,velY,g.x()-20,19),g.x()<80?"Vel.":"Velocity",dim,11,true);
+    text(p,QRect(5,velY,g.x()-20,19),laneTitle(g.x()<80),dim,11,true);
     p.setBrush(dim);p.setPen(Qt::NoPen);
     int vx=g.x()-11,vy=velY+9;
     if(velocityLane)p.drawPolygon(QPolygon{{vx-4,vy-2},{vx+4,vy-2},{vx,vy+2}});
@@ -227,12 +231,16 @@ void Roll::paintEvent(QPaintEvent*){
     }
     p.restore();
     p.save();p.setClipRect(QRect(g.left(),0,g.width(),height()));
+    if(velocityLane && lane!=NoteLane::Velocity){
+        const auto zero=laneY(Note{});
+        line(p,g.left(),zero,g.right(),zero,low);
+    }
     if(velocityLane)for(auto& n:display.notes){
         if(n.tick<page.first || n.tick>=page.end())continue;
         int x=noteRect(n).x()+3;
-        int y=height()-5-(velHeight-12)*n.velocity/127;
+        int y=laneY(n);
         auto c=highlighted(n)?amber:color;
-        p.setPen(c);p.drawLine(x,y,x,height()-2);p.setBrush(c);p.drawEllipse(QPoint(x,y),3,3);
+        p.setPen(c);p.drawLine(x,y,x,lane==NoteLane::Velocity?height()-2:laneY(Note{}));p.setBrush(c);p.drawEllipse(QPoint(x,y),3,3);
     }
     auto placement=w.song.tracks[w.track].placements[w.slot];
     int end=sourcePreview>0?sourcePreview:placement.source;
@@ -296,8 +304,8 @@ int Roll::hit(QPoint p,bool velocities)const {
         if(!velocities){if(r.contains(p))return i;continue;}
         int dx=std::abs(p.x()-r.x()-3);
         if(dx>(w.prefs.touch?14:9))continue;
-        int y=height()-5-(height()-gridRect().bottom()-16)*notes[i].velocity/127;
-        double d=dx*40+std::abs(p.y()-y);
+        int y=laneY(notes[i]);
+        double d=dx*40+std::abs(p.y()-y)-(notes[i].id==selected?.25:0.);
         if(d<score){score=d;best=i;}
     }
     return best;
@@ -376,7 +384,7 @@ void Roll::paste(){
 }
 void Roll::changeSelected(int deltaTick,int deltaPitch){
     if(gesture())return;
-    if(group.size()>1 && group.contains(selected) && activeSlide<0){
+    if(selectionIds.size()>1 && selectionIds.contains(selected) && activeSlide<0){
         auto next=w.clip();
         int tail=0,first=MaxSongTicks;
         for(auto& n:next.notes)if(chosen(n.id)){
@@ -603,8 +611,7 @@ void Roll::mouseMoveEvent(QMouseEvent* e){
         break;
     }
     case Action::Velocity:{
-        const int h=height()-g.bottom()-16;
-        n.velocity=std::clamp(int(std::lround((height()-5-pos.y())*127./h)),1,127);
+        editLane(n,pos,e->modifiers());
         break;
     }
     case Action::Slide:
@@ -684,8 +691,8 @@ void Roll::mousePressEvent(QMouseEvent* e){
         action=Action::Draw;
     }else{selectNotes({});return;}
     if(action==Action::Copy || action==Action::Draw){
-        const auto count=action==Action::Copy && chosen(notes[i].id) && group.contains(selected)?
-                         int(group.size()):1;
+        const auto count=action==Action::Copy && chosen(notes[i].id) && selectionIds.contains(selected)?
+                         int(selectionIds.size()):1;
         if(int(notes.size())+count>MaxNotes || w.song.nextId>1000000000-count){
             w.status->setText("Not enough room for every selected note.");
             return;
@@ -707,7 +714,7 @@ void Roll::mousePressEvent(QMouseEvent* e){
             }
             d.linked.push_back({j,target});
         }
-    }else if(action!=Action::Copy)group.clear();
+    }else if(action!=Action::Copy)selectionIds.clear();
     selected=n.id;
     if(action!=Action::Erase&&action!=Action::Velocity)w.preview(n.pitch,n.velocity);
     mouseMoveEvent(e);

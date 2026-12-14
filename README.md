@@ -47,8 +47,10 @@ is not the Studio editor.
    Pick a root and scale for guidance. Pitch snap is a separate switch;
    changing the key never transposes existing notes.
 3. **F7** returns to the arrangement. Drag across its ruler to loop a range.
-   To repeat a pattern, drag its right edge. **Ctrl+D** makes an independent
-   copy in the other slot.
+   Drag the right edge to reveal trimmed notes, then loop the source.
+   **Shift+drag** repeats just the visible part of a trimmed pattern.
+   In Arrangement **Ctrl+D** copies the pattern to the free slot. In
+   Piano Roll it repeats **selected notes**; use **Ctrl+Shift+D** for the pattern.
 4. Right-click a track header and choose **Create automation clip**. Move
    the curve in the arrangement or double-click it for exact point values.
    **F9** opens the mixer. **Tab** on the canvas switches views. Select
