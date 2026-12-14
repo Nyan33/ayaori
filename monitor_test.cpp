@@ -25,7 +25,7 @@ int main(){
     std::array<float*,MaxTracks> output{};
     std::array<const float*,Monitor::Buses> sources{};
     for(int t=0;t<MaxTracks;++t)sources[t]=output[t]=tap[t].data();
-    sources.back()=master.data();
+    sources[devices::Master]=master.data();
     bool heardLast=false;
     for(int count:{17,127,256,512})for(int start:{0,2803,plan.frames-111,plan.frames*2-3}){
         renderBuses(plan,start,count,master.data(),output,true);

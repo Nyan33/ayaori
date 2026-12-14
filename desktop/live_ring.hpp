@@ -17,6 +17,7 @@ public:
     static constexpr unsigned Capacity=32;
     struct Gains { float left,right; };
     void allow(unsigned session) noexcept { allowed.store(session,std::memory_order_release); }
+    unsigned session() const noexcept { return allowed.load(std::memory_order_acquire); }
     unsigned clock() const noexcept { return rendered.load(std::memory_order_relaxed); }
     void expect(unsigned session) noexcept { expected.store(session,std::memory_order_release); }
     unsigned misses() const noexcept { return shortPulls.load(std::memory_order_relaxed); }

@@ -22,6 +22,10 @@ int main() {
     s.automation[0].keys.back().value = 168;
     s.automation[1].keys.front().value = 20;
     for (int t=LegacyTracks;t<MaxTracks;++t) CHECK(s.activate(t));
+    for(int t=FirstBus;t<BusCount;++t) {
+        s.rack.routing.groups[t-FirstBus].name="Bus "+std::to_string(t);
+        CHECK(s.rack.routing.connect(t-FirstBus,t,true));
+    }
     for (auto& bus : s.rack.bus) {
         bus={};
         bus.add(Utility{true,false,-15});
@@ -68,7 +72,7 @@ int main() {
     transport.collect();
     auto elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();
     CHECK(allocations == 0 && frees == 0 && std::isfinite(sum) && sum > .1);
-    std::cout << chunks << " render calls, all 17 effect chains, ramp, seek, loop, cue, 24 live revisions: "
+    std::cout << chunks << " render calls, all 21 effect chains, ramp, seek, loop, cue, 24 live revisions: "
               << allocations << " C++ allocations, " << frees << " frees; "
               << elapsed << " s for 15 s offline (not device latency)\n";
 }

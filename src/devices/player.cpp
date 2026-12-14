@@ -102,19 +102,25 @@ static void measure(Meters::Bus& bus, const float* audio, int frames) noexcept {
     }
 }
 
-void Player::Alignment::route(float* audio,int frames,float* tap,Meters::Bus& level) noexcept {
-    if(line.empty()) {
+void Player::Alignment::route(const float* audio,int frames,float* tap,Meters::Bus& level,
+                              const Destinations& outputs) noexcept {
+    const auto size=line.size();
+    if(!size) {
         measure(level,audio,frames);
         if(tap)std::copy_n(audio,2*frames,tap);
+        for(int s=0;s<count;++s) {
+            auto* mix=outputs[sends[s].index];
+            for(int i=0;i<frames*2;++i)mix[i]+=audio[i];
+        }
         return;
     }
-    const auto size=line.size();
     for(int i=0;i<frames*2;++i) {
         const float input=audio[i];
         const float heard=available<size?0.f:line[cursor];
-        if(mix) {
-            const auto read=cursor>=mix ? cursor-mix : cursor+size-mix;
-            audio[i]=available<mix?0.f:line[read];
+        for(int s=0;s<count;++s) {
+            const auto [index,lag]=sends[s];
+            const auto read=cursor>=lag ? cursor-lag : cursor+size-lag;
+            outputs[index][i]+=!lag ? input : available<lag ? 0.f : line[read];
         }
         if(tap)tap[i]=heard;
         auto& peak=i%2?level.right:level.left;
@@ -125,12 +131,20 @@ void Player::Alignment::route(float* audio,int frames,float* tap,Meters::Bus& le
     }
 }
 
-Player::Player(const Plan& plan):gates(plan.midi),rate(plan.rate) {
-    for(int t=0;t<=Master;++t) {
-        if(t<Master && (!plan.active[t] || plan.rack.instruments[t].midiPort))continue;
+Player::Player(const Plan& plan,bool inputOnly):gates(plan.midi),rate(plan.rate) {
+    const auto& graph=plan.rack.routing;
+    groupCount=graph.order(order);
+    if(groupCount<0)throw std::invalid_argument("Invalid mixer routing");
+    if(groupCount)sums.resize(MaxBuses);
+    topology=graph.outputs;
+    dryTracks=!inputOnly && !plan.rack.hasRouting();
+    auto source=[&](int t) {
+        return t<Master ? plan.active[t] && (!inputOnly || plan.usesVst[t]) && !plan.rack.instruments[t].midiPort : graph.exists(t);
+    };
+    for(int t=0;t<BusCount;++t) {
+        if(!source(t))continue;
         const auto& bus=plan.rack.bus[t];
         chain[t].prepare(bus,plan.rate);
-        if(t<Master)trackLag=std::max(trackLag,chain[t].latencyFrames());
         for(int i=0;i<bus.count;++i) {
             const auto& slot=bus.entries[i];
             if(slot.enabled() && slot.type()==Fx::Neptunia) {
@@ -139,23 +153,41 @@ Player::Player(const Plan& plan):gates(plan.midi),rate(plan.rate) {
             }
         }
     }
+    // Topological traversal happens once on the preparation thread. Keep
+    // disconnected sources on the same timeline for isolated stem export.
+    auto propagate=[&](int t) {
+        const int end=upstream[t]+chain[t].latencyFrames();
+        trackLag=std::max(trackLag,end);
+        for(int dest=Master;dest<BusCount;++dest)
+            if(graph.feeds(t,dest))upstream[dest]=std::max(upstream[dest],end);
+    };
+    for(int t=0;t<Master;++t)if(source(t))propagate(t);
+    for(int i=0;i<groupCount;++i)propagate(order[i]);
+    upstream[Master]=trackLag;
     latency=trackLag+chain[Master].latencyFrames();
     if(latency) {
-        midi.emplace(plan);
+        if(!inputOnly)midi.emplace(plan);
         dryTracks=false;
     }
-
-    for (int t = 0; t < Master; ++t) {
-        if (!plan.active[t] || plan.rack.instruments[t].midiPort) continue;
-        auto& timing=alignment[t];
-        timing.mix=2*(trackLag-chain[t].latencyFrames());
-        timing.line.resize(2*(latency-chain[t].latencyFrames()));
-        sampler[t].prepare(plan, t);
+    for(int t=0;t<Master;++t) {
+        if(!source(t))continue;
+        if(inputOnly)continue;
+        sampler[t].prepare(plan,t);
         kinu[t].prepare(plan,t);
         const auto& instrument=plan.rack.instruments[t];
         if(instrument.enabled&&instrument.kinu)
             instrumentFx[t].prepare(instrument.kinu->fx,plan.rate);
-        dryTracks &= !plan.rack.instruments[t].enabled && !chain[t].audible() && !plan.vstWet[t];
+        dryTracks &= !instrument.enabled && !chain[t].audible() && !plan.vstWet[t];
+    }
+    // When the legacy dry fast path is available renderTrack() already
+    // sums into the output in original note order (bit-identical old songs).
+    if(!dryTracks)for(int t=0;t<BusCount;++t) {
+        if(t==Master || !source(t))continue;
+        auto& timing=alignment[t];
+        const int end=upstream[t]+chain[t].latencyFrames();
+        timing.line.resize(2*(latency-end));
+        for(int dest=Master;dest<BusCount;++dest)if(graph.feeds(t,dest))
+            timing.sends[timing.count++]={dest-Master,std::size_t(2*(upstream[dest]-end))};
     }
 }
 
@@ -207,10 +239,11 @@ static bool sameHeld(std::span<const MidiSchedule::Stamp> a,
 void Player::continueFrom(Player& old, int position) noexcept {
     // Never inherit a partially primed line from a different latency
     // topology. A control-only edit keeps both dry and wet history intact.
-    if(old.next!=position || old.rate!=rate || old.delayedSlots!=delayedSlots)return;
-    for(int i=0;i<Master;++i)
+    if(old.next!=position || old.rate!=rate || old.delayedSlots!=delayedSlots ||
+       topology!=old.topology || upstream!=old.upstream)return;
+    for(int i=0;i<BusCount;++i)
         if(alignment[i].line.size()!=old.alignment[i].line.size())return;
-    for(int i=0;i<Master;++i) {
+    for(int i=0;i<BusCount;++i) {
         auto& here=alignment[i];
         auto& there=old.alignment[i];
         here.line.swap(there.line);
@@ -249,8 +282,71 @@ int Stream::continueFrom(Stream& old, int position) noexcept {
     return mapped;
 }
 
+// Match track balance: no boost, no center attenuation and no math at
+// unity. Pan and fader are post-insert at both the submix and the master.
+static void finishBus(float* audio,int frames,int pan,int gain) noexcept {
+    if(pan==50 && gain==100)return;
+    const auto volume=gain*.01f;
+    const auto left=volume*std::min(1.f,(100-pan)/50.f);
+    const auto right=volume*std::min(1.f,pan/50.f);
+    for(int i=0;i<frames*2;i+=2) {
+        audio[i]*=left;
+        audio[i+1]*=right;
+    }
+}
+
+Player::Destinations Player::clearSums(float* out,int frames) noexcept {
+    Destinations outputs{out};
+    for(int i=0;i<groupCount;++i) {
+        const int index=order[i]-FirstBus;
+        outputs[index+1]=sums[index].data();
+        std::fill_n(outputs[index+1],2*frames,0.f);
+    }
+    return outputs;
+}
+
+void Player::finishMix(const Plan& plan,int position,int frames,const Destinations& outputs,
+                       const MidiBlock* messages,std::array<float*,MaxBuses> busTaps) noexcept {
+    auto* out=outputs[0];
+    for(int i=0;i<groupCount;++i) {
+        const int t=order[i];
+        auto* audio=outputs[t-Master];
+        const auto& group=plan.rack.routing.groups[t-FirstBus];
+        chain[t].process(plan.clock,position,frames,audio,levels.bus[t],messages,upstream[t]);
+        finishBus(audio,frames,group.pan,group.mute ? 0 : group.gain);
+        alignment[t].route(audio,frames,busTaps[t-FirstBus],levels.bus[t],outputs);
+    }
+    chain[Master].process(plan.clock,position,frames,out,levels.bus[Master],messages,trackLag);
+    finishBus(out,frames,plan.rack.routing.masterPan,plan.master);
+    auto& meter = levels.bus[Master];
+    measure(meter, out, frames);
+}
+
+void Player::monitor(const Plan& plan,int t,int position,const float* audio,int frames,
+                     float* stereo,unsigned session) noexcept {
+    if(t<0 || t>=Master || !plan.usesVst[t] || !session)return;
+    if(monitorSession!=session) {
+        if(monitorSession)resetChains();
+        monitorSession=session;
+    }
+    levels={};
+    position=std::clamp(position,0,plan.frames-1);
+    while(frames>0) {
+        const int n=std::min(frames,Block);
+        std::fill_n(warm.data(),2*n,0.f);
+        const auto outputs=clearSums(warm.data(),n);
+        std::copy_n(audio,2*n,scratch.data());
+        chain[t].process(plan.clock,position,n,scratch.data(),levels.bus[t]);
+        alignment[t].route(scratch.data(),n,nullptr,levels.bus[t],outputs);
+        finishMix(plan,position,n,outputs,nullptr,{});
+        for(int i=0;i<2*n;++i)stereo[i]+=warm[i];
+        audio+=2*n;stereo+=2*n;frames-=n;
+    }
+}
+
 void Player::process(const Plan& plan, int position, int frames, float* out,
-                     std::array<float*,Master> taps) noexcept {
+                     std::array<float*,Master> taps,std::array<float*,MaxBuses> busTaps) noexcept {
+    const auto outputs=clearSums(out,frames);
     if(midi)midi->begin(plan,position,frames,looping,history,chase);
     const auto* messages=midi?&*midi:nullptr;
     const bool drain=!looping && position>=bounds.end;
@@ -277,15 +373,9 @@ void Player::process(const Plan& plan, int position, int frames, float* out,
                 scratch[2*i+ch]=std::lerp(scratch[2*i+ch],wet->at((position+i)*ratio,ch),mix);
         }
         chain[t].process(plan.clock,position,frames,scratch.data(),levels.bus[t],messages);
-        alignment[t].route(scratch.data(),frames,taps[t],levels.bus[t]);
-        if (!dryTracks) {
-            for (int i = 0; i < frames * 2; ++i) out[i] += scratch[i];
-        }
+        alignment[t].route(scratch.data(),frames,taps[t],levels.bus[t],outputs);
     }
-    chain[Master].process(plan.clock,position,frames,out,levels.bus[Master],messages,trackLag);
-    if (plan.master!=100) for(int i=0;i<frames*2;++i) out[i]*=plan.master*.01f;
-    auto& meter = levels.bus[Master];
-    measure(meter, out, frames);
+    finishMix(plan,position,frames,outputs,messages,busTaps);
     history=std::min(history+frames,latency+1);
     chase=false;
     input+=frames;
@@ -321,25 +411,27 @@ int Player::prime(const Plan& plan,int position,int budget,bool loop) noexcept {
     for(int left=total;left>0;) {
         const int n=quantum(left);
         std::fill_n(warm.data(),2*n,0.f);
-        process(plan,input,n,warm.data(),{});
+        process(plan,input,n,warm.data(),{},{});
         left-=n;
     }
     return total;
 }
 
 void Player::render(const Plan& plan, int position, int frames, float* stereo, bool loop,
-                    std::array<float*,Master> taps) noexcept {
+                    std::array<float*,Master> taps,std::array<float*,MaxBuses> busTaps) noexcept {
     levels = {};
     if (frames <= 0) return;
     std::fill_n(stereo, size_t(frames) * 2, 0.f);
     for(auto tap:taps) if(tap) std::fill_n(tap,size_t(frames)*2,0.f);
+    for(auto tap:busTaps) if(tap) std::fill_n(tap,size_t(frames)*2,0.f);
     if (position < 0 || plan.frames <= 0) { reset(); return; }
     const auto range=plan.range(loop);
     if (loop) position=range.wrap(position);
     prime(plan,position,latency,loop);
     while (frames > 0 && position < range.end) {
         const int n=quantum(std::min(frames,range.end-position));
-        process(plan,input,n,stereo,taps);
+        process(plan,input,n,stereo,taps,busTaps);
+        for(auto& tap:busTaps) if(tap) tap+=n*2;
         for(auto& tap:taps) if(tap) tap+=n*2;
         stereo += 2 * n;
         frames -= n;
@@ -364,6 +456,14 @@ Cue::Cue(const Song& source, int track, int pitch, int velocity, int rate) {
     preview.rack.instruments[track]=source.rack.instruments[track];
     preview.rack.bus[track]=source.rack.bus[track];
     preview.rack.bus[Master]=source.rack.bus[Master];
+    auto& routes=preview.rack.routing;
+    const auto& graph=source.rack.routing;
+    routes.groups=graph.groups;
+    routes.outputs[track]=graph.outputs[track];
+    for(int i=FirstBus;i<BusCount;++i) {
+        routes.outputs[i]=graph.outputs[i];
+        preview.rack.bus[i]=source.rack.bus[i];
+    }
     auto& t = preview.tracks[track];
     t.generator=source.tracks[track].generator;
     t.gain = 100;

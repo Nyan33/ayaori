@@ -43,11 +43,15 @@ class Sound final : public QIODevice {
     struct Live {
         ayaori::Plan plan;
         ayaori::devices::Player player;
-        explicit Live(ayaori::Plan p):plan(std::move(p)),player(plan){}
+        std::unique_ptr<ayaori::devices::Player> monitorGraph;
+        explicit Live(ayaori::Plan p):plan(std::move(p)),player(plan){
+            if(plan.rack.hasRouting() && std::any_of(plan.usesVst.begin(),plan.usesVst.end(),[](bool v){return v;}))
+                monitorGraph=std::make_unique<ayaori::devices::Player>(plan,true);
+        }
     };
     Mailbox<Live> plans;
     // Do not grow the audio thread stack with every newly supported bus.
-    using Stems=std::array<std::array<float,Monitor::Block*2>,ayaori::devices::Master>;
+    using Stems=std::array<std::array<float,Monitor::Block*2>,ayaori::devices::BusCount>;
     std::unique_ptr<Stems> stems=std::make_unique<Stems>();
     std::unique_ptr<ayaori::devices::MeterQueue> levels=std::make_unique<ayaori::devices::MeterQueue>();
     struct Hit {ayaori::devices::Cue cue; unsigned id;};

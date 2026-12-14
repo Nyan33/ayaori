@@ -123,6 +123,16 @@ void faults() {
     sound.publish(compile(song));
     waitFor([&]{pull(sound,out);return audible(out);});
     CHECK(std::abs(out[0]-.05f)<1.e-6f && std::abs(out[1]-.025f)<1.e-6f);
+    // A monitored key must never leak around a disconnected Mixer route.
+    song.rack.routing.groups.front()={"Pre-Master",50};
+    CHECK(song.rack.routing.connect(2,devices::FirstBus,true));
+    song.rack.routing.groups.front().pan=0;
+    sound.publish(compile(song));
+    waitFor([&]{pull(sound,out);return audible(out);});
+    CHECK(std::abs(out[0]-.025f)<1.e-6f && !out[1]);
+    CHECK(song.rack.routing.connect(devices::FirstBus,devices::Master));
+    sound.publish(compile(song));pull(sound,out);CHECK(!audible(out));
+    song.rack.routing={};
     song.tracks[2].mute=true;
     sound.publish(compile(song));
     pull(sound,out);CHECK(!audible(out));

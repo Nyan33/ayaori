@@ -12,7 +12,7 @@ class MeterQueue {
     // Bounded SPSC: skip a meter update when the display is stalled. Never
     // stall the renderer. The UI drains all pending peaks in one refresh.
     static constexpr int Capacity = 128;
-    // 17 full mixer buses per packet; reserve once, not on a UI stack
+    // Full mixer buses per packet; reserve once, not on a UI stack
     // or in the audio callback.
     std::unique_ptr<Meters[]> queue=std::make_unique<Meters[]>(Capacity);
     std::atomic<int> write{},read{};
@@ -30,7 +30,7 @@ public:
         const int end=write.load(std::memory_order_acquire);
         while (i!=end) {
             const auto& item = queue[i];
-            for (int t=0;t<=Master;++t) {
+            for (int t=0;t<BusCount;++t) {
                 auto& a=peaks.bus[t];
                 const auto& b=item.bus[t];
                 a.left=std::max(a.left,b.left);

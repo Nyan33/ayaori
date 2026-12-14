@@ -14,6 +14,7 @@ struct Submix {
     std::string name; // Empty slots are not in the graph.
     int gain=100;
     bool mute=false, pinned=false;
+    int pan=50;
     bool operator==(const Submix&) const = default;
 };
 
@@ -21,6 +22,7 @@ struct Submix {
 // silent. Edges are always post-inserts, post-fader and at unity gain.
 struct Routing {
     std::array<Submix,MaxBuses> groups{};
+    int masterPan=50;
     std::array<int,BusCount> outputs=[]{
         std::array<int,BusCount> out{};
         out.fill(1);
@@ -55,10 +57,11 @@ struct Routing {
         return n;
     }
     bool valid() const noexcept {
+        if(masterPan<0 || masterPan>100)return false;
         std::array<int,MaxBuses> result{};
         for(int i=FirstBus;i<BusCount;++i) {
             const auto& g=groups[i-FirstBus];
-            if(g.gain<0 || g.gain>100 || g.name.size()>192)return false;
+            if(g.gain<0 || g.gain>100 || g.pan<0 || g.pan>100 || g.name.size()>192)return false;
             if(!exists(i) && (g!=Submix{} || outputs[i]!=1))return false;
         }
         return order(result)>=0;

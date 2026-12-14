@@ -94,8 +94,13 @@ void Sound::pull(float* out,int frames) noexcept {
                     taps[t]=(*stems)[t].data();
                     meters[t]=taps[t];
                 }
+                std::array<float*,devices::MaxBuses> groups{};
+                for(int t=devices::FirstBus;t<devices::BusCount;++t)if(plan.rack.routing.exists(t)){
+                    groups[t-devices::FirstBus]=(*stems)[t].data();
+                    meters[t]=groups[t-devices::FirstBus];
+                }
                 meters[devices::Master]=audio;
-                now->player.render(plan,pos,n,audio,looping,taps);
+                now->player.render(plan,pos,n,audio,looping,taps,groups);
                 levels->post(now->player.meters());
                 monitor.push(focus,meters,n);
             }else{
@@ -128,7 +133,7 @@ void Sound::pull(float* out,int frames) noexcept {
         }
         if(previewOn.load())previewFrame.store(previewAge);
     }
-    if(liveKeys.mix(out,frames,now?&now->plan:nullptr)>0)processing=true;
+    if(liveKeys.mix(out,frames,now?&now->plan:nullptr,now?now->monitorGraph.get():nullptr,pos)>0)processing=true;
     float top=0.f;
     for(int i=0;i<frames*2;++i)top=std::max(top,std::abs(out[i]));
     int value=int(std::min(top,2.f)*10000);

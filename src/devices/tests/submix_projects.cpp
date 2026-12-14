@@ -14,6 +14,11 @@ int main() {
     const auto old=decode(fixture,&schema);
     CHECK(schema==15 && !old.rack.hasRouting() && encode(old)==fixture);
     CHECK(old.tracks[2].ay.binding && old.rack.bus[Master].first(Fx::Limiter));
+    auto panned=old;
+    panned.rack.routing.masterPan=14;
+    CHECK(decode(encode(panned),&schema)==panned && schema==16);
+    panned.rack.routing.masterPan=101;
+    CHECK(!panned.valid());
     auto legacy=old;
     legacy.rack.routing.groups.front().name="Pre-Master";
     CHECK(legacy.rack.routing.connect(2,FirstBus,true));
@@ -31,7 +36,7 @@ int main() {
     constexpr int a=FirstBus,b=a+1,c=b+1,d=c+1;
     graph.groups[0]={"Pre-Master",62,false,true};
     graph.groups[1]={"Beats",98,true,false};
-    graph.groups[2]={"声",100,false,true};
+    graph.groups[2]={"声",100,false,true,7};
     graph.groups[3]={"Main",99,false,false};
     CHECK(graph.connect(2,b,true) && graph.connect(b,c,true));
     CHECK(graph.connect(c,d,true) && graph.connect(d,a,true));
@@ -63,6 +68,7 @@ int main() {
     refuse("0,1,8,16,2]","0,4,8,16,2]"); // cycle in file
     refuse("0,1,8,16,2]","1,1,8,16,2]"); // Master is a sink
     refuse("5072652d4d6173746572","ff");
+    refuse("\"masterPan\":50","\"masterPan\":-1");
     CHECK(h.song.removeTrack(2) && graph.outputs[2]==1 && h.song.valid());
     CHECK(h.song.rack.removeBus(d) && h.song.valid() && !graph.feeds(c,d) && !graph.connect(c,d));
     CHECK(h.song.rack.bus[d]==FxBus{});

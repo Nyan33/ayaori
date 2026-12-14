@@ -283,9 +283,10 @@ void orderedRack(IO& io, Config& state,int schema,int tracks) {
         for(auto& group:state.routing.groups){
             if(comma)io.token(",");
             comma=true;
-            row(io,group.name,group.gain,group.mute,group.pinned);
+            row(io,group.name,group.gain,group.mute,group.pinned,group.pan);
         }
-        io.token("],\"outputs\":[");
+        io.token("],\"masterPan\":");io.field(state.routing.masterPan);
+        io.token(",\"outputs\":[");
         for(int i=0;i<BusCount;++i){
             if(i)io.token(",");
             io.field(state.routing.outputs[i]);

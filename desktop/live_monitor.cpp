@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "live_monitor.hpp"
 #include "project.hpp"
+#include "src/devices/player.hpp"
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <QProcess>
@@ -254,12 +255,28 @@ QString LiveMonitor::error() const {
     std::lock_guard lock(control->mutex);
     return control->failure;
 }
-int LiveMonitor::mix(float* out,int frames,const ayaori::Plan* plan) noexcept {
-    return ring.mix(out,frames,[&](int t) noexcept {
-        if(!plan || !plan->usesVst[t])return LiveRing::Gains{0,0};
-        const auto level=plan->master*.01f*plan->vstGain[t]*.01f;
+int LiveMonitor::mix(float* out,int frames,const ayaori::Plan* plan,
+                     ayaori::devices::Player* graph,int position) noexcept {
+    int track=-1;
+    auto gains=[&](int t) noexcept {
+        if(!plan || t<0 || t>=ayaori::MaxTracks || !plan->usesVst[t])return LiveRing::Gains{0,0};
+        track=t;
+        const auto level=(graph ? 1.f : plan->master*.01f)*plan->vstGain[t]*.01f;
         return LiveRing::Gains{level*std::min(1.f,(100-plan->balance[t])/50.f),
                                level*std::min(1.f,plan->balance[t]/50.f)};
-    });
+    };
+    if(!graph || !plan)return ring.mix(out,frames,gains);
+    int total=0;
+    while(frames>0) {
+        const int n=std::min(frames,ayaori::devices::Block);
+        std::array<float,2*ayaori::devices::Block> samples{};
+        const unsigned session=ring.session();
+        track=-1;
+        total+=ring.mix(samples.data(),n,gains);
+        if(track>=0 && session && session==ring.session())
+            graph->monitor(*plan,track,position,samples.data(),n,out,session);
+        frames-=n;out+=2*n;
+    }
+    return total;
 }
 }

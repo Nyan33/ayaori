@@ -4,7 +4,7 @@
 #include "vst_binding.hpp"
 #include <QString>
 
-namespace ayaori { struct Plan; }
+namespace ayaori { struct Plan; namespace devices { class Player; } }
 
 namespace ui {
 // All control methods are UI-only. mix() is the only audio-thread entry:
@@ -22,7 +22,8 @@ public:
     QString error() const;
     unsigned missedPulls() const noexcept { return ring.misses(); }
     unsigned lateBlocks() const noexcept { return ring.expired(); }
-    int mix(float* out,int frames,const ayaori::Plan* plan) noexcept;
+    int mix(float* out,int frames,const ayaori::Plan* plan,
+            ayaori::devices::Player* graph=nullptr,int position=0) noexcept;
 private:
     struct Control;
     LiveRing ring;

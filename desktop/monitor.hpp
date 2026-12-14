@@ -11,7 +11,7 @@ namespace ui {
 // the analyzer. A busy UI may lose scope samples but never delays playback.
 struct Monitor {
     static constexpr int Block=512;
-    static constexpr int Buses=ayaori::devices::Master+1;
+    static constexpr int Buses=ayaori::devices::BusCount;
     static constexpr unsigned Slots=16;
     struct Packet{int bus,frames;float samples[Block*2];};
     static_assert(std::atomic<unsigned>::is_always_lock_free && std::atomic<int>::is_always_lock_free);
