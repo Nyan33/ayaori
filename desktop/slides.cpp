@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "selector.hpp"
 #include "window.hpp"
+#include "group_paint.hpp"
 // Never substitute a channel bend: slides target one retained voice only.
 #ifdef AYAORI_HAS_NOTE_SLIDES
 #include <QCheckBox>
@@ -30,20 +31,11 @@ void Roll::paintSlides(QPainter& p,const Clip& clip){
     if(!canGlide())return;
     p.save();p.setRenderHint(QPainter::Antialiasing);
     for(auto& note:clip.notes)for(int i=0;i<int(note.slides.size());++i){
-        auto r=slideRect(note,i).adjusted(1,1,-1,-1);
-        bool chosen=note.id==selected && i==activeSlide;
-        auto fill=chosen?amber:trackColor[w.track];
-        p.setPen(seam);p.setBrush(fill);
-        p.drawRoundedRect(r,2,2);
-        // A short slide has no label but always retains a readable corner flag.
-        int span=std::max(3,std::min({11,r.width()-4,r.height()-4}));
-        int x=r.right()-2,y=r.bottom()-2;
-        p.setBrush(seam);p.setPen(Qt::NoPen);
-        p.drawPolygon(QPolygon{{x-span,y},{x,y-span},{x,y}});
-        if(r.width()>36 && r.height()>=11){
-            auto caption=note.slides[i].pitch<0?QString("Hold"):pitchName(note.slides[i].pitch);
-            text(p,r.adjusted(4,0,-span-3,0),caption,seam,11,true);
-        }
+        auto r=slideRect(note,i).intersected(gridRect().adjusted(-8,0,8,0));
+        if(r.isEmpty())continue;
+        if(r.width()>3 && r.height()>3)r.adjust(1,1,-1,-1);
+        const auto caption=note.slides[i].pitch<0?QString("Hold"):pitchName(note.slides[i].pitch);
+        paintGroupNote(p,r,note.colorGroup,caption,true,note.id==selected && i==activeSlide);
     }
     p.restore();
 }
@@ -75,7 +67,7 @@ bool Roll::startSlide(QPoint point,bool remove){
     if(remove)return true;
     if(hit(point)>=0)return false;
     int tick=cellAt(point.x())*Step;
-    for(auto& n:clip.notes)if(n.id==selected && tick>=n.tick && tick<n.tick+n.length){
+    for(auto& n:clip.notes)if(n.id==selected && !n.slideNote && tick>=n.tick && tick<n.tick+n.length){
         if(scale().command(n.pitch) || scale().command(pitchAt(point))){
             w.status->setText("Command notes cannot take a pitch slide.");return true;
         }
@@ -130,7 +122,8 @@ void editNote(Roll& roll,int index){
     const int track=w.track,slot=w.slot;
     QDialog panel(&w);
     panel.setObjectName("noteProperties");
-    panel.setWindowTitle("Note · "+w.trackTitle(track));
+    panel.setWindowTitle((original.slideNote?"Slide to · ":"Note · ")+w.trackTitle(track)+
+                        QString(" · Group %1").arg(original.colorGroup+1));
     auto layout=column(&panel,16,12);
     auto form=new QFormLayout;
     form->setHorizontalSpacing(24);form->setVerticalSpacing(8);
@@ -146,8 +139,9 @@ void editNote(Roll& roll,int index){
     int minimum=Step;
     for(const auto& slide:original.slides)minimum=std::max(minimum,slide.offset+slide.length);
     auto* length=number("Length","noteLength",original.length/Step,minimum/Step,(MaxSongTicks-original.tick)/Step," / 16");
-    auto* velocity=number("Velocity","noteVelocity",original.velocity,1,127);
     const auto caps=slideCapabilities(w.song,track);
+    auto* velocity=original.slideNote && !caps.volume?nullptr:
+        number(original.slideNote?"Target level":"Velocity","noteVelocity",original.velocity,original.slideNote?0:1,127);
     auto* pan=caps.pan?number("Pan","notePan",original.pan,-100,100," %"):nullptr;
     auto* fine=caps.fine?number("Fine pitch","noteFine",original.fine,-1200,1200," ct"):nullptr;
     auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
@@ -160,14 +154,14 @@ void editNote(Roll& roll,int index){
     if(panel.exec()!=QDialog::Accepted || w.track!=track || w.slot!=slot || w.clip()!=source)return;
     auto next=original;
     next.pitch=pitch->currentData().toInt();next.length=length->value()*Step;
-    next.velocity=velocity->value();
+    if(velocity)next.velocity=velocity->value();
     if(pan)next.pan=pan->value();
     if(fine)next.fine=fine->value();
     if(next==original)return;
     auto before=std::make_unique<Song>(w.song);
     if(next.length>original.length && !roll.extendThrough(next.tick+next.length))return;
     w.clip().notes[index]=next;
-    if(w.commit(*before)){roll.lengths[track][slot]=next.length;roll.velocity=next.velocity;}
+    if(w.commit(*before) && !next.slideNote){roll.lengths[track][slot]=next.length;roll.velocity=next.velocity;}
 }
 }
 void Roll::mouseDoubleClickEvent(QMouseEvent* e){
@@ -184,9 +178,9 @@ void Roll::mouseDoubleClickEvent(QMouseEvent* e){
         cancel();selected=w.clip().notes[h->note].id;activeSlide=h->index;
         slideProperties(h->note,h->index);w.sync();return;
     }
-    if(g.contains(point) && tool!=Glide){
+    if(g.contains(point)){
         const int i=hit(point);
-        if(i>=0){
+        if(i>=0 && (tool!=Glide || w.clip().notes[i].slideNote)){
             cancel();selected=w.clip().notes[i].id;activeSlide=-1;
             editNote(*this,i);w.sync();return;
         }

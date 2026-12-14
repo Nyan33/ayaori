@@ -544,7 +544,7 @@ int slidesSmoke(const QString& dir){
     tap(w.roll,w.roll->noteRect(notes[0]).center());
     key(*w.roll,Qt::Key_S);CHECK(w.roll->tool==Roll::Glide);
     auto point=[&](int step,int pitch){return w.roll->noteRect({0,step*Step,Step,pitch,0}).center();};
-    drag(w.roll,point(4,64),point(11,67));
+    drag(w.roll,point(4,64),point(11,67),Qt::AltModifier);
     const auto& edited=w.song.tracks[2].clips[0].notes;
     CHECK(edited[0].slides.size()==1 && edited[1].slides.empty() && edited[0].slides.front().pitch==67);
     CHECK(edited[0].slides.front().offset==PPQ && edited[0].slides.front().length==2*PPQ);
@@ -632,7 +632,7 @@ int slidesSmoke(const QString& dir){
     });
     for(auto line:{std::array{22,64,23,26,69},std::array{41,64,42,45,72},std::array{54,60,56,61,64}}){
         key(*w.roll,Qt::Key_V);tap(w.roll,point(line[0],line[1]));
-        key(*w.roll,Qt::Key_S);drag(w.roll,point(line[2],line[4]),point(line[3],line[4]));
+        key(*w.roll,Qt::Key_S);drag(w.roll,point(line[2],line[4]),point(line[3],line[4]),Qt::AltModifier);
         CHECK(w.roll->hitSlide(point(line[2],line[4])));
     }
     tap(w.roll,point(7,67));CHECK(w.roll->activeSlide==0);

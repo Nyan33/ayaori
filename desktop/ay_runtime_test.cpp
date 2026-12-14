@@ -82,6 +82,35 @@ int main(int argc,char** argv)try{
             test(it!=events.end() && it->kind==AY_OFF && (it+1)->value==binding.firstKey+1 && (it+2)->value==48);
         }
         auto result=host::render(module,s,0,rate);
+        if(binding.glide){
+            // A standalone same-colour target must drive the actual module
+            // exactly like the old attached bend. A target in a group with
+            // no held voice must not attack or alter the first voice.
+            auto grouped=s;
+            auto& score=grouped.tracks[0].clips[0].notes;
+            score.front().slides.clear();
+            score.front().colorGroup=5;
+            Note target{grouped.nextId++,Step,Step*2,62,100};
+            target.slideNote=true;target.colorGroup=5;score.push_back(target);
+            target.id=grouped.nextId++;target.colorGroup=15;target.pitch=55;
+            score.push_back(target);
+            int schema=0;grouped=decode(encode(grouped),&schema);
+            test(schema==17);
+            const auto sent=host::sequence(grouped,0,p.clock);
+            test(sent.size()==events.size());
+            for(size_t i=0;i<events.size();++i){
+                const auto& a=events[i];const auto& b=sent[i];
+                test(a.kind==b.kind && a.frame==b.frame && a.id==b.id && a.duration==b.duration);
+                test(a.value==b.value && a.velocity==b.velocity && a.lane==b.lane);
+            }
+            const auto played=host::render(module,grouped,0,rate);
+            test(played.stem->chunks.size()==result.stem->chunks.size());
+            for(size_t i=0;i<played.stem->chunks.size();++i){
+                const auto& a=played.stem->chunks[i];const auto& b=result.stem->chunks[i];
+                test(a.index==b.index && a.pcm==b.pcm);
+            }
+            std::printf("AYPLUG independent groups: same bend and PCM, no stray rest attack at %d Hz.\n",rate);
+        }
         auto fresh=host::render(module,restored,0,rate);
         test(!result.stem->chunks.empty() && result.stem->chunks.size()==fresh.stem->chunks.size());
         for(size_t i=0;i<result.stem->chunks.size();++i){

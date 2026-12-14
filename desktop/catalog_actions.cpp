@@ -135,7 +135,7 @@ void Window::install(const Entry& entry,int target,int anchor,bool replace,bool 
                 error("Remove Kinu automation before replacing this instrument.");return;
             }
         for(const auto& clip:song.tracks[target].clips)for(const auto& note:clip.notes)
-            if(note.fine || note.pan || !note.slides.empty()){
+            if(note.slideNote || note.fine || note.pan || !note.slides.empty()){
                 error("MIDI Out needs plain notes. Reset slides, pan and fine tuning first.");return;
             }
         auto before=song;

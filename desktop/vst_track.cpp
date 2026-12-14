@@ -121,7 +121,7 @@ void Window::attachVst(int t,const QString& path,QString classId,bool replace,QS
     if(!QFileInfo(worker).isExecutable()){error("This build does not include the VST3 worker.");return;}
     if(timeline(song,Rate).frame(song.endTick())>30*Rate){error("VST3 playback supports arrangements up to 30 seconds.");return;}
     for(const auto& clip:song.tracks[t].clips) {
-        if(std::any_of(clip.notes.begin(),clip.notes.end(),[](const Note& n){return n.fine || n.pan || !n.slides.empty();})){
+        if(std::any_of(clip.notes.begin(),clip.notes.end(),[](const Note& n){return n.slideNote || n.fine || n.pan || !n.slides.empty();})){
             error("This VST3 prototype supports plain MIDI notes only. Remove slide notes and per-note pan or tuning first.");
             return;
         }

@@ -147,6 +147,14 @@ stay in place. Dropping onto an automation lane does nothing.
   Sharps (C♯) or Flats (D♭). This preference changes spelling only.
   It never rewrites the song, MIDI key numbers, scale or snap.
 
+## Colour groups and slides
+
+Pick a number for new notes. Shift-click a colour to also recolour
+selected notes. On supported instruments press **S** to draw a silent
+slide: it moves only held notes of its colour. **Alt-drag** with the
+slide tool still attaches a bend to one selected note. See the
+[interaction guide](INTERACTION.md) for chords and expression.
+
 ## Automate a parameter
 
 Select time on the ruler and a track, then click the curve icon next to

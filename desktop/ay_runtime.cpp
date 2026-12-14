@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstring>
 #include <stdexcept>
+#include <unordered_map>
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -154,18 +155,54 @@ Events sequence(const Song& song,int track,const ClockMap& clock){
         require(events.size()<1024*1024,"AYPLUG sequence exceeds the event budget");
         events.push_back({uint32_t(at),kind,0,serial,uint32_t(duration),float(pitch),velocity,0});
     };
+    const auto& source=song.tracks[track].ay;
+    int tailBpm=clock.bpm;
+    if(!clock.boundaries.empty())if(const auto tempo=song.envelope(Tempo))
+        tailBpm=tempo->keys.back().value;
+    // An uncut target may extend past the clock. Continue the last BPM
+    // without extending the actual render or indexing beyond the song.
+    const auto fullFrame=[&](int tick)->int64_t{
+        if(tick<=clock.endTick)return clock.frame(tick);
+        if(clock.boundaries.empty())
+            return (int64_t(tick)*clock.rate*60+clock.bpm*PPQ/2)/(clock.bpm*PPQ);
+        const double edge=clock.boundaries.back().at(clock.endTick,clock.rate);
+        return std::llround(edge+double(tick-clock.endTick)*clock.rate*60/(tailBpm*PPQ));
+    };
+    // Keep old attached notes' established boundary behaviour. Only
+    // shortened bends have to query the raw score for a matching anchor.
+    std::unordered_map<int,const Note*> attached;
+    bool indexed=false;
+    const auto legacy=[&](int id,int offset){
+        if(!indexed){
+            for(const auto& clip:song.tracks[track].clips)
+                for(const auto& note:clip.notes)if(!note.slides.empty())attached.emplace(note.id,&note);
+            indexed=true;
+        }
+        auto it=attached.find(id);
+        if(it==attached.end())return false;
+        const auto& old=it->second->slides;
+        return std::any_of(old.begin(),old.end(),[&](const auto& g){return g.offset==offset;});
+    };
     forEachPlacedNote(song,track,[&](const Note& n,int tick,int length){
         ++serial; // source id may repeat; an ABI voice always belongs to a placement
         const int start=clock.frame(tick),end=clock.frame(tick+length);
         add(start,AY_ON,n.pitch,n.velocity/127.f);
         for(const auto& g:n.slides)if(g.offset<length && g.pitch>=0){
             const int from=clock.frame(tick+g.offset);
-            const int to=clock.frame(tick+std::min(length,g.offset+g.length));
-            if(to>from)add(from,AY_GLIDE,g.pitch,0,to-from);
+            const int span=std::min(length-g.offset,g.length);
+            int duration=clock.frame(tick+g.offset+span)-from;
+            // The original target may reach beyond the source, note or
+            // end of song. The clock stops there; never accelerate a bend
+            // to fit. AY_OFF terminates this particular placement voice.
+            if(span<g.length && !legacy(n.id,g.offset)){
+                const auto frames=fullFrame(tick+g.offset+g.length)-from;
+                require(frames>0 && frames<=INT32_MAX,"Slide duration outside the AYPLUG clock");
+                duration=int(frames);
+            }
+            if(duration>0)add(from,AY_GLIDE,g.pitch,0,duration);
         }
         add(end,AY_OFF,n.pitch);
     });
-    const auto& source=song.tracks[track].ay;
     auto order=[&](const AyEvent& e){
         if(e.kind==AY_OFF)return 0;
         if(e.kind==AY_GLIDE)return 3;

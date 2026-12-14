@@ -108,6 +108,145 @@ static bool validLabel(std::string_view text) noexcept {
 }
 
 namespace {
+bool hasSlideNotes(const Clip& clip) noexcept {
+    return std::any_of(clip.notes.begin(),clip.notes.end(),[](const auto& n){return n.slideNote;});
+}
+// Resolve only the source, never its repeated arrangement length. This sweep
+// is also the budget preflight: one bounded sort, no heap allocations or tick
+// buffers. Ordinary notes retain file order for downstream floating-point sums.
+template<class Emit>
+const char* eachColorTarget(const Track& track,const Clip& clip,int prefix,int period,Emit emit) noexcept(noexcept(emit(0,Slide{}))){
+    if(!hasSlideNotes(clip))return nullptr;
+    if(clip.notes.size()>MaxNotes)return "Too many notes in this pattern.";
+    std::array<uint16_t,MaxNotes> order;
+    int count=0;
+    for(size_t i=0;i<clip.notes.size();++i){
+        const auto& n=clip.notes[i];
+        if(n.colorGroup<0 || n.colorGroup>=NoteGroups)return "Choose a note group between 1 and 16.";
+        if(n.tick<0 || n.tick>=MaxSongTicks || n.length<Step || n.length>MaxSongTicks-n.tick ||
+           n.pitch<LowestKey || n.pitch>HighestKey)return "A note falls outside the available range.";
+        if(n.tick>=prefix && n.tick<period)order[count++]=uint16_t(i);
+    }
+    std::sort(order.begin(),order.begin()+count,[&](auto ia,auto ib){
+        const auto& a=clip.notes[ia];const auto& b=clip.notes[ib];
+        if(a.tick!=b.tick)return a.tick<b.tick;
+        if(a.slideNote!=b.slideNote)return !a.slideNote;
+        return ia<ib;
+    });
+    struct Voice {int index,key,oldCursor,extra;};
+    std::array<Voice,12> held{};
+    std::array<int,NoteGroups> freeAt{};
+    int active=0;
+    for(int k=0;k<count;++k){
+        const int index=order[k];
+        const auto& n=clip.notes[index];
+        // Note-off wins at a common tick. Attacks come next, then targets.
+        for(int i=active-1;i>=0;--i){
+            const auto& old=clip.notes[held[i].index];
+            if(old.tick+old.length<=n.tick)held[i]=held[--active];
+        }
+        if(!n.slideNote){
+            if(track.ay.command(n.pitch))continue;
+            if(active>=int(held.size()))return "More than twelve simultaneous voices.";
+            held[active++]={index,n.pitch,0,0};
+            continue;
+        }
+        if(track.ay.command(n.pitch))return "A slide cannot point to an articulation key.";
+        if(!n.slides.empty())return "A slide cannot contain another slide.";
+        auto& next=freeAt[n.colorGroup];
+        if(n.tick<next)return "Overlapping slide targets in the same group. Move one or change its group.";
+        next=n.tick+n.length;
+        int highest=-1;
+        for(int i=0;i<active;++i){
+            auto& v=held[i];
+            const auto& owner=clip.notes[v.index];
+            if(owner.colorGroup!=n.colorGroup)continue;
+            // Keep old, explicitly attached slides and their inherited
+            // values intact. Never guess which of two overlapping edits won.
+            while(v.oldCursor<int(owner.slides.size())){
+                const auto& g=owner.slides[v.oldCursor];
+                const auto first=int64_t(owner.tick)+g.offset;
+                if(first>=next)break;
+                if(first+g.length>n.tick)return "This target overlaps an attached slide. Move it or choose another group.";
+                if(g.pitch!=-1){
+                    if(g.pitch<LowestKey || g.pitch>HighestKey)return "Attached slide outside the playable range.";
+                    v.key=g.pitch;
+                }
+                ++v.oldCursor;
+            }
+            if(owner.slides.size()+v.extra>=MaxSlides)return "A held voice cannot take more than 64 slides.";
+            highest=std::max(highest,v.key);
+        }
+        if(highest<0)continue; // a silent, editable target in a rest
+        const int delta=n.pitch-highest;
+        for(int i=0;i<active;++i){
+            auto& v=held[i];
+            const auto& owner=clip.notes[v.index];
+            if(owner.colorGroup!=n.colorGroup)continue;
+            v.key+=delta;
+            if(v.key<LowestKey || v.key>HighestKey || track.ay.command(v.key))
+                return "This chord slide would leave the playable range or enter an articulation key.";
+            ++v.extra;
+            // Do not truncate duration here. At a note-off or loop seam the
+            // curve must stop at its original slope, not race to the target.
+            Slide addition{n.tick-owner.tick,n.length,v.key};
+            if(!track.ay.binding){
+                addition.fine=n.fine;addition.pan=n.pan;addition.volume=n.velocity;
+            }
+            emit(v.index,addition);
+        }
+    }
+    return nullptr;
+}
+int prefixTicks(const Track& tr,int slot) noexcept {
+    const auto& p=tr.placements[slot];
+    if(!p.valid(slot) || !tr.placements[0].valid(0))return 0;
+    const int first=tr.visibleStart(slot);
+    if(first>=tr.end(slot))return 0;
+    return (first-tr.start(slot))%p.source;
+}
+}
+const char* noteGroupError(const Song& s) noexcept {
+    auto ignore=[](int,Slide) noexcept {};
+    for(int t=0;t<MaxTracks;++t){
+        const auto& row=s.tracks[t];
+        for(int slot=0;slot<2;++slot){
+            const auto& clip=row.clips[slot];
+            if(!hasSlideNotes(clip))continue;
+            if(!slideCapabilities(s,t).pitch)return "This instrument does not support independent pitch slides.";
+            if(const auto* err=eachColorTarget(row,clip,0,MaxSongTicks,ignore))return err;
+            // A can mask the highest voice only in B's first exposed pass.
+            // Re-evaluate that chord independently of subsequent passes.
+            if(const int offset=prefixTicks(row,slot))
+                if(const auto* err=eachColorTarget(row,clip,offset,row.placements[slot].source,ignore))return err;
+        }
+    }
+    return nullptr;
+}
+Clip soundingClip(const Track& tr,int slot,int prefix){
+    const auto& source=tr.clips[slot];
+    const int period=tr.placements[slot].source;
+    Clip out{source.id,{}};
+    if(source.notes.size()>MaxNotes)return out;
+    out.notes.reserve(source.notes.size());
+    std::array<uint16_t,MaxNotes> where{};
+    for(size_t i=0;i<source.notes.size();++i){
+        const auto& n=source.notes[i];
+        if(n.slideNote || n.tick<prefix || n.tick>=period)continue;
+        where[i]=uint16_t(out.notes.size());
+        out.notes.push_back(n);
+    }
+    auto attach=[&](int owner,const Slide& extra){
+        auto& v=out.notes[where[owner]].slides;
+        auto at=std::lower_bound(v.begin(),v.end(),extra.offset,
+                                [](const auto& g,int offset){return g.offset<offset;});
+        v.insert(at,extra);
+    };
+    if(const auto* err=eachColorTarget(tr,source,prefix,period,attach))throw std::invalid_argument(err);
+    return out;
+}
+
+namespace {
 // A tiny manifest can encode millions of repeated attacks. Charge only
 // occupied notes, active layers and actual slide spans; empty time is free.
 // Stable scheduling units (not sizeof/STL-dependent wire validation) model
@@ -143,7 +282,31 @@ ScheduleCost estimate(const Song& s) noexcept {
         for(int slot=0;slot<2;++slot) {
             const int period=row.placements[slot].source;
             const int visible=row.visibleStart(slot),end=row.end(slot);
-            for(const auto& note:row.clips[slot].notes) {
+            // Project the same bounded source sweep as playback without
+            // allocating projected notes. Charge the worst extra curve for
+            // each touched voice, but never count a target as an attack.
+            const auto& source=row.clips[slot];
+            auto charge=[&](int owner,const Slide& g) noexcept {
+                if(cost.bytes>MaxScheduleBytes)return;
+                const auto& n=source.notes[owner];
+                const int start=row.start(slot);
+                int first=start+n.tick;
+                if(first<visible)first+=((visible-first+period-1)/period)*period;
+                if(first+g.offset>=end)return;
+                const int copies=1+(end-1-first-g.offset)/period;
+                const int played=std::min(n.length,period-n.tick);
+                auto segments=[&](int length){
+                    const int span=std::min(g.length,length-g.offset);
+                    if(span<=0)return uint64_t(0);
+                    return uint64_t(1+(tempo?span/(Step/4):1));
+                };
+                const int last=std::min(played,end-first-(copies-1)*period);
+                cost.bytes+=96ull*((copies-1)*segments(played)+segments(last));
+            };
+            if(eachColorTarget(row,source,0,period,charge))cost.bytes=MaxScheduleBytes+1;
+            if(cost.bytes>MaxScheduleBytes)return cost;
+            for(const auto& note:source.notes) {
+                if(note.slideNote)continue;
                 if(note.tick<0 || note.tick>=period || note.length<=0)continue;
                 int first=row.start(slot)+note.tick;
                 if(first<visible)first+=((visible-first+period-1)/period)*period;
@@ -227,7 +390,9 @@ bool Song::valid() const {
             std::vector<std::pair<int,int>> changes;
             changes.reserve(2*clip.notes.size());
             for (auto& n : clip.notes) {
-                if (!fresh(n.id) || n.pitch < LowestKey || n.pitch > HighestKey || n.velocity < 1 ||
+                if (!fresh(n.id) || n.pitch < LowestKey || n.pitch > HighestKey ||
+                    n.colorGroup < 0 || n.colorGroup >= NoteGroups ||
+                    n.velocity < (n.slideNote && slideCapabilities(*this,t).volume ? 0 : 1) ||
                     n.velocity > 127 || n.tick < 0 || n.tick >= MaxSongTicks || n.tick % Step ||
                     n.length < Step || n.length % Step || n.length > MaxSongTicks - n.tick ||
                     n.slides.size() > MaxSlides) return false;
@@ -246,6 +411,7 @@ bool Song::valid() const {
                         (g.pitch == -1 && !g.fine && !g.pan && !g.volume)) return false;
                     after = g.offset + g.length;
                 }
+                if(n.slideNote)continue;
                 changes.emplace_back(n.tick,1);
                 changes.emplace_back(n.tick+n.length,-1);
             }
@@ -257,7 +423,7 @@ bool Song::valid() const {
             }
         }
     }
-    return withinRenderBudget();
+    return !noteGroupError(*this) && withinRenderBudget();
 }
 bool History::commit(const Song& before) {
     if (before == song) return false;

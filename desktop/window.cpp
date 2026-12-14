@@ -727,6 +727,10 @@ void Window::sync(){
 #ifdef AYAORI_HAS_NOTE_SLIDES
     bool supported=roll->canGlide();
     slide->setVisible(supported);
+    const auto caps=slideCapabilities(song,track);
+    slide->setToolTip(!caps.volume && caps.pitch ?
+        "Slide note · Pitch only on this instrument · S\nAlt-drag to attach to one held note." :
+        "Slide note · Pitch, level, pan and fine pitch · S\nAlt-drag to attach to one held note.");
     if(!supported && roll->tool==Roll::Glide)roll->tool=Roll::Draw;
     slide->setChecked(roll->tool==Roll::Glide);
 #endif
@@ -765,6 +769,11 @@ void Window::rebuildLive(bool keepTime){
 }
 bool Window::commit(const Song& before) {
     bool changed=before!=song;
+    if(changed)if(const auto* error=noteGroupError(song)){
+        song=before;sync();
+        this->error(QString::fromUtf8(error));
+        return false;
+    }
     if(changed && !song.withinRenderBudget()){
         song=before;
         status->setText("Arrangement too dense. Shorten a repeat or simplify layered instruments or slides.");

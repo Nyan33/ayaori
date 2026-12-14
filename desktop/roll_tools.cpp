@@ -94,9 +94,10 @@ void Window::buildTools(QBoxLayout* box){
     rubber=button(editKeys,G::Erase,"Erase notes\tE",[this]{roll->changeTool(Roll::Erase);});
     for(auto button:{selectTool,pencil,rubber})button->setCheckable(true);
 #ifdef AYAORI_HAS_NOTE_SLIDES
-    slide=button(editKeys,G::Glide,"Slide a held note to a target pitch\tS",[this]{roll->changeTool(Roll::Glide);});
+    slide=button(editKeys,G::Glide,"Slide notes in the same colour group\tS",[this]{roll->changeTool(Roll::Glide);});
     slide->setCheckable(true);slide->setObjectName("slide");
 #endif
+    addGroupKey(editKeys);
     tools->addSpacing(10);
     auto* gridKeys=bank("pianoGridBank");
     const auto combo=[&](const QString& name,const QString& hint,int width){
@@ -156,6 +157,7 @@ void Window::buildTools(QBoxLayout* box){
         if(auto* key=dynamic_cast<Button*>(tool))key->hardware=true;
 }
 void Window::syncRollTools(){
+    roll->syncGroupKey();
     for(int pc=0;pc<scaleRoot->count();++pc){
         const auto name=tonicName(pc,song.scaleMode,prefs.noteLabels);
         if(name!=scaleRoot->itemText(pc))scaleRoot->setItemText(pc,name);

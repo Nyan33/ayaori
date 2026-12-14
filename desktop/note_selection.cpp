@@ -68,9 +68,10 @@ void Roll::insertNotes(const std::vector<Note>& source,int at){
         const int end=start+n.length;
         tail=std::max(tail,end);
         if(std::any_of(notes.begin(),notes.end(),[&](const auto& other){
-            return other.pitch==n.pitch && other.tick<end && start<other.tick+other.length;
+            return other.colorGroup==n.colorGroup && other.slideNote==n.slideNote &&
+                   other.pitch==n.pitch && other.tick<end && start<other.tick+other.length;
         })){
-            w.status->setText("A note of the same pitch occupies the destination. Move it first.");
+            w.status->setText("This group already has a note of that pitch here.");
             return;
         }
     }

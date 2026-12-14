@@ -66,7 +66,7 @@ int scaleSmoke(const QString& dir) {
     drag(roll,pos(24,60),pos(24,61));CHECK(w.clip().notes.back().pitch==62);
     key(w,Qt::Key_Z,Qt::ControlModifier);CHECK(w.song==pitchEdited);
     key(*roll,Qt::Key_S);CHECK(roll->tool==Roll::Glide);
-    drag(roll,pos(24,63),pos(26,63));
+    drag(roll,pos(24,63),pos(26,63),Qt::AltModifier);
     CHECK(w.clip().notes.back().slides.size()==1 && w.clip().notes.back().slides[0].pitch==62);
     CHECK(roll->cursor().shape()==Qt::ArrowCursor);
     key(*roll,Qt::Key_V);

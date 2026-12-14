@@ -15,7 +15,7 @@
 #include <vector>
 
 namespace ayaori {
-constexpr int Rate = 48000, LegacyMaxNotes=256, MaxNotes=4096, MaxSlides=64;
+constexpr int Rate = 48000, LegacyMaxNotes=256, MaxNotes=4096, MaxSlides=64, NoteGroups=16;
 #define AYAORI_HAS_NOTE_SLIDES 1
 #define AYAORI_HAS_SLIDE_EXPRESSION 1
 struct SlideCapabilities {
@@ -32,6 +32,8 @@ struct Note {
     int id, tick, length, pitch, velocity;
     std::vector<Slide> slides{};
     int fine = 0, pan = 0; // Initial cents and stereo balance. Volume starts at velocity.
+    int colorGroup=0; // 0..15, independent of MIDI channels
+    bool slideNote=false; // silent target; velocity becomes target level
     bool operator==(const Note&) const = default;
 };
 struct Clip {
@@ -165,12 +167,36 @@ template<class Visitor> void forEachClipNote(const Track& track,int slot,Visitor
                                               int from=0,int to=MaxSongTicks){
     forEachClipNote(track,slot,track.clips[slot],visit,from,to);
 }
+// Visitors must consume notes during the call. A projected clip is temporary;
+// no materialized note array is kept in Song, Plan or the audio callback.
+Clip soundingClip(const Track&,int slot,int prefix);
+const char* noteGroupError(const Song&) noexcept;
 template<class Visitor> void forEachPlacedNote(const Song& s,int track,Visitor&& visit,
                                                int from=0,int to=MaxSongTicks){
     const auto& row=s.tracks[track];
     const int earlier=row.start(1)<row.start(0);
-    forEachClipNote(row,earlier,visit,from,to);
-    forEachClipNote(row,1-earlier,visit,from,to);
+    auto play=[&](int slot){
+        const auto& p=row.placements[slot];
+        const auto& clip=row.clips[slot];
+        if(!p.valid(slot) || clip.notes.empty())return;
+        const int start=row.start(slot),first=row.visibleStart(slot),end=row.end(slot);
+        if(first>=end || from>=end || to<=first)return;
+        if(std::none_of(clip.notes.begin(),clip.notes.end(),[](const auto& n){return n.slideNote;})){
+            forEachClipNote(row,slot,clip,visit,from,to);
+            return;
+        }
+        const int prefix=(first-start)%p.source;
+        const int full=prefix?first+p.source-prefix:first;
+        if(prefix && from<full){
+            auto tail=soundingClip(row,slot,prefix);
+            forEachClipNote(row,slot,tail,visit,from,std::min(full,to));
+        }
+        if(full<end && full<to){
+            auto pass=soundingClip(row,slot,0);
+            forEachClipNote(row,slot,pass,visit,std::max(from,full),to);
+        }
+    };
+    play(earlier);play(1-earlier);
 }
 SlideCapabilities slideCapabilities(const Song&,int track) noexcept;
 bool supportsSlides(const Song&,int track) noexcept;

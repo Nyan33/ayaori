@@ -68,7 +68,11 @@ std::string encode(const Song& s) {
     const bool piano=widePiano(s);
     const bool native=std::any_of(s.tracks.begin(),s.tracks.end(),[](const auto& t){return bool(t.ay.binding);});
     const bool routing=s.rack.hasRouting();
-    const bool wide=routing || native || piano || routed || s.minimumTicks!=SongTicks || s.cycle.end>SongTicks ||
+    bool noteGroups=false;
+    for(const auto& track:s.tracks)for(const auto& clip:track.clips)
+        for(const auto& n:clip.notes)noteGroups|=n.colorGroup || n.slideNote;
+    const bool extensions=noteGroups;
+    const bool wide=extensions || routing || native || piano || routed || s.minimumTicks!=SongTicks || s.cycle.end>SongTicks ||
         s.cycle==Cycle{0,SongTicks} || s.endTick()>SongTicks ||
         s.meter.points.back().tick>=SongTicks ||
         std::any_of(s.tracks.begin(),s.tracks.end(),[](const auto& t){
@@ -90,7 +94,7 @@ std::string encode(const Song& s) {
     extended|=s.rack.hasKinu();
     const bool hybrid=s.rack.hasExtendedKinu() || std::any_of(s.automation.begin(),s.automation.end(),
         [](const auto& clip){return isMacro(clip.target.param);});
-    const int version = routing ? 16 : native ? 15 : piano ? 14 : routed ? (s.rack.hasVoiceKey()?13:12) : wide ? 11 : playlist ? 10 : external ? 9 : hybrid ? 8 : s.rack.hasKinu() ? 7 : devicesPresent ? (extended ? 5 : 6) : (extended ? 3 : 2);
+    const int version = extensions ? 17 : routing ? 16 : native ? 15 : piano ? 14 : routed ? (s.rack.hasVoiceKey()?13:12) : wide ? 11 : playlist ? 10 : external ? 9 : hybrid ? 8 : s.rack.hasKinu() ? 7 : devicesPresent ? (extended ? 5 : 6) : (extended ? 3 : 2);
     const int count=wireTracks(version);
     const auto tracks=std::span(s.tracks).first(count);
     auto first=s.meter.points.front();
@@ -239,6 +243,30 @@ std::string encode(const Song& s) {
         if(wide)o << ",\"minimumTicks\":" << s.minimumTicks;
         o << '}';
     }
+    if(extensions){
+        o << ",\"extensions\":{";
+        bool first=true;
+        auto section=[&](std::string_view name,auto write){
+            if(!first)o << ',';
+            first=false;
+            o << '"' << name << "\":";
+            write();
+        };
+        // The section order is part of the interchange contract. Never
+        // sort only by ID: a pasted voice may precede an older source note.
+        if(noteGroups)section("noteGroups",[&]{
+            o << "{\"version\":1,\"notes\":[";
+            bool comma=false;
+            for(const auto& track:s.tracks)for(const auto& clip:track.clips)
+                for(const auto& n:clip.notes)if(n.colorGroup || n.slideNote){
+                    if(comma)o << ',';
+                    comma=true;
+                    o << '[' << n.id << ',' << n.colorGroup << ',' << int(n.slideNote) << ']';
+                }
+            o << "]}";
+        });
+        o << '}';
+    }
     o << "}\n";
     return std::move(o).str();
 }
@@ -271,7 +299,7 @@ static Song parseSong(std::string_view in, int* schema, const fs::path* path) {
         return {};
     };
     Song s;
-    token("{\"schema\":"); int version=number(); check(version>=1 && version<=16);
+    token("{\"schema\":"); int version=number(); check(version>=1 && version<=17);
     check(version>=8 || bytes<=LegacyMax);
     check(version>=10 || bytes<=HybridMax);
     const int count=wireTracks(version);
@@ -385,7 +413,7 @@ static Song parseSong(std::string_view in, int* schema, const fs::path* path) {
         if(version>=9){
             token(",\"rackSchema\":");rackSchema=number();
             if(version==16)check(rackSchema==16);
-            else if(version>=14)check(rackSchema==6 || rackSchema==8 || rackSchema==12 || rackSchema==13);
+            else if(version>=14)check((version>=17 && rackSchema==16) || rackSchema==6 || rackSchema==8 || rackSchema==12 || rackSchema==13);
             else check(version>=12 ? rackSchema==version : rackSchema==6 || rackSchema==8);
         }
         token(",\"rack\":");
@@ -506,6 +534,46 @@ static Song parseSong(std::string_view in, int* schema, const fs::path* path) {
             if(version>=11){token(",\"minimumTicks\":");s.minimumTicks=number();}
             token("}");
         }
+    }
+    if(version>=17){
+        token(",\"extensions\":{");
+        bool seen=false;
+        auto section=[&](std::string_view prefix,auto read){
+            // Probe without consuming a separator or the next optional
+            // field. The closing brace rejects duplicates and unknown keys.
+            space();
+            auto saved=in;
+            if(seen){
+                if(!in.starts_with(','))return;
+                in.remove_prefix(1);space();
+            }
+            if(!in.starts_with(prefix)){in=saved;return;}
+            in.remove_prefix(prefix.size());
+            read();seen=true;
+        };
+        section("\"noteGroups\":",[&]{
+            token("{\"version\":");check(number()==1);
+            token(",\"notes\":[");
+            token("[");int id=number();
+            // The score is already bounded. Resolve each sparse row with
+            // one forward cursor, never an allocation indexed by file IDs.
+            bool done=false;
+            for(auto& track:s.tracks)for(auto& clip:track.clips){
+                if(done)break;
+                for(auto& n:clip.notes){
+                    if(n.id!=id)continue;
+                    token(",");const int group=number();
+                    token(",");const int targetNote=number();token("]");
+                    check(group<NoteGroups && targetNote<2 && (group || targetNote));
+                    n.colorGroup=group;n.slideNote=bool(targetNote);
+                    space();
+                    if(in.starts_with(']')){done=true;break;}
+                    token(",");token("[");id=number();
+                }
+            }
+            check(done);token("]");token("}");
+        });
+        check(seen);token("}");
     }
     token("}"); space(); check(in.empty() && s.valid());
     if(version==14)check(widePiano(s));

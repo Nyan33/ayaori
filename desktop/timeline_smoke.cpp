@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "window.hpp"
+#include "ay_runtime.hpp"
 #include "legacy_fixture.hpp"
 #include "smoke_input.hpp"
 #include "export.hpp"
@@ -210,6 +211,238 @@ bool viewChoice(Button* key,const char* name,bool enabled=true){
     // The offscreen plug-in does not reactivate the owner after QMenu.
     key->window()->activateWindow();key->parentWidget()->setFocus();workflow::pump();
     return reached;
+}
+int groupedEvents(){
+    auto s=Song::blank(120);CHECK(s.activate(2));
+    auto& t=s.tracks[2];
+    auto binding=std::make_shared<AyBinding>();
+    binding->firstKey=12;binding->lastKey=17;binding->glide=true;
+    binding->id="test.ayaori.groups";binding->binarySha=std::string(64,'a');binding->state={0};
+    t.ay.binding=binding;
+    auto& notes=t.clips[0].notes;
+    auto add=[&](int pitch,int group,bool target=false){
+        Note n{s.nextId++,target?PPQ:0,target?PPQ:measure,pitch,100};
+        n.colorGroup=group;n.slideNote=target;notes.push_back(n);
+    };
+    add(48,1);add(60,15);add(52,1,true);add(55,15,true);add(77,10,true);add(12,1);
+    CHECK(s.valid());
+    const auto seq=native::sequence(s,2,timeline(s,Rate));
+    CHECK(seq.size()==8 && seq.front().kind==AY_ON && seq.front().value==12);
+    int ons=0,offs=0,bends=0;
+    for(const auto& e:seq){
+        CHECK(e.lane==0);
+        if(e.kind==AY_ON)++ons;
+        else if(e.kind==AY_OFF)++offs;
+        else{
+            CHECK(e.kind==AY_GLIDE && e.frame==Rate/2 && e.duration==Rate/2);
+            const auto held=std::find_if(seq.begin(),seq.end(),[&](const auto& k){
+                return k.id==e.id && k.kind==AY_ON;
+            });
+            CHECK(held!=seq.end());
+            CHECK((held->value==48 && e.value==52) || (held->value==60 && e.value==55));
+            ++bends;
+        }
+    }
+    CHECK(ons==3 && offs==3 && bends==2);
+    s.minimumTicks=0;
+    for(int test=0;test<4;++test){
+        const bool legacy=test==3;
+        const bool noteOff=test==0;
+        const int copies=test==1?2:1;
+        notes.clear();
+        add(48,1);
+        notes.front().length=noteOff?2*PPQ:measure;
+        if(legacy)notes.front().slides.push_back({PPQ,2*PPQ,50});
+        else{add(50,1,true);notes.back().length=2*PPQ;}
+        const int source=test==1?2*PPQ:measure;
+        t.placements[0]={source,noteOff?measure:2*PPQ*copies,-1};
+        CHECK(s.valid());
+        const auto list=native::sequence(s,2,timeline(s,Rate));
+        CHECK(list.size()==size_t(copies*3));
+        for(int p=0;p<copies;++p){
+            const auto& on=list[p*3];const auto& bend=list[p*3+1];const auto& off=list[p*3+2];
+            CHECK(on.kind==AY_ON && bend.kind==AY_GLIDE && off.kind==AY_OFF);
+            CHECK(on.id==bend.id && bend.id==off.id);
+            CHECK(bend.frame-on.frame==Rate/2 && off.frame-bend.frame==Rate/2);
+            CHECK(bend.duration==uint32_t(legacy?Rate/2:Rate));
+            if(p)CHECK(list[p*3-1].id!=on.id && list[p*3-1].frame==on.frame);
+        }
+        if(test==0 || test==2){
+            // After the held voice ends the BPM jumps from 120 to 60.
+            // Check both the in-song map and a clipped song-end boundary.
+            CHECK(s.create(Tempo));
+            s.automation.back().keys={{0,120,true},{2*PPQ,60,true}};
+            if(test==0)s.automation.back().keys.push_back({measure,60,true});
+            CHECK(s.valid());
+            const auto mapped=native::sequence(s,2,timeline(s,Rate));
+            CHECK(mapped.size()==3 && mapped[1].duration==Rate*3/2);
+            s.automation.clear();
+        }
+    }
+    return 0;
+}
+bool colorChoice(Window& w,int group,bool apply=false,bool keyboard=false){
+    auto* b=w.colorKey;
+    bool reached=false;
+    QTimer::singleShot(0,b,[&]{
+        auto* menu=qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        if(!menu)return;
+        auto* choice=menu->findChild<QToolButton*>(QString("groupChoice%1").arg(group+1));
+        reached=choice && choice->isVisible() && choice->isEnabled();
+        if(reached){
+            if(keyboard){
+                choice->setFocus(Qt::TabFocusReason);
+                key(*choice,Qt::Key_Return,apply?Qt::ShiftModifier:Qt::NoModifier);
+            }else{
+                const auto p=choice->rect().center();
+                drag(choice,p,p,apply?Qt::ShiftModifier:Qt::NoModifier);
+            }
+        }
+        if(menu->isVisible())menu->close();
+    });
+    tap(b,b->rect().center());
+    w.activateWindow();w.roll->setFocus();workflow::pump();
+    return reached && w.roll->colorGroup==group;
+}
+int groupsWorkflow(Window& w,const QString& dir){
+    using workflow::pump;
+    auto fixture=Song::blank();
+    CHECK(fixture.activate(2));fixture.tracks[2].generator=2;
+    w.load(std::move(fixture));refocus(w);
+    w.select(2,0);refocus(w);key(w,Qt::Key_F7);
+    auto* r=w.roll;
+    CHECK(r->isVisible() && w.colorKey->isVisible() && !w.history.canUndo());
+    auto pt=[&](int step,int pitch){return r->noteRect({0,step*Step,Step,pitch,0}).center();};
+    auto draw=[&](int first,int end,int pitch){
+        auto start=pt(first,pitch);
+        drag(r,start,{r->xAt(end*Step),start.y()});
+    };
+    CHECK(colorChoice(w,1) && !w.history.canUndo());
+    key(*r,Qt::Key_B);draw(0,8,55);
+    CHECK(w.clip().notes.size()==1 && w.clip().notes[0].colorGroup==1);
+    const auto one=w.song;
+    CHECK(colorChoice(w,15,false,true) && w.song==one);
+    draw(0,8,67);
+    CHECK(w.clip().notes.size()==2 && w.clip().notes[1].colorGroup==15);
+    key(*r,Qt::Key_S);CHECK(r->tool==Roll::Glide);
+    draw(2,6,63);
+    CHECK(w.clip().notes.size()==3 && w.clip().notes[2].slideNote);
+    CHECK(colorChoice(w,1));
+    draw(2,6,59);
+    CHECK(w.clip().notes.size()==4 && w.clip().notes[3].slideNote);
+    CHECK(w.clip().notes[3].colorGroup==1 && w.clip().notes[2].colorGroup==15);
+    CHECK(r->hoverText(pt(3,59)).contains("Group 2"));
+    const auto two=w.song;
+    // A pure pitch target is enough to rule out MIDI Out, even without
+    // extra panning or cents. Do not lose the old notes or create an undo.
+    w.install({"midi-out","MIDI Out","Routing",{},{},Role::Instrument,Device::MidiOut,{}},2);
+    CHECK(w.song==two && w.status->text().contains("MIDI Out needs plain notes"));
+    auto plan=compile(two);
+    CHECK(plan.events.size()==4 && plan.tones.size()==2);
+    for(const auto& n:plan.tones){
+        CHECK(n.glide && n.glide->segments.size()==1);
+        CHECK(std::abs(n.glide->segments[0].ratioEnd-std::exp2((n.pitch==55?4.:-4.)/12.))<1e-8);
+    }
+    key(*r,Qt::Key_V);
+    tap(r,pt(3,59));CHECK(r->selected==w.clip().notes[3].id);
+    CHECK(colorChoice(w,5,true) && w.clip().notes[3].colorGroup==5);
+    key(*r,Qt::Key_Z,Qt::ControlModifier);CHECK(w.song==two);
+    // Touch and keyboard users get the same operation without Shift.
+    tap(r,pt(3,59));CHECK(colorChoice(w,6) && w.song==two);
+    bool applied=false;
+    QTimer::singleShot(0,w.colorKey,[&]{
+        auto* menu=qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        if(!menu)return;
+        auto* button=menu->findChild<QPushButton*>("applyNoteGroup");
+        applied=button && button->isVisible() && button->isEnabled();
+        if(applied)tap(button,button->rect().center());
+        if(menu->isVisible())menu->close();
+    });
+    tap(w.colorKey,w.colorKey->rect().center());
+    w.activateWindow();r->setFocus();pump();
+    CHECK(applied && w.clip().notes[3].colorGroup==6 && w.clip().notes[0].colorGroup==1);
+    key(*r,Qt::Key_Z,Qt::ControlModifier);CHECK(w.song==two);
+    // Standalone targets have their own properties and may fade to silence,
+    // without setting the next attack to velocity zero.
+    const auto attackVelocity=r->velocity;
+    bool changed=false;
+    QTimer::singleShot(0,&w,[&]{
+        auto* d=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if(!d)return;
+        auto* level=d->findChild<QSpinBox*>("noteVelocity");
+        auto* fine=d->findChild<QSpinBox*>("noteFine");
+        auto* pan=d->findChild<QSpinBox*>("notePan");
+        changed=level && fine && pan && level->minimum()==0 && level->accessibleName()=="Target level" &&
+                d->windowTitle().contains("Group 2");
+        if(changed){level->setValue(0);fine->setValue(-7);pan->setValue(88);d->accept();}
+        else d->reject();
+    });
+    sendMouse(r,pt(3,59),QEvent::MouseButtonDblClick);
+    w.activateWindow();r->setFocus();pump();
+    CHECK(changed && w.clip().notes[3].velocity==0 && w.clip().notes[3].fine==-7);
+    CHECK(w.clip().notes[3].pan==88 && r->velocity==attackVelocity);
+    CHECK(w.clip().notes[2]==two.tracks[2].clips[0].notes[2]);
+    CHECK(decode(encode(w.song))==w.song && compile(w.song).events.size()==4);
+    key(*r,Qt::Key_Z,Qt::ControlModifier);CHECK(w.song==two);
+    tap(r,pt(3,59));CHECK(!colorChoice(w,15,true));
+    CHECK(w.song==two); // overlapping targets cannot silently steal a voice
+    r->setFocus();key(*r,Qt::Key_A,Qt::ControlModifier);
+    key(*r,Qt::Key_D,Qt::ControlModifier);
+    CHECK(w.clip().notes.size()==8);
+    CHECK(compile(w.song).events.size()==8);
+    for(int i=0;i<4;++i){
+        auto a=w.clip().notes[i],b=w.clip().notes[i+4];
+        CHECK(b.tick-a.tick==8*Step && a.id!=b.id);
+        CHECK(a.colorGroup==b.colorGroup && a.slideNote==b.slideNote);
+    }
+    CHECK(w.grab().save(dir+"/Groups-double.png"));
+    auto copy=w.song;
+    key(*r,Qt::Key_Z,Qt::ControlModifier);CHECK(w.song==two);
+    key(*r,Qt::Key_Y,Qt::ControlModifier);CHECK(w.song==copy);
+    auto path=dir+"/Groups.ayaori";
+    CHECK(w.saveAs(path));w.newProject();w.openFile(path);refocus(w);CHECK(w.song==copy);
+    w.select(2,0);refocus(w);key(w,Qt::Key_F7);
+    CHECK(r->isVisible());
+    const auto normal=w.prefs;
+    auto touch=normal;touch.touch=true;
+    w.applyPreferences(touch);w.resize(820,512);pump();
+    auto* bar=w.tools->parentWidget();
+    for(auto* child:bar->findChildren<QWidget*>()){
+        if(!child->isVisible() || (!dynamic_cast<Button*>(child) && !qobject_cast<QComboBox*>(child)))continue;
+        const auto bounds=QRect(child->mapTo(bar,QPoint()),child->size());
+        CHECK(child->height()>=44 && bar->rect().contains(bounds) && bar->childAt(bounds.center())==child);
+        CHECK(child->parentWidget()->rect().contains(child->geometry()));
+    }
+    CHECK(w.colorKey->width()>=44 && w.slide->isVisible() && w.phraseTitle->width()>=84);
+    CHECK(w.grab().save(dir+"/Groups-touch.png"));
+    auto checkPicker=[&](bool touch){
+        bool seen=false;
+        QTimer::singleShot(0,w.colorKey,[&]{
+            auto* menu=qobject_cast<QMenu*>(QApplication::activePopupWidget());
+            if(!menu)return;
+            auto* apply=menu->findChild<QPushButton*>("applyNoteGroup");
+            auto hit=[&](QWidget* child){
+                if(!child || !child->isVisible())return false;
+                const auto bounds=QRect(child->mapTo(menu,QPoint()),child->size());
+                return menu->rect().contains(bounds) && menu->childAt(bounds.center())==child;
+            };
+            seen=hit(apply) && !apply->isEnabled() && apply->height()>=(touch?44:30)
+                && menu->grab().save(dir+(touch?"/Groups-picker.png":"/Groups-picker-desktop.png"));
+            for(int i=1;i<=16;++i){
+                auto* cell=menu->findChild<QToolButton*>(QString("groupChoice%1").arg(i));
+                seen=seen && hit(cell) && cell->width()==(touch?44:40) && cell->height()==(touch?44:36);
+            }
+            menu->close();
+        });
+        tap(w.colorKey,w.colorKey->rect().center());
+        return seen && w.song==copy;
+    };
+    CHECK(checkPicker(true));
+    CHECK(colorChoice(w,15) && w.song==copy);
+    w.applyPreferences(normal);w.resize(1440,900);pump();
+    CHECK(checkPicker(false));
+    w.newProject();refocus(w);
+    return 0;
 }
 int viewControls(Window& w,const QString& dir){
     using workflow::pump;
@@ -789,6 +1022,8 @@ int timelineSmoke(const QString& dir){
     w.resize(1440,900);w.show();refocus(w);
     CHECK(!selectionBoundary(w));
     CHECK(!viewControls(w,dir));
+    CHECK(!groupedEvents());
+    CHECK(!groupsWorkflow(w,dir));
     CHECK(!melodicMotif(w));
     CHECK(!motifSelection(w,dir));
     CHECK(!fineGridDrums(w));

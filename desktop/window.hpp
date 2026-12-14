@@ -280,6 +280,9 @@ struct Roll:TimelinePane {
         QRect area() const { return QRect(origin,last).normalized(); }
     };
     std::optional<Marquee> marquee;
+    int colorGroup=0;
+    void syncGroupKey();
+    void setColorGroup(int group,bool recolor);
     std::unordered_set<int> selectionIds;
     std::vector<Note> copied;
     bool chosen(int id) const {
@@ -435,6 +438,8 @@ struct Window final:QWidget {
     void buildMenus();
     void buildTransport(QBoxLayout*);
     void buildTools(QBoxLayout*);
+    Button* colorKey=nullptr;
+    void addGroupKey(QBoxLayout*);
     void syncRollTools();
     void changeView(View,int at=-1);
     void toggleBrowser();

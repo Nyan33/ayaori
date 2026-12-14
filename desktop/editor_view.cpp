@@ -154,7 +154,7 @@ void Roll::editLane(Note& n,QPoint pos,Qt::KeyboardModifiers mods){
     switch(lane){
     case NoteLane::Pan:n.pan=bipolar(100,drag->anchor.pan);break;
     case NoteLane::Fine:n.fine=bipolar(1200,drag->anchor.fine);break;
-    default:n.velocity=std::clamp(int(std::lround(above*127./span)),1,127);break;
+    default:n.velocity=std::clamp(int(std::lround(above*127./span)),n.slideNote?0:1,127);break;
     }
 }
 }

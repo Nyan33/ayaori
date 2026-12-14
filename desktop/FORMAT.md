@@ -18,6 +18,7 @@
 | 14 | Long or dense piano sources and an expanded MIDI register, using the existing rack schema. |
 | 15 | One or more external ABI 2 instruments, alongside the full piano range and existing rack. |
 | 16 | Routing graph, submix chains and independent Master pan; the ayplug array may be empty. |
+| 17 | Wide song layout plus nonempty, ordered extensions. Only nondefault note groups and standalone slides require this section. |
 
 A non-default routing graph, including a change to Master pan alone,
 selects rack schema 16. The first 16 chains still belong to track slots;
@@ -80,6 +81,39 @@ See [device state and limits](../src/devices/README.md#project-files-and-audio).
 The Studio manifest limit includes inline audio: 24 MiB for v3/v5/v7,
 72 MiB for v8/v9 and 384 MiB for v10–v15. Device-only manifests are capped at
 512 KiB, legacy v1/v2 at 256 KiB.
+
+## Colour groups and independent slides (v17)
+
+An optional extension requires the wide song layout, the playlist and the
+`ayplug` array (possibly empty). Keep `rackSchema` at the matching rack
+layout: 6, 8, 12, 13 or 16. Schema 16 still requires rack layout 16.
+Without extension data the writer chooses the same earlier schema and
+bytes as before. A song with only legacy attached slides remains legacy.
+
+Immediately after `playlist`, `extensions` is a nonempty object. Each
+known section appears at most once in the specified order. A reader must
+reject missing required values, unknown sections and unsupported section
+versions, not silently rewrite the file without them.
+
+The first section is `"noteGroups":{"version":1,"notes":[[id,group,target],…]}`.
+Only nondefault entries are included. Order them by track, then clip,
+then note position **in the file**, not ascending numeric ID or time.
+Each row must refer to one existing note exactly once. `group` is 0–15
+(shown as 1–16); `target` is 0 or 1. Reject empty sections, orphan or
+reordered rows and default rows `[id,0,0]`. Notes without a row are
+ordinary attacks in group 1. Colours are not MIDI channels.
+
+A target carries the stored note pitch, duration and, where supported,
+level, balance and fine pitch. Level uses the existing velocity field,
+0–127 only for level-capable silent targets. Attacks still require 1–127.
+Targets never own attached slides and do not count as attacks, keyswitches,
+or held voices. They cannot overlap targets of the same colour or an
+affected legacy attached slide. New note-ons precede a target at the
+same tick, note-offs precede both. The highest held voice in the colour
+sets the pitch interval for its chord, preserving note spacing. A target
+in a rest is silent. Durations stop at note-off, the end of the source
+or a placement boundary. All projections are transient; original notes,
+source order and IDs stay intact, with at most 64 bends per held voice.
 
 ## Downloaded instruments (v15)
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "window.hpp"
+#include "group_paint.hpp"
 #include "channels.hpp"
 #include <QMouseEvent>
 #include <QApplication>
@@ -61,15 +62,19 @@ QString Roll::hoverText(QPoint pos) const {
 #ifdef AYAORI_HAS_NOTE_SLIDES
     if(auto h=hitSlide(pos)){
         const auto& n=w.clip().notes[h->note];const auto& target=n.slides[h->index];
-        return QString("Slide to %1   ·   %2/16").arg(target.pitch<0?"Hold":pitchName(target.pitch)).arg(target.length/Step);
+        return QString("Slide to %1 · Group %2 · %3/16").arg(target.pitch<0?"Hold":pitchName(target.pitch)).arg(n.colorGroup+1).arg(target.length/Step);
     }
 #endif
     const int index=hit(pos,pos.y()>g.bottom());
     if(index<0)return {};
     const auto& n=w.clip().notes[index];
-    if(pos.y()>g.bottom())return laneTitle()+" · "+laneText(n)+
+    const auto name=(n.slideNote?"Slide to ":"")+pitchName(n.pitch)+QString(" · Group %1").arg(n.colorGroup+1);
+    const auto level=n.slideNote?"Target level":"Velocity";
+    if(pos.y()>g.bottom())return name+" · "+(lane==NoteLane::Velocity?QString(level):laneTitle())+" "+laneText(n)+
         (lane==NoteLane::Velocity?"":" · Shift-drag for single steps");
-    return QString("%1   ·   Length %2/16   ·   Velocity %3").arg(pitchName(n.pitch)).arg(n.length/Step).arg(n.velocity);
+    const auto amount=n.slideNote && !slideCapabilities(w.song,w.track).volume?
+        QString("Pitch only"):QString("%1 %2").arg(level).arg(n.velocity);
+    return name+QString(" · Length %1/16 · %2").arg(n.length/Step).arg(amount);
 }
 void Roll::drawEditHint(QPainter& painter) const {
     if(!drag||drag->action==Action::Erase)return;
@@ -84,8 +89,10 @@ void Roll::drawEditHint(QPainter& painter) const {
         }else
 #endif
         if(drag->action==Action::Velocity){
-            anchor.moveTop(laneY(n));hint=laneText(n);
+            anchor.moveTop(laneY(n));
+            hint=pitchName(n.pitch)+" · "+(n.slideNote && lane==NoteLane::Velocity?"Target level":laneTitle())+" "+laneText(n);
         }else hint=QString("%1  ·  %2/16").arg(pitchName(n.pitch)).arg(n.length/Step);
+        hint+=QString(" · Group %1").arg(n.colorGroup+1);
         const auto font=type(12,true);
         const int tooltipWidth=QFontMetrics(font).horizontalAdvance(hint)+14;
         const int x=std::clamp(anchor.left(),0,std::max(0,width()-tooltipWidth-1));
@@ -210,14 +217,10 @@ void Roll::paintEvent(QPaintEvent*){
     for(auto& n:display.notes){
         auto raw=noteRect(n);
         if(!raw.intersects(g))continue;
-        if(raw.width()<=3){p.fillRect(raw,highlighted(n)?amber:color);continue;}
         // Clip huge off-page coordinates before passing them to the rasterizer.
-        auto r=raw.intersected(g.adjusted(-8,0,8,0)).adjusted(1,1,-1,-1);
-        p.setPen(Qt::NoPen);p.setBrush(highlighted(n) && activeSlide<0?amber:color);
-        p.drawRoundedRect(r,2,2);
-        if(r.width()>26 && r.height()>=11)
-            text(p,r.adjusted(4,0,0,0),pitchName(n.pitch),seam,11,true);
-        if(r.width()>15)line(p,r.right()-3,r.y()+3,r.right()-3,r.bottom()-3,color.darker(220));
+        auto body=raw.intersected(g.adjusted(-8,0,8,0));
+        if(body.width()>3 && body.height()>3)body.adjust(1,1,-1,-1);
+        paintGroupNote(p,body,n.colorGroup,pitchName(n.pitch),n.slideNote,highlighted(n) && activeSlide<0);
     }
     #ifdef AYAORI_HAS_NOTE_SLIDES
     paintSlides(p,display);
@@ -239,8 +242,11 @@ void Roll::paintEvent(QPaintEvent*){
         if(n.tick<page.first || n.tick>=page.end())continue;
         int x=noteRect(n).x()+3;
         int y=laneY(n);
-        auto c=highlighted(n)?amber:color;
-        p.setPen(c);p.drawLine(x,y,x,lane==NoteLane::Velocity?height()-2:laneY(Note{}));p.setBrush(c);p.drawEllipse(QPoint(x,y),3,3);
+        if(n.slideNote && lane==NoteLane::Velocity && !slideCapabilities(w.song,w.track).volume)continue;
+        auto c=noteGroupColor(n.colorGroup);
+        p.setPen(c);p.drawLine(x,y,x,lane==NoteLane::Velocity?height()-2:laneY(Note{}));p.setBrush(c);
+        if(highlighted(n))p.setPen(ink);
+        p.drawEllipse(QPoint(x,y),3,3);
     }
     auto placement=w.song.tracks[w.track].placements[w.slot];
     int end=sourcePreview>0?sourcePreview:placement.source;
@@ -267,7 +273,7 @@ void Roll::paintEvent(QPaintEvent*){
 }
 void Roll::changeTool(Tool next){
     cancel();tool=next;
-    if(tool==Glide)w.status->setText("Drag across a held note’s time to slide    •    Double-click target    Properties    •    Right-click    Delete slide");
+    if(tool==Glide)w.status->setText("Draw silent targets for held notes in the same group. Alt-drag for one selected voice.");
     w.sync();setFocus();updatePointer(mapFromGlobal(QCursor::pos()),QApplication::keyboardModifiers());
 }
 void Roll::updateThumbnail() const{
@@ -301,7 +307,14 @@ int Roll::hit(QPoint p,bool velocities)const {
     double score=1e6;
     for(int i=int(notes.size())-1;i>=0;--i){
         auto r=noteRect(notes[i]);
-        if(!velocities){if(r.contains(p))return i;continue;}
+        if(!velocities){
+            if(r.contains(p)){
+                if(notes[i].colorGroup==colorGroup)return i;
+                if(best<0)best=i;
+            }
+            continue;
+        }
+        if(notes[i].slideNote && lane==NoteLane::Velocity && !slideCapabilities(w.song,w.track).volume)continue;
         int dx=std::abs(p.x()-r.x()-3);
         if(dx>(w.prefs.touch?14:9))continue;
         int y=laneY(notes[i]);
@@ -367,7 +380,7 @@ void Roll::removeSelected(){
     if(selected>=0)w.edit([&]{std::erase_if(w.clip().notes,[this](const auto& n){return chosen(n.id);});});
 }
 void Roll::copySelected(bool cut){
-    // Slides are part of the parent note, never independent Note Ons.
+    // Legacy attached slides copy with their owner; independent slide notes copy as silent rows.
     if(activeSlide>=0){w.status->setText("Select the held note to copy it with all its slides.");return;}
     const auto source=chosenNotes();
     if(source.empty())return;
@@ -430,7 +443,7 @@ void Roll::changeSelected(int deltaTick,int deltaPitch){
         if(deltaPitch){
             auto& base=bases[w.track];
             base=std::clamp(base,next.pitch-rows+1,next.pitch);
-            w.preview(next.pitch,next.velocity);
+            if(!next.slideNote)w.preview(next.pitch,next.velocity);
         }
         return;
     }
@@ -591,7 +604,7 @@ void Roll::mouseMoveEvent(QMouseEvent* e){
             notes[member.to].tick=base.tick+dx;
             notes[member.to].pitch=base.pitch+dy;
         }
-        if(n.pitch!=newPitch){n.pitch=newPitch;w.preview(n.pitch,n.velocity);}
+        if(n.pitch!=newPitch){n.pitch=newPitch;if(!n.slideNote)w.preview(n.pitch,n.velocity);}
         break;
     }
     case Action::Trim:{
@@ -603,7 +616,7 @@ void Roll::mouseMoveEvent(QMouseEvent* e){
     }
     case Action::Draw:{
         const int pitch=scale().nearest(pitchAt(pos));
-        if(pitch!=n.pitch){n.pitch=pitch;w.preview(n.pitch,n.velocity);}
+        if(pitch!=n.pitch){n.pitch=pitch;if(!n.slideNote)w.preview(n.pitch,n.velocity);}
         if(std::abs(pos.x()-d.press.x())>4 || d.pageOnPress!=page.first){
             int end=unit*int(std::lround((page.first+(pos.x()-g.x())*double(spanTicks())/g.width())/unit));
             n.length=std::clamp(end-n.tick,Step,std::max(Step,(page.end()+Step-1)/Step*Step-n.tick));
@@ -658,7 +671,8 @@ void Roll::mousePressEvent(QMouseEvent* e){
         return;
     }
 #ifdef AYAORI_HAS_NOTE_SLIDES
-    if(!velocities && canGlide() && startSlide(pos,e->button()==Qt::RightButton||tool==Erase)){
+    if(!velocities && canGlide() && (hitSlide(pos) || (tool==Glide && e->modifiers().testFlag(Qt::AltModifier))) &&
+       startSlide(pos,e->button()==Qt::RightButton||tool==Erase)){
         updatePointer(pos,e->modifiers());return;
     }
 #endif
@@ -666,6 +680,11 @@ void Roll::mousePressEvent(QMouseEvent* e){
     bool remove=e->button()==Qt::RightButton || tool==Erase;
     int i=hit(pos,velocities);
     auto& clip=w.clip();auto& notes=clip.notes;
+    // A target may share a pitch with its sounding voice, for instance
+    // when it is only changing the level or stereo position.
+    if(i>=0 && !velocities && !remove && tool==Glide && canGlide() &&
+       (!notes[i].slideNote || notes[i].colorGroup!=colorGroup) &&
+       !(e->modifiers()&(Qt::ControlModifier|Qt::ShiftModifier|Qt::AltModifier)))i=-1;
     Note n{};
     Action action;
     if(i>=0){
@@ -681,13 +700,15 @@ void Roll::mousePressEvent(QMouseEvent* e){
               (tool==Draw && e->modifiers().testFlag(Qt::ControlModifier)))){
         marquee=Marquee{pos,pos,e->modifiers().testFlag(Qt::ShiftModifier)};
         update();return;
-    }else if(!velocities && !remove && tool==Draw){
+    }else if(!velocities && !remove && (tool==Draw || (tool==Glide && canGlide()))){
         const int tick=cellAt(pos.x())/step*step*Step;
-        const int remembered=lengths[w.track][w.slot];
+        const int remembered=tool==Glide?0:lengths[w.track][w.slot];
         // A drum hit starts at one grid cell. Keep a deliberate trim or
         // picked length, but an untouched default follows a grid change.
         const int fallback=drumMap(w.song,w.track)?step*Step:4*Step;
         n={w.song.nextId,tick,std::min(remembered?remembered:fallback,(page.end()+Step-1)/Step*Step-tick),scale().nearest(pitch),velocity};
+        n.colorGroup=colorGroup;n.slideNote=tool==Glide;
+        if(n.slideNote && scale().command(n.pitch)){w.status->setText("A slide cannot point to an articulation key.");return;}
         action=Action::Draw;
     }else{selectNotes({});return;}
     if(action==Action::Copy || action==Action::Draw){
@@ -716,7 +737,7 @@ void Roll::mousePressEvent(QMouseEvent* e){
         }
     }else if(action!=Action::Copy)selectionIds.clear();
     selected=n.id;
-    if(action!=Action::Erase&&action!=Action::Velocity)w.preview(n.pitch,n.velocity);
+    if(!n.slideNote && action!=Action::Erase && action!=Action::Velocity)w.preview(n.pitch,n.velocity);
     mouseMoveEvent(e);
 }
 void Roll::mouseReleaseEvent(QMouseEvent* e){
@@ -758,8 +779,10 @@ void Roll::mouseReleaseEvent(QMouseEvent* e){
         if(copy && n.tick==d.anchor.tick && n.pitch==d.anchor.pitch){selected=d.copyOrigin;w.sync();updatePointer(e->position().toPoint(),e->modifiers());return;}
         if(copy || d.action==Action::Draw || d.anchor.tick!=n.tick || n.length>d.anchor.length)
             required=n.tick+n.length;
-        newVelocity=n.velocity;
-        if(d.action!=Action::Velocity && d.action!=Action::Slide)newLength=n.length;
+        if(!n.slideNote){
+            newVelocity=n.velocity;
+            if(d.action!=Action::Velocity && d.action!=Action::Slide)newLength=n.length;
+        }
         break;
     }
     // A group transpose must never turn a musical note into a silent
@@ -783,10 +806,11 @@ void Roll::mouseReleaseEvent(QMouseEvent* e){
     if(copy)for(size_t i=d.original.notes.size();i<d.draft.notes.size();++i){
         const auto& n=d.draft.notes[i];
         if(std::any_of(d.original.notes.begin(),d.original.notes.end(),[&](const auto& other){
-            return other.pitch==n.pitch && other.tick<n.tick+n.length && n.tick<other.tick+other.length;
+            return other.colorGroup==n.colorGroup && other.slideNote==n.slideNote &&
+                   other.pitch==n.pitch && other.tick<n.tick+n.length && n.tick<other.tick+other.length;
         })){
             selected=d.copyOrigin;w.sync();
-            w.status->setText("A note of the same pitch occupies the destination. Move it first.");
+            w.status->setText("This group already has a note of that pitch here.");
             updatePointer(e->position().toPoint(),e->modifiers());return;
         }
     }

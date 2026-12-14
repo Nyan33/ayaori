@@ -213,7 +213,7 @@ int aySmoke(const QStringList& args)try{
     });
     r.bases[0]=35;r.selected=w.clip().notes.front().id;r.changeTool(Roll::Glide);w.sync();pump();
     verify(r.canGlide());
-    drag(&r,cell(PPQ,42),cell(2*PPQ-Step,42));
+    drag(&r,cell(PPQ,42),cell(2*PPQ-Step,42),Qt::AltModifier);
     verify(w.clip().notes.front().slides.size()==1 && w.clip().notes.front().slides[0].pitch==42);
     r.changeTool(Roll::Draw);ready(w);
     verify(w.grab().save(out.filePath("slide.png")));
