@@ -202,6 +202,32 @@ int trimmedRepeat(Window& w,const QString& dir){
     drag(a,edge(),at(ClipTicks));
     CHECK(w.clip()==withHidden && p.source==ClipTicks);
     drag(a,edge(),at(measure));
+    auto moveTo=[&](int tick,Qt::KeyboardModifiers modifiers){
+        const auto pos=at(tick);
+        QMouseEvent motion(QEvent::MouseMove,pos,a->mapToGlobal(pos),
+                           Qt::NoButton,Qt::LeftButton,modifiers);
+        QApplication::sendEvent(a,&motion);
+    };
+    // A changed modifier may arrive in the last move OR on release only.
+    for(bool lastMove:{true,false}){
+        sendMouse(a,edge(),QEvent::MouseButtonPress);
+        moveTo(ClipTicks,Qt::ShiftModifier);
+        CHECK(a->block && a->block->draft.source==measure && p==cut);
+        moveTo(measure,Qt::ShiftModifier);
+        CHECK(a->block && a->block->draft==cut && p==cut);
+        moveTo(ClipTicks,Qt::ShiftModifier);
+        CHECK(a->block && a->block->draft.source==measure && p==cut);
+        if(lastMove){
+            moveTo(ClipTicks,Qt::NoModifier);
+            CHECK(a->block && a->block->draft.source==ClipTicks && p==cut);
+        }
+        sendMouse(a,at(ClipTicks),QEvent::MouseButtonRelease);
+        CHECK(!a->block && p.source==ClipTicks && p.length==ClipTicks && w.clip()==withHidden);
+        int hidden=0;
+        forEachPlacedNote(w.song,0,[&](const Note& n,int,int){if(n.id==withHidden.notes.back().id)++hidden;});
+        CHECK(hidden==1);
+        w.undo();CHECK(p==cut && w.clip()==withHidden);
+    }
     drag(a,edge(),at(ClipTicks),Qt::ShiftModifier);
     CHECK(w.clip()==withHidden && p.source==measure);
     sendMouse(a,at(PPQ),QEvent::MouseButtonDblClick);workflow::pump();

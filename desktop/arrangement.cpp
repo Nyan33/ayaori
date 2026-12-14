@@ -715,6 +715,8 @@ void Arrangement::updateDraft(QPoint pos,Qt::KeyboardModifiers mods){
     if(block){
         auto& d=*block;
         if(!d.moved && tick==d.anchor && std::abs(pos.x()-press.x())<QApplication::startDragDistance())return;
+        // Rebuild *all* fields (including source) on every move and
+        // release. Backtracking or lifting Shift must undo a preview loop.
         d.draft=d.original;
         const int start=d.original.start(d.slot);
         if(d.resize){
