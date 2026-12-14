@@ -7,8 +7,88 @@
 #include <iostream>
 
 using namespace ayaori;
+namespace {
+void metronomeTest(){
+    auto song=Song::blank(100);
+    constexpr int end=8*PPQ;
+    song.minimumTicks=end;
+    CHECK(song.meter.set({9*Step,3,8}));
+    CHECK(song.meter.set({23*Step,2,16}));
+    song.automation.push_back({song.nextId++,Tempo,{{0,100,false},{4*PPQ,180,false},{end,84,false}},0,end});
+    CHECK(song.valid());
+    const auto clock=timeline(song,Rate);
+    auto owner=std::make_unique<ui::Sound>(true);
+    auto& output=*owner;
+    output.publish(compile(song),song.meter);
+    output.monitor.focus=devices::Master;
+    output.loop(false);
+    CHECK(!output.metronome() && output.start());
+    std::array<float,1024> scratch{};
+    const auto read=[&](float* ptr,int count){
+        watching=true;output.pull(ptr,count);watching=false;
+        CHECK(!allocations && !frees);
+    };
+    const auto silence=[](const float* a,int samples){
+        return std::all_of(a,a+samples,[](float n){return n==0;});
+    };
+    read(scratch.data(),512);CHECK(silence(scratch.data(),1024));
+    output.seek(0);
+    output.metronome(true);
+    // Compare the entire variable-tempo song against independently
+    // enumerated beat offsets. The 3/8 change intentionally cuts a bar.
+    const std::array beats{0,4,8,9,11,13,15,17,19,21,23,24,25,26,27,28,29,30,31};
+    const std::array barHeads{0,9,15,21,23,25,27,29,31};
+    std::vector<float> check(clock.frame(end)*2);
+    int packets=0;
+    for(int at=0,iteration=0;at<clock.frame(end);iteration++){
+        constexpr int pattern[]={1,197,512,379,11,251};
+        const int n=std::min(pattern[iteration%6],clock.frame(end)-at);
+        if(iteration==360)output.publish(compile(song)); // fader preview retains meter
+        read(check.data()+at*2,n);
+        output.monitor.drain([&](const ui::Monitor::Packet& packet){
+            CHECK(packet.bus==devices::Master && silence(packet.samples,packet.frames*2));++packets;
+        });
+        at+=n;
+        CHECK(output.position()==at);
+        output.collect();
+    }
+    CHECK(!output.playing() && packets>500);
+    CHECK(output.monitor.peak[devices::Master*2].load()==0);
+    std::vector<float> expected(check.size());
+    const auto shape=[&](int tick){
+        auto it=check.begin()+2*clock.frame(tick);
+        return std::vector<float>(it,it+2*Rate/50);
+    };
+    const auto accent=shape(0),normal=shape(PPQ);
+    CHECK(accent[0]!=0 && normal[0]!=0 && accent!=normal);
+    CHECK(*std::max_element(accent.begin(),accent.end())>*std::max_element(normal.begin(),normal.end()));
+    for(auto at:beats){
+        const auto& click=std::find(barHeads.begin(),barHeads.end(),at)!=barHeads.end()?accent:normal;
+        std::copy(click.begin(),click.end(),expected.begin()+2*clock.frame(at*Step));
+    }
+    CHECK(expected==check);
+    for(size_t i=0;i<check.size();i+=2)CHECK(check[i]==check[i+1]);
+    // Start just before the loop wraps in the middle of a device buffer.
+    song.cycle={9*Step,23*Step};
+    output.publish(compile(song),song.meter);
+    output.loop(true);output.seek(clock.frame(23*Step)-73);CHECK(output.start());
+    read(scratch.data(),512);CHECK(silence(scratch.data(),146));
+    CHECK(std::equal(scratch.begin()+146,scratch.end(),accent.begin()));
+    CHECK(output.position()==clock.frame(9*Step)+439);
+    output.pause();read(scratch.data(),127);CHECK(silence(scratch.data(),254));
+    CHECK(output.start());read(scratch.data(),127);
+    CHECK(std::equal(scratch.begin(),scratch.begin()+254,accent.begin()+878));
+    output.seek(clock.frame(11*Step));read(scratch.data(),100);
+    CHECK(std::equal(scratch.begin(),scratch.begin()+200,normal.begin()));
+    output.metronome(false);read(scratch.data(),200);CHECK(silence(scratch.data(),400));
+    output.stop();output.metronome(true);read(scratch.data(),512);CHECK(silence(scratch.data(),1024));
+    std::cout<<"Monitor click: 19 beats at exact frames, 4/4 to 3/8 to 2/16, tempo ramps, "
+                "no Master leakage, variable buffers, loop, pause, stop and seek\n";
+}
+}
 int main(int argc,char** argv) {
     QCoreApplication app(argc,argv);
+    metronomeTest();
     ui::AudioLoad measured;
     CHECK(!measured.read(0).active);
     measured.submit(1000,5'001'000,480,48000);

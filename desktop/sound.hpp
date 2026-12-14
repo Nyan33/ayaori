@@ -3,6 +3,7 @@
 #include "engine.hpp"
 #include "samples.hpp"
 #include "monitor.hpp"
+#include "metronome.hpp"
 #include "audio_load.hpp"
 #include "live_monitor.hpp"
 #include "src/devices/meter_queue.hpp"
@@ -44,12 +45,19 @@ class Sound final : public QIODevice {
         ayaori::Plan plan;
         ayaori::devices::Player player;
         std::unique_ptr<ayaori::devices::Player> monitorGraph;
-        explicit Live(ayaori::Plan p):plan(std::move(p)),player(plan){
+        ayaori::Meter meter;
+        Live(ayaori::Plan p,const ayaori::Meter& signatures)
+            :plan(std::move(p)),player(plan),meter(signatures){
             if(plan.rack.hasRouting() && std::any_of(plan.usesVst.begin(),plan.usesVst.end(),[](bool v){return v;}))
                 monitorGraph=std::make_unique<ayaori::devices::Player>(plan,true);
         }
     };
     Mailbox<Live> plans;
+    // The edit thread also publishes temporary fader / FX plans. Retain
+    // their project's signatures; the audio thread uses the snapshot only.
+    ayaori::Meter projectMeter;
+    Metronome click;
+    std::atomic<bool> clickOn{};
     // Do not grow the audio thread stack with every newly supported bus.
     using Stems=std::array<std::array<float,Monitor::Block*2>,ayaori::devices::BusCount>;
     std::unique_ptr<Stems> stems=std::make_unique<Stems>();
@@ -86,7 +94,13 @@ public:
     ~Sound() override;
     bool isSequential() const override{return true;}
     qint64 bytesAvailable() const override{return 8192+QIODevice::bytesAvailable();}
-    void publish(ayaori::Plan plan){plans.publish(Live(std::move(plan)));}
+    void publish(ayaori::Plan plan){plans.publish(Live(std::move(plan),projectMeter));}
+    void publish(ayaori::Plan plan,const ayaori::Meter& signatures){
+        projectMeter=signatures;
+        publish(std::move(plan));
+    }
+    void metronome(bool on){clickOn.store(on);}
+    bool metronome()const{return clickOn.load();}
     void collect(){plans.collect();previews.collect();hits.collect();}
     ayaori::devices::Meters meters(){return levels->meters();}
     void seek(int frame){seekTo.store(frame);}

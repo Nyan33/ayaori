@@ -9,6 +9,14 @@ int main(){
     for(int width:{143,350,574,1027,2160,8192}){
         ui::TimelineView v(bound);
         CHECK(!v.first && v.end()==SongTicks);
+        CHECK(!v.followStart(-1,500) && !v.followStart(4*PPQ,0));
+        CHECK(v.followStart(v.length*2/5+1,0)==1);
+        v.position(16*PPQ);
+        CHECK(v.followStart(-1,10)==16*PPQ);
+        CHECK(v.followStart(17*PPQ,16*PPQ)==16*PPQ);
+        CHECK(v.followStart(17*PPQ,18*PPQ)==17*PPQ-v.length*2/5);
+        CHECK(v.followStart(0,16*PPQ)==0);
+        CHECK(v.followStart(bound,16*PPQ)==bound-v.length);
         for(int bar:{1,8,9,32,129,513,2048}){
             v.reset();
             v.position((bar-1)*4*PPQ);

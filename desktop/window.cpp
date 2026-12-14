@@ -348,6 +348,10 @@ void Window::buildMenus() {
 }
 void Window::buildTransport(QBoxLayout* box){
     transport=row(bar(box,50),5);
+    const auto gap=[this](QHBoxLayout* row,int i){
+        railGaps[i]=new QSpacerItem(0,0,QSizePolicy::Fixed,QSizePolicy::Minimum);
+        row->addSpacerItem(railGaps[i]);
+    };
     // Keep transport centred independently of menu width. At smaller sizes
     // collapse the menu into one key before hiding any editing action.
     auto left=new QWidget; auto libraryRow=row(left);
@@ -369,7 +373,13 @@ void Window::buildTransport(QBoxLayout* box){
     loop=button(player->keys,G::Loop,"Loop selection • Drag the ruler to set the range",[this]{sound.loop(loop->isChecked());},40,true);
     loop->setObjectName("loop");
     loop->setCheckable(true);loop->setChecked(true);halt->setObjectName("stop");home->setObjectName("start");
-    transport->addSpacing(12);
+    metronome=button(player->keys,G::Metronome,"Metronome · monitor only",
+        [this]{sound.metronome(metronome->isChecked());},40,true);
+    metronome->setObjectName("metronome");metronome->setCheckable(true);
+    followPlayhead=button(player->keys,G::Follow,"Follow playhead",
+        [this]{refresh();},40,true);
+    followPlayhead->setObjectName("followPlayhead");followPlayhead->setCheckable(true);
+    gap(transport,0);
     auto display=new QWidget;display->setObjectName("timeDisplay");
     display->setStyleSheet("#timeDisplay{background:palette(base); border-radius:4px; border:1px solid #111419;}");
     display->setFixedHeight(34);auto d=row(display,0,12);d->setContentsMargins(12,0,12,0);
@@ -377,7 +387,7 @@ void Window::buildTransport(QBoxLayout* box){
     time->setMinimumWidth(time->fontMetrics().horizontalAdvance("32769.32.16")+2);
     elapsed=label(d,"00:00.000",dim,13,false,true);elapsed->setMinimumWidth(elapsed->fontMetrics().horizontalAdvance("136:32.000")+2);
     transport->addWidget(display);
-    transport->addSpacing(10);
+    gap(transport,1);
     tempo=new TempoBox;tempo->setRange(60,200);tempo->setSuffix(" BPM");
     tempo->setFont(type(14,true,true));tempo->setFixedWidth(93);
     tempo->setButtonSymbols(QAbstractSpinBox::NoButtons);tempo->setAlignment(Qt::AlignCenter);
@@ -390,9 +400,9 @@ void Window::buildTransport(QBoxLayout* box){
     automationMenu(tempo,Tempo);
     auto right=new QWidget;auto editors=row(right);
     transport->addWidget(right,1);
-    editors->addSpacing(12);editors->addStretch();
+    gap(editors,2);editors->addStretch();
     audioMeter=new LoadMeter;
-    editors->addWidget(audioMeter);editors->addSpacing(14);
+    editors->addWidget(audioMeter);gap(editors,3);
     auto meterTimer=new QTimer(audioMeter);
     connect(meterTimer,&QTimer::timeout,audioMeter,[this]{audioMeter->display(sound.audioLoad());});
     meterTimer->start(125);
@@ -466,8 +476,37 @@ void Window::applyDensity(){
 void Window::resizeEvent(QResizeEvent*) {arrangeTransport();if(status && status->isVisible())status->place();}
 void Window::arrangeTransport(){
     const int menuWidth=menus->sizeHint().width();
-    const int rightWidth=4*browseButton->width()+30+audioMeter->width();
-    const int middleWidth=3*browseButton->width()+play->width()+tempo->width()+26+24+time->sizeHint().expandedTo(time->minimumSize()).width()+10;
+    // Give up blank gutters, never target width, the DSP readout, or a
+    // transport action. Both 44px key banks stay inside the 820px window.
+    const bool tight=width()<900;
+    tempo->setFixedWidth(tight?80:93);
+    const auto gaps=tight?std::array{3,3,12,4}:std::array{12,10,12,14};
+    for(size_t i=0;i<gaps.size();++i)
+        railGaps[i]->changeSize(gaps[i],0,QSizePolicy::Fixed,QSizePolicy::Minimum);
+    auto* display=time->parentWidget();
+    const int margin=tight?4:12;
+    display->layout()->setContentsMargins(margin,0,margin,0);
+    const int rightWidth=4*browseButton->width()+4+gaps[2]+gaps[3]+audioMeter->width();
+    const int fixed=5*browseButton->width()+play->width()+tempo->width()+gaps[0]+gaps[1]+4+
+        2*margin+10;
+    // Unusually wide fallback fonts must not displace a key at the
+    // minimum window size. Measure the longest counter, not the current
+    // frame, so the bank never shifts during playback.
+    const auto fit=[&](QWidget* field,int preferred,int available,const QString& text){
+        QFont face=type(preferred,true,true);
+        while(face.pixelSize()>10 && QFontMetrics(face).horizontalAdvance(text)>available)
+            face.setPixelSize(face.pixelSize()-1);
+        // Some bitmap fallbacks only provide one strike. In that case
+        // ask for tighter tracking instead of stealing the next control.
+        const int overflow=QFontMetrics(face).horizontalAdvance(text)-available;
+        if(overflow>0)
+            face.setLetterSpacing(QFont::AbsoluteSpacing,-(overflow+1.)/(text.size()-1));
+        if(field->font()!=face)field->setFont(face);
+    };
+    fit(tempo,14,tempo->width()-16,"200 BPM");
+    fit(time,17,width()-fixed-rightWidth-touchMenu->width()-6,"32769.32.16");
+    time->setMinimumWidth(time->fontMetrics().horizontalAdvance("32769.32.16")+2);
+    const int middleWidth=fixed+time->sizeHint().expandedTo(time->minimumSize()).width();
     // Equal stretch on both flanks centres the transport. Count both at
     // the larger width; otherwise Project can clip while the right fits.
     const int minimum=2*std::max(menuWidth,rightWidth)+middleWidth+24;
@@ -475,20 +514,25 @@ void Window::arrangeTransport(){
     touchMenu->setVisible(folded);menus->setVisible(!folded);
     compact=folded || width()<minimum+std::max(elapsed->sizeHint().width(),elapsed->minimumWidth())+16;
     elapsed->setVisible(!compact);
-    // When the menu is folded, let the banks on the right reserve their
-    // actual hit area even before the next nested layout request arrives.
-    auto* right=transport->itemAt(transport->count()-1)->widget();
+    auto* right=audioMeter->parentWidget();
     right->setMinimumWidth(rightWidth);
-    auto* display=time->parentWidget();
-    display->layout()->invalidate();display->layout()->activate();
-    display->updateGeometry();
-    transport->activate();
+    // Keep the first frame clickable when density and size change together.
+    for(auto* control:{play,browseButton})
+        control->parentWidget()->setFixedHeight(control->height());
+    for(auto* cell:{play->parentWidget(),browseButton->parentWidget(),display,menus->parentWidget(),right}){
+        cell->layout()->invalidate();cell->layout()->activate();
+        cell->updateGeometry();
+    }
+    transport->invalidate();transport->activate();
 }
 void Window::toggleBrowser(){
     auto& show=browserOpen[int(mode)];show=!show;
     browser->setVisible(show);browseButton->setChecked(show);
 }
 bool Window::eventFilter(QObject* object,QEvent* event){
+    // A native surface can be shown again without a resize after Qt
+    // restores inherited style fonts. Re-measure the two readouts then.
+    if(object==this && event->type()==QEvent::Show)arrangeTransport();
     // Handle canvas Tab before QWidget turns it into focus navigation.
     // Never steal Tab from a control, popup, modal, or a child plug-in.
     if(event->type()==QEvent::FocusIn){
@@ -672,7 +716,11 @@ void Window::sync(){
     if(auto* field=tempo->findChild<QLineEdit*>())
         field->setCursor(tempo->isReadOnly()?Qt::ArrowCursor:Qt::IBeamCursor);
     tempo->setValue(song.value(Tempo,tick()));
-    tempo->setStyleSheet(song.find(Tempo)?"color:palette(highlight)":"");
+    const QString tempoStyle=song.find(Tempo)?"color:palette(highlight)":"";
+    if(tempo->styleSheet()!=tempoStyle){
+        tempo->setStyleSheet(tempoStyle);
+        arrangeTransport();
+    }
     roll->syncTimeline();
     roll->syncView();
     syncRollTools();
@@ -711,7 +759,7 @@ void Window::rebuildLive(bool keepTime){
     // Keep an edit cursor in future empty space without extending the song.
     if(t>plan.clock.endTick && !sound.playing())clock=timeline(song,Rate,t);
     else clock=plan.clock;
-    sound.publish(std::move(plan));
+    sound.publish(std::move(plan),song.meter);
     if(!keepTime || retimed || t>clock.endTick)sound.seek(clock.frame(t));
     sync();
 }

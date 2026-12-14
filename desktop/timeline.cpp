@@ -149,11 +149,11 @@ void Arrangement::ensureTime(int tick){
     pan(tick/page.length*page.length);
 }
 void Arrangement::follow(int t){
-    // If the user is browsing elsewhere, leave that view alone. Only follow
-    // a playhead crossing the viewport we were actually watching.
-    if(w.sound.playing() && !hand && !range && !curve && !block && !horizontal->isSliderDown() &&
-       lastPlaying>=page.first && lastPlaying<page.end() && (t<page.first || t>=page.end()))
-        ensureTime(t);
+    if(w.followPlayhead->isChecked() && w.sound.playing() && !hand && !range && !curve && !block &&
+       !horizontal->isSliderDown()){
+        const int next=page.followStart(t,lastPlaying);
+        if(next!=page.first)pan(next);
+    }
     lastPlaying=t;
 }
 void Arrangement::fitSong(){

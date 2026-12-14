@@ -338,7 +338,7 @@ int chromeSmoke(const QString& dir){
     CHECK(w.browseButton->parentWidget()->objectName()=="editorBank");
     for(auto* group:{w.play->parentWidget(),w.browseButton->parentWidget()}){
         auto keys=group->findChildren<QToolButton*>(QString(),Qt::FindDirectChildrenOnly);
-        CHECK(keys.size()==4);
+        CHECK(keys.size()==(group==w.play->parentWidget()?6:4));
         std::sort(keys.begin(),keys.end(),[](auto* a,auto* b){return a->x()<b->x();});
         for(int i=1;i<keys.size();++i)
             CHECK(keys[i-1]->geometry().right()+1==keys[i]->x());

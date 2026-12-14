@@ -105,8 +105,11 @@ void Roll::revealNotes(int local){
 }
 void Roll::followTime(){
     const int at=localTime();
-    if(w.sound.playing() && !gesture() && !horizontal->isSliderDown() &&
-       lastPlaying>=page.first && lastPlaying<page.end())revealTime(at);
+    if(w.followPlayhead->isChecked() && w.sound.playing() && !gesture() &&
+       !horizontal->isSliderDown()){
+        const int next=page.followStart(at,lastPlaying);
+        if(next!=page.first)pan(next);
+    }
     lastPlaying=at;
 }
 void Roll::fitSource(){

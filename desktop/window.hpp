@@ -367,7 +367,8 @@ struct Window final:QWidget {
     QMenu *fileMenu,*editMenu,*addMenu,*optionsMenu,*projectMenu,*viewMenu;
     LoadMeter* audioMeter;
     QHBoxLayout *transport,*tools;
-    Button *play,*loop,*selectTool,*pencil,*rubber,*ghost,*scaleSnap;
+    std::array<QSpacerItem*,4> railGaps{};
+    Button *play,*loop,*metronome,*followPlayhead,*selectTool,*pencil,*rubber,*ghost,*scaleSnap;
     Button* views[4]{};
 #ifdef AYAORI_HAS_NOTE_SLIDES
     Button* slide;

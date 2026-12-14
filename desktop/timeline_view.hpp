@@ -42,6 +42,14 @@ struct TimelineView {
         const double ratio=std::clamp(x/double(std::max(1,span)),0.,1.);
         return std::clamp(int(std::lround((first+ratio*length)/unit))*unit,0,limit);
     }
+    // Leave three fifths ahead. Move by the exact delta in song ticks,
+    // never round to a grid cell or hop to a new page. A loop restart can
+    // return us to the left even when the previous cursor was still visible.
+    int followStart(int tick,int previous) const noexcept {
+        if(tick<0)return first;
+        const int next=std::clamp(tick-length*2/5,0,limit-length);
+        return (tick<first || tick<previous)?next:std::max(first,next);
+    }
     void position(int start) noexcept {
         first=std::clamp(start,0,limit-length);
     }

@@ -137,6 +137,10 @@ add_test(NAME desktop_kinu_viewport COMMAND AyaoriStudio --smoke-kinu "${CMAKE_C
 set_tests_properties(desktop_kinu_viewport PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;AYAORI_SMOKE_VIEWPORT=1" TIMEOUT 90)
 add_test(NAME desktop_library COMMAND AyaoriStudio --smoke-library "${CMAKE_CURRENT_BINARY_DIR}/proof-library")
 set_tests_properties(desktop_library PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
+target_sources(AyaoriStudio PRIVATE transport_smoke.cpp)
+add_test(NAME desktop_transport COMMAND AyaoriStudio --smoke-transport "${CMAKE_CURRENT_BINARY_DIR}/proof-transport")
+set_tests_properties(desktop_transport PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
+
 target_sources(AyaoriStudio PRIVATE mixer_smoke.cpp)
 add_test(NAME desktop_mixer COMMAND AyaoriStudio --smoke-mixer "${CMAKE_CURRENT_BINARY_DIR}/proof-mixer")
 set_tests_properties(desktop_mixer PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)

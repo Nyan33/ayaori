@@ -25,7 +25,7 @@ inline auto trackColor=[]{
 enum class G { Undo,Redo,Home,Stop,Play,Pause,Loop,Browser,Arrange,Piano,Automation,Mixer,
     Folder,Up,Back,Forward,Search,Clear,Phones,Sound,Add,Minus,Copy,Select,Draw,Erase,Grid,Ghost,
     Maximize,Collapse,More,Settings,Flag,Export,Save,Star,Glide,Spectrum,Keyboard,Magnet,
-    PitchSnap,Return,Rescan,Count };
+    PitchSnap,Return,Rescan,Metronome,Follow,Count };
 QFont type(int pixels, bool bold=false, bool mono=false);
 void style();
 enum class Theme;
@@ -42,7 +42,7 @@ struct KeyBank final : QWidget {
     explicit KeyBank(const QString& name);
     void paintEvent(QPaintEvent*) override;
 };
-void glyph(QPainter&,G,QRectF,QColor);
+void glyph(QPainter&,G,QRectF,QColor,bool latched=false);
 void text(QPainter&,QRectF,const QString&,QColor,int=12,bool=false,
           Qt::Alignment=Qt::AlignVCenter|Qt::AlignLeft,bool mono=false);
 void line(QPainter&,int x,int y,int x2,int y2,QColor);

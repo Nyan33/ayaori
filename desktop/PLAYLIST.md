@@ -21,6 +21,21 @@ pre-filled session instead, choose **File → Open demo**.
    The transport loop button toggles playback repetition without clearing
    the selection. This is separate from the pattern's own repeat length.
 
+## Click and follow
+
+The last two keys in the playback bank are independent. Both start off.
+
+- **Metronome** plays a soft click on each beat and a higher accent on the
+  first beat of each bar. It follows tempo curves, signature changes and loop
+  boundaries. The click goes to the listening output, not through the mixer
+  or into exported files. There is no count-in.
+- **Follow playhead** scrolls the arrangement and the open piano roll during
+  playback. Once the playhead reaches two fifths of the view, the remaining
+  three fifths show what comes next. A loop can carry the view back to its
+  start. The piano roll follows only the passage you opened. Dragging a note,
+  a clip or the scrollbar takes priority. Switch Follow off to browse freely:
+  playback, zoom, selected notes and the loop remain where you left them.
+
 ## Arrange a longer song
 
 Eight bars at 4/4 are the **initial viewport**, not the end of the project.

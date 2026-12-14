@@ -116,7 +116,7 @@ void text(QPainter& p,QRectF r,const QString& s,QColor c,int size,bool bold,Qt::
 }
 // Original Ayaori symbols share a 20-unit drawing grid. Avoid raster caches:
 // the target device may change scale while a Studio window stays open.
-void glyph(QPainter& p,G g,QRectF r,QColor c) {
+void glyph(QPainter& p,G g,QRectF r,QColor c,bool latched) {
     if(r.isEmpty() || g==G::Count)return;
     const auto side=std::min(r.width(),r.height());
     p.save();
@@ -162,6 +162,30 @@ void glyph(QPainter& p,G g,QRectF r,QColor c) {
     case G::Stop:block(4,4,12,12,1.15);break;
     case G::Play:fill();p.drawPolygon(QPolygonF{{5,2.5},{17.5,10},{5,17.5}});break;
     case G::Pause:block(4,3.5,4,13);block(12,3.5,4,13);break;
+    case G::Metronome: {
+        // The escapement has a real opening for the arm. Keep its silhouette
+        // separate from the weight; on engagement a solid foot locks in.
+        pen(1.8);
+        path({{2.5,17},{6.65,3},{10.1,3},{11.1,6.2}});
+        path({{13.0,12},{14.5,17},{2.5,17}});
+        pen(1.95);stroke(8.6,13.3,17.2,3.6);
+        pen(2.6);stroke(13.5,5.6,15.5,7.35);
+        if(latched)block(3.5,14,10,3,.6);
+        break;
+    }
+    case G::Follow: {
+        // Echo the five-sided playhead cap in Arrangement, not a Play triangle.
+        pen(1.95);stroke(5,7,5,17);
+        fill();p.drawPolygon(QPolygonF{{1.8,2.5},{8.2,2.5},{8.2,5.5},{5,8.5},{1.8,5.5}});
+        if(latched){
+            block(5,10,9,2,.4);
+            p.drawPolygon(QPolygonF{{12,5.6},{18.4,11},{12,16.4}});
+        }else{
+            pen(1.95);stroke(8.8,11,17,11);
+            path({{13.4,7.3},{17.3,11},{13.4,14.7}});
+        }
+        break;
+    }
     case G::Loop:{
         // A pair of horizontal returns, not the circular library refresh.
         // Leave daylight between each hook and the opposite arrowhead.
@@ -459,11 +483,12 @@ void Button::paintEvent(QPaintEvent*) {
     }
     const int size=std::min({width()-6,height()-6,height()>=44?23:20});
     const auto color=!isEnabled()?QColor("#858d98"):active?amber.lighter(108):hover||hardware?ink:dim;
-    glyph(p,symbol,QRectF((width()-size)*.5,(height()-size)*.5+isDown(),size,size),color);
+    glyph(p,symbol,QRectF((width()-size)*.5,(height()-size)*.5+isDown(),size,size),color,isChecked());
     // An independent latch has an inlaid witness mark. Mutually exclusive
     // editor/tool keys use just the lowered cap, even with colour turned off.
     if(hardware && isChecked() && isEnabled() &&
-            (symbol==G::Loop || symbol==G::Browser || symbol==G::Ghost ||
+            (symbol==G::Loop || symbol==G::Metronome || symbol==G::Follow ||
+             symbol==G::Browser || symbol==G::Ghost ||
              symbol==G::PitchSnap || symbol==G::Keyboard)){
         p.setPen(Qt::NoPen);p.setBrush(color);
         p.drawRoundedRect(QRectF(5,height()/2.-2.5,2,5),1,1);

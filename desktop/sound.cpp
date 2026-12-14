@@ -72,6 +72,7 @@ void Sound::pull(float* out,int frames) noexcept {
     if(processing){
         const auto& plan=now->plan;
         const bool looping=repeat.load();
+        const bool ticking=clickOn.load(std::memory_order_relaxed);
         const int focus=monitor.focus.load(std::memory_order_relaxed);
         const auto bounds=plan.range(looping);
         const int first=bounds.first,limit=bounds.end;
@@ -107,6 +108,9 @@ void Sound::pull(float* out,int frames) noexcept {
                 now->player.render(plan,pos,n,audio,looping);
                 if(editorMetersWanted.load(std::memory_order_relaxed))levels->post(now->player.meters());
             }
+            // Speakers only: no Master/insert metering, waveform capture,
+            // recording tap or exported project signal includes this click.
+            if(ticking)click.mix(plan.clock,now->meter,pos,n,audio);
             offset+=n;pos+=n;
             if(looping && pos==limit)pos=first;
         }
