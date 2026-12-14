@@ -17,6 +17,7 @@
 #include <QInputDialog>
 #include <QToolTip>
 #include <QHelpEvent>
+#include <QPaintEvent>
 #include <algorithm>
 #include <cmath>
 
@@ -261,7 +262,9 @@ void Arrangement::drawClip(QPainter& p,const Track& tr,int t,int slot) {
     const auto visible=r.intersected(QRect(left(),r.y(),span(),r.height()));
     if(visible.isEmpty())return;
     const bool active=t==w.track && slot==w.slot && !selectedId;
-    if(tr.clips[slot].notes.empty()){
+    const auto& drag=w.roll->drag;
+    const auto& clip=drag && drag->track==t && drag->slot==slot?drag->draft:tr.clips[slot];
+    if(clip.notes.empty()){
         // No pattern exists yet. Indicate where the next piano-roll edit
         // will land without drawing a fake clip, title, or persistent hint.
         if(active && r.width()>6){
@@ -291,16 +294,16 @@ void Arrangement::drawClip(QPainter& p,const Track& tr,int t,int slot) {
         p.drawPolygon(QPolygon{{edge-3,r.y()},{edge+3,r.y()},{edge,r.y()+5}});
     }
     int lo=HighestKey+1,hi=LowestKey-1;
-    for(const auto& n:tr.clips[slot].notes)if(n.tick<placement.source){
+    for(const auto& n:clip.notes)if(n.tick<placement.source){
         lo=std::min(lo,n.pitch);hi=std::max(hi,n.pitch);
     }
     auto noteY=[&](int pitch){return r.bottom()-6-(pitch-lo)*(r.height()-title-11)/std::max(1,hi-lo);};
     if(period<1.){
         // Below one pixel per repeat, each source pitch occupies every
         // column. Paint it once instead of expanding thousands of repeats.
-        for(const auto& n:tr.clips[slot].notes)if(n.tick<placement.source)
+        for(const auto& n:clip.notes)if(n.tick<placement.source)
             p.fillRect(visible.left(),noteY(n.pitch),visible.width(),3,QColor("#101317"));
-    }else forEachClipNote(tr,slot,[&](const Note& n,int tick,int length){
+    }else forEachClipNote(tr,slot,clip,[&](const Note& n,int tick,int length){
         p.fillRect(xAt(tick)+1,noteY(n.pitch),std::max(1,xAt(tick+length)-xAt(tick)-2),3,QColor("#101317"));
     },page.first,page.end());
     if(active){
@@ -339,7 +342,7 @@ void Arrangement::drawAutomation(QPainter& p,const Automation& a,QRect box){
     for(const auto& k:a.keys)p.drawEllipse(pointFor(k),3.25,3.25);
     p.restore();
 }
-void Arrangement::paintEvent(QPaintEvent*){
+void Arrangement::paintEvent(QPaintEvent* event){
     QPainter p(this);p.fillRect(rect(),seam);
     p.save();p.setClipRect(0,head(),left()+span(),std::max(0,bottom()-head()));
     const auto cycle=range?range->draft:w.song.loopRange();
@@ -368,6 +371,7 @@ void Arrangement::paintEvent(QPaintEvent*){
         const bool real=i<int(rows.size());
         const int t=real?rows[i].track:-1;
         const auto target=real?rows[i].target:std::optional<Target>{};
+        if(real && !event->rect().intersects(r))continue;
         const auto body=t==w.track&&!target?slab:deck;
         p.fillRect(0,r.top(),left()-1,r.height()-1,body);
         p.fillRect(left(),r.top(),span(),r.height()-1,bed);

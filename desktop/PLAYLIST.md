@@ -81,6 +81,11 @@ stay in place. Dropping onto an automation lane does nothing.
 
 ## Write and edit notes
 
+- The piano roll normally fills the editor. Choose **View → Show arrangement
+  above piano roll** to keep both panes open in this session. Drag the divider
+  to resize them. As you erase, every visible pass of the edited pattern
+  updates immediately. **Esc** restores the whole stroke; releasing the mouse
+  commits one edit for **Ctrl+Z**. **F6** still returns to the arrangement.
 - **C0–B7** is eight octaves (MIDI 12–107, middle C = C4). The lowest
   six keys C0–F0 place ordinary notes. Wheel vertically for pitch, or
   **middle-drag** to pan both axes, even with the eraser active. Press

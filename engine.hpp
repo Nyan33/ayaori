@@ -141,23 +141,29 @@ struct Song {
 // repeat. Only the immutable render plan expands events, never the Song.
 // A viewport filters intersecting attacks/sustains, without moving or cutting
 // their actual bounds. Every note ends by its own source-repeat boundary.
-template<class Visitor> void forEachClipNote(const Track& track,int slot,Visitor&& visit,
-                                              int from=0,int to=MaxSongTicks){
+// A transient edit can share the arrangement's repeat/trim geometry without
+// copying the track or publishing the in-progress notes to the audio thread.
+template<class Visitor> void forEachClipNote(const Track& track,int slot,const Clip& source,
+                                              Visitor&& visit,int from,int to){
     const auto& p=track.placements[slot];
-    if(track.clips[slot].notes.empty() || !p.valid(slot))return;
+    if(source.notes.empty() || !p.valid(slot))return;
     const int first=track.visibleStart(slot),end=track.end(slot);
     const int lo=std::max(first,from),hi=std::min(end,to);
     if(lo>=hi)return;
     const int start=track.start(slot);
     for(int origin=start+(lo-start)/p.source*p.source;origin<hi;origin+=p.source){
         int limit=std::min(end,origin+p.source);
-        for(const auto& note:track.clips[slot].notes){
+        for(const auto& note:source.notes){
             int tick=origin+note.tick;
             if(tick<first || tick>=limit || tick>=hi)continue;
             const int length=std::min(note.length,limit-tick);
             if(tick+length>lo)visit(note,tick,length);
         }
     }
+}
+template<class Visitor> void forEachClipNote(const Track& track,int slot,Visitor&& visit,
+                                              int from=0,int to=MaxSongTicks){
+    forEachClipNote(track,slot,track.clips[slot],visit,from,to);
 }
 template<class Visitor> void forEachPlacedNote(const Song& s,int track,Visitor&& visit,
                                                int from=0,int to=MaxSongTicks){

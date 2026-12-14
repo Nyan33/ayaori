@@ -211,6 +211,92 @@ int trimmedRepeat(Window& w,const QString& dir){
     w.newProject();refocus(w);
     return 0;
 }
+int liveThumbnail(Window& w,const QString& dir,int passes){
+    using workflow::pump;
+    auto session=Song::blank();
+    CHECK(session.activate(0));
+    auto& track=session.tracks[0];
+    track.placements[0]={measure,passes*measure};
+    for(int tick:{Step,5*Step,10*Step})track.clips[0].notes.push_back({session.nextId++,tick,2*Step,36,90});
+    track.clips[1].notes.push_back({session.nextId++,Step,2*Step,38,100});
+    w.load(std::move(session));refocus(w);
+    auto* a=w.arrange;
+    auto* r=w.roll;
+    sendMouse(a,{a->xAt(PPQ),a->cell(0,0).center().y()},QEvent::MouseButtonDblClick);pump();
+    CHECK(r->isVisible() && !a->isVisible());
+    auto* choice=w.viewMenu->findChild<QAction*>("splitPiano");
+    CHECK(choice && choice->isCheckable() && !choice->isChecked());
+    auto split=[&]{
+        w.viewMenu->popup(w.mapToGlobal(QPoint(20,20)));pump();
+        w.viewMenu->setActiveAction(choice);key(*w.viewMenu,Qt::Key_Return);
+        w.activateWindow();r->setFocus();pump();
+    };
+    split();CHECK(choice->isChecked());
+    CHECK(a->isVisible() && r->isVisible());
+    const auto original=w.song;
+    const auto note=[&](int i){return r->noteRect(w.clip().notes[i]).center();};
+    auto passesImage=[&]{
+        std::vector<QImage> images;
+        for(int i=0;i<passes;++i){
+            const auto body=a->cell(0,0);
+            const int x=a->xAt(i*measure);
+            images.push_back(a->grab({x,body.y(),a->xAt((i+1)*measure)-x,body.height()}).toImage());
+        }
+        return images;
+    };
+    const auto before=passesImage();
+    const auto other=a->grab(a->cell(0,1)).toImage();
+    // A grab by itself forces painting; also prove an update actually
+    // arrives without a grab, a timer, playback or releasing the pointer.
+    struct Watch final : QObject {
+        int paints=0;
+        bool eventFilter(QObject*,QEvent* e) override{
+            if(e->type()==QEvent::Paint)++paints;
+            return false;
+        }
+    } watch;
+    a->installEventFilter(&watch);
+    sendMouse(r,note(0),QEvent::MouseButtonPress,Qt::RightButton);pump();
+    CHECK(watch.paints>0);
+    CHECK(r->drag && r->drag->draft.notes.size()==2 && w.song==original);
+    const auto partial=passesImage();
+    CHECK(w.grab().save(dir+QString("/Erase-mid-stroke-%1.png").arg(passes)));
+    for(int i=0;i<passes;++i)CHECK(before[i]!=partial[i]);
+    sendMouse(r,note(1),QEvent::MouseMove,Qt::RightButton);pump();
+    CHECK(r->drag && r->drag->draft.notes.size()==1 && w.song==original);
+    const auto remaining=passesImage();
+    for(int i=0;i<passes;++i)CHECK(partial[i]!=remaining[i]);
+    CHECK(other==a->grab(a->cell(0,1)).toImage());
+    key(*r,Qt::Key_Escape);
+    sendMouse(r,note(1),QEvent::MouseButtonRelease,Qt::RightButton);pump();
+    CHECK(!r->drag && w.song==original && passesImage()==before && !w.history.canUndo());
+    key(*r,Qt::Key_E);
+    watch.paints=0;
+    sendMouse(r,note(0),QEvent::MouseButtonPress);
+    for(int i=1;i<=64;++i)sendMouse(r,note(0)+(note(1)-note(0))*i/64,QEvent::MouseMove);
+    CHECK(watch.paints==0);
+    pump();CHECK(watch.paints>0 && watch.paints<64);
+    CHECK(w.song==original && passesImage()==remaining);
+    sendMouse(r,note(1),QEvent::MouseButtonRelease);pump();
+    CHECK(!r->drag && w.clip().notes.size()==1 && passesImage()==remaining);
+    key(w,Qt::Key_Z,Qt::ControlModifier);
+    CHECK(w.song==original && passesImage()==before && !w.history.canUndo());
+    key(*r,Qt::Key_B);
+    key(w,Qt::Key_F6);CHECK(a->isVisible() && !r->isVisible());
+    key(w,Qt::Key_F7);CHECK(a->isVisible() && r->isVisible());
+    if(passes==4){
+        const auto initial=w.prefs;
+        auto touch=initial;touch.touch=true;
+        w.applyPreferences(touch);w.resize(820,512);pump();
+        CHECK(a->isVisible() && r->isVisible() && a->bottom()-a->head()>=a->lineHeight());
+        CHECK(w.grab().save(dir+"/Erase-touch-820.png"));
+        w.applyPreferences(initial);w.resize(1440,900);pump();
+    }
+    split();CHECK(!choice->isChecked() && r->isVisible() && !a->isVisible());
+    key(w,Qt::Key_F7);
+    w.newProject();refocus(w);
+    return 0;
+}
 } // namespace
 int timelineSmoke(const QString& dir){
     using namespace workflow;
@@ -221,6 +307,8 @@ int timelineSmoke(const QString& dir){
     auto& w=*owner;auto* a=w.arrange;auto* r=w.roll;
     w.resize(1440,900);w.show();refocus(w);
     CHECK(!trimmedRepeat(w,dir));
+    CHECK(!liveThumbnail(w,dir,1));
+    CHECK(!liveThumbnail(w,dir,4));
     CHECK(w.song.trackCount()==0 && a->isVisible() && a->horizontal->isVisible());
     CHECK(w.song.minimumTicks==0 && w.song.bpm==120);
     const auto row=[&]{return a->band(a->rowFor(0)).center().y();};

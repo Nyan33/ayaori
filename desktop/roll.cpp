@@ -254,6 +254,13 @@ void Roll::changeTool(Tool next){
     if(tool==Glide)w.status->setText("Drag across a held note’s time to slide    •    Double-click target    Properties    •    Right-click    Delete slide");
     w.sync();setFocus();updatePointer(mapFromGlobal(QCursor::pos()),QApplication::keyboardModifiers());
 }
+void Roll::updateThumbnail() const{
+    // QWidget::update coalesces all movement before the next paint. Touch
+    // only this source's visible repeats, never recompute the render plan.
+    if(!drag || !w.arrange->isVisible())return;
+    const auto area=w.arrange->cell(drag->track,drag->slot).intersected(w.arrange->rect());
+    if(!area.isEmpty())w.arrange->update(area);
+}
 void Roll::cancel(){
     cancelHand();
     if(keys.pointer)keySource(keys.pointer,0,PointerKey,0);
@@ -262,6 +269,7 @@ void Roll::cancel(){
         keySource(keys.preview,0,PreviewKey,0);
     }
     w.sound.stopAudition();
+    updateThumbnail();
     drag.reset();keyScroll.reset();pinch.reset();finger=false;
     seeking=false;sourcePreview=-1;unsetCursor();update();
 }
@@ -510,7 +518,7 @@ void Roll::mouseMoveEvent(QMouseEvent* e){
         // Mouse events may skip entire short notes. Intersect the actual
         // segment traversed, never its bounding box (that erases diagonals).
         const QLineF segment(d.last,pos);
-        std::erase_if(notes,[&](const Note& n){
+        const auto removed=std::erase_if(notes,[&](const Note& n){
             const auto body=noteRect(n);
             if(body.contains(pos)||body.contains(d.last))return true;
             const auto a=body.topLeft(),b=body.topRight(),c=body.bottomRight(),z=body.bottomLeft();
@@ -518,6 +526,7 @@ void Roll::mouseMoveEvent(QMouseEvent* e){
                 if(segment.intersects(side)==QLineF::BoundedIntersection)return true;
             return false;
         });
+        if(removed)updateThumbnail();
         d.last=pos;update();return;
     }
     d.last=pos;
@@ -560,6 +569,7 @@ void Roll::mouseMoveEvent(QMouseEvent* e){
         break;
     case Action::Erase:break;
     }
+    if(d.action!=Action::Velocity)updateThumbnail();
     update();
 }
 void Roll::mousePressEvent(QMouseEvent* e){

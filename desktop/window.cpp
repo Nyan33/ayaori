@@ -184,6 +184,10 @@ void Window::buildMenus() {
     });
     viewMenu->addSeparator();
     viewMenu->addAction("File browser",QKeySequence("Ctrl+B"),this,[this]{toggleBrowser();});
+    splitPiano=viewMenu->addAction("Show arrangement above piano roll");
+    splitPiano->setObjectName("splitPiano");
+    splitPiano->setCheckable(true);
+    connect(splitPiano,&QAction::toggled,this,[this]{if(mode==View::Piano)changeView(mode);});
     viewMenu->addSeparator();
     viewMenu->addAction("Go to bar…",QKeySequence("Ctrl+G"),this,[this]{if(mode==View::Piano)roll->goToBar();else arrange->goToBar();})->setObjectName("goToBar");
     viewMenu->addAction("Fit timeline",QKeySequence("Ctrl+0"),this,[this]{
@@ -406,12 +410,22 @@ void Window::changeView(View v,int at) {
     roll->cancel();roll->activeSlide=-1;arrange->cancel();mode=v;
     browser->setVisible(browserOpen[int(v)]);browseButton->setChecked(browserOpen[int(v)]);
     split->setVisible(v==View::Arrange||v==View::Piano);
-    arrange->setVisible(v==View::Arrange);
+    const bool paired=v==View::Piano && splitPiano->isChecked();
+    // At 820×512 in touch mode reserve a whole track plus its scrollbar.
+    roll->setMinimumHeight(paired && prefs.touch?208:240);
+    arrange->setMinimumHeight(paired && prefs.touch?166:155);
+    arrange->setVisible(v==View::Arrange || paired);
     rollBox->setVisible(v==View::Piano);
     mixer->setVisible(v==View::Mixer);
     for(int i=0;i<4;i++)if(views[i])views[i]->setChecked(v==View(i));
     status->hide();
     sync();if(roll->isVisible())roll->setFocus();else setFocus();
+    if(paired){
+        arrange->reveal(track);
+        const auto pass=roll->passage();
+        if(pass.placed() && (pass.first>=arrange->page.end() || pass.end<=arrange->page.first))
+            arrange->ensureTime(pass.first);
+    }
     if(v==View::Piano && at>=0){
         const auto pass=roll->passage();
         roll->revealTime(at-pass.origin);

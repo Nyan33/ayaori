@@ -250,6 +250,7 @@ struct Roll:TimelinePane {
     };
     Tool tool=Draw;
     std::optional<Drag> drag;
+    void updateThumbnail() const;
     std::optional<Note> copied;
     bool seeking=false,ghost=true;
     int sourcePreview=-1;
@@ -376,6 +377,7 @@ struct Window final:QWidget {
     void picker(bool effects,int target,int anchor=0,bool replace=false,bool vstOnly=false);
     Button *browseButton,*touchMenu;
     bool browserOpen[4]={true,false,false,false};
+    QAction* splitPiano=nullptr;
     QTimer pulse;
     int meterTail=0;
     QAction *undoAction,*redoAction,*duplicateAction;
