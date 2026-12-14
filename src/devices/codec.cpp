@@ -44,6 +44,12 @@ struct Writer {
     std::string out;
     void token(std::string_view text) { out += text; }
     void field(int n) { out += std::to_string(n); }
+    void field(const std::string& label) {
+        constexpr std::string_view digits="0123456789abcdef";
+        token("\"");
+        for(unsigned char c:label){out+=digits[c>>4];out+=digits[c&15];}
+        token("\"");
+    }
     void field(Filter type) { field(int(type)); }
     void field(const SamplePtr& audio) {
         if(!audio){token("null");return;}
@@ -69,6 +75,14 @@ struct Reader {
         auto [p, ec] = std::from_chars(in.data(),in.data()+in.size(),n);
         require(ec == std::errc{} && (in.front() != '0' || p == in.data()+1) && !in.starts_with("-0"));
         in.remove_prefix(p-in.data());
+    }
+    void field(std::string& label) {
+        token("\"");
+        const auto size=in.find('"');
+        require(size<=384 && size%2==0);
+        auto digit=[](char c){const auto i=std::string_view("0123456789abcdef").find(c);require(i<16);return i;};
+        for(size_t i=0;i<size;i+=2)label+=char(16*digit(in[i])+digit(in[i+1]));
+        in.remove_prefix(size);token("\"");
     }
     void field(bool& b) {
         int n; field(n); require(n == 0 || n == 1); b = n != 0;
@@ -217,7 +231,7 @@ template<class IO, class Config>
 void orderedRack(IO& io, Config& state,int schema,int tracks) {
     instruments(io,state,tracks,schema>=12);
     io.token("],\"chains\":[");
-    for (int i=0;i<=tracks;++i) {
+    for (int i=0;i<=tracks+(schema==16 ? MaxBuses : 0);++i) {
         if (i) io.token(",");
         auto& bus=state.bus[i==tracks ? Master : i];
         io.token("["); io.field(bus.nextId); io.token(","); io.field(bus.count);
@@ -263,6 +277,20 @@ void orderedRack(IO& io, Config& state,int schema,int tracks) {
             }
         }
     }
+    if(schema==16){
+        io.token("],\"groups\":[");
+        bool comma=false;
+        for(auto& group:state.routing.groups){
+            if(comma)io.token(",");
+            comma=true;
+            row(io,group.name,group.gain,group.mute,group.pinned);
+        }
+        io.token("],\"outputs\":[");
+        for(int i=0;i<BusCount;++i){
+            if(i)io.token(",");
+            io.field(state.routing.outputs[i]);
+        }
+    }
     io.token("]}");
 }
 } // namespace
@@ -287,8 +315,8 @@ std::string encodeRack(const State& state,bool extended,int tracks) {
     for(int t=tracks;t<Master;++t)
         require(state.instruments[t]==Instrument{} && state.bus[t]==FxBus{});
     const bool routed=state.hasMidiRouting();
-    require(!routed || tracks==MaxTracks);
-    orderedRack(writer,state,routed?(state.hasVoiceKey()?13:12):(extended||state.hasExtendedKinu())?8:state.hasKinu()?7:6,tracks);
+    require((!routed && !state.hasRouting()) || tracks==MaxTracks);
+    orderedRack(writer,state,state.hasRouting()?16:routed?(state.hasVoiceKey()?13:12):(extended||state.hasExtendedKinu())?8:state.hasKinu()?7:6,tracks);
     return std::move(writer.out);
 }
 
@@ -298,10 +326,13 @@ State decodeRack(std::string_view& in, const fs::path* project, int schema,int t
     Reader reader{in,project,{}};
     if (schema==4) migrate4(reader,state);
     else {
-        require((schema>=6 && schema<=8) || ((schema==12 || schema==13) && tracks==MaxTracks));
+        require((schema>=6 && schema<=8) || ((schema==12 || schema==13 || schema==16) && tracks==MaxTracks));
         orderedRack(reader,state,schema,tracks);
-        require((schema>=12)==state.hasMidiRouting());
-        require((schema==13)==state.hasVoiceKey());
+        require((schema==16)==state.hasRouting());
+        if(schema!=16){
+            require((schema>=12)==state.hasMidiRouting());
+            require((schema==13)==state.hasVoiceKey());
+        }
     }
     require(state.valid());
     return state;

@@ -51,6 +51,7 @@ bool Song::removeTrack(int t) {
     tracks[t]=std::move(empty);
     rack.instruments[t]={};
     rack.bus[t]={};
+    rack.routing.outputs[t]=1;
     // A clip's physical playlist row can differ from its parameter owner.
     // Preserve foreign automation, returning it to its implicit owner row.
     std::erase_if(automation,[t](const auto& clip){return clip.target.owner==t+1;});
@@ -181,6 +182,7 @@ bool Song::withinRenderBudget() const noexcept {
     return estimate(*this).bytes<=MaxScheduleBytes;
 }
 bool Song::valid() const {
+    for(auto& g:rack.routing.groups)if(!validLabel(g.name))return false;
     if(scaleRoot<0 || scaleRoot>=12 || scaleMode<0 || scaleMode>15)return false;
     if(minimumTicks<0 || minimumTicks>MaxSongTicks || minimumTicks%Step)return false;
     if ((cycle!=Cycle{} && !cycle.valid()) || !meter.valid() || master<0 || master>100 || !rack.valid() || bpm < 60 || bpm > 200 || nextId < 1 || nextId > 1000000000) return false;
@@ -196,6 +198,7 @@ bool Song::valid() const {
         if(track.generator < -1 || track.generator>2)return false;
         if(!validLabel(track.name))return false;
         if (!track.active) {
+            if(rack.routing.outputs[t]!=1)return false;
             // An unoccupied slot cannot hide notes, media, disabled devices,
             // mixer edits or inserts. Only the original slots reserve clip IDs.
             Track empty;

@@ -67,7 +67,8 @@ std::string encode(const Song& s) {
     const bool routed=s.rack.hasMidiRouting();
     const bool piano=widePiano(s);
     const bool native=std::any_of(s.tracks.begin(),s.tracks.end(),[](const auto& t){return bool(t.ay.binding);});
-    const bool wide=native || piano || routed || s.minimumTicks!=SongTicks || s.cycle.end>SongTicks ||
+    const bool routing=s.rack.hasRouting();
+    const bool wide=routing || native || piano || routed || s.minimumTicks!=SongTicks || s.cycle.end>SongTicks ||
         s.cycle==Cycle{0,SongTicks} || s.endTick()>SongTicks ||
         s.meter.points.back().tick>=SongTicks ||
         std::any_of(s.tracks.begin(),s.tracks.end(),[](const auto& t){
@@ -89,7 +90,7 @@ std::string encode(const Song& s) {
     extended|=s.rack.hasKinu();
     const bool hybrid=s.rack.hasExtendedKinu() || std::any_of(s.automation.begin(),s.automation.end(),
         [](const auto& clip){return isMacro(clip.target.param);});
-    const int version = native ? 15 : piano ? 14 : routed ? (s.rack.hasVoiceKey()?13:12) : wide ? 11 : playlist ? 10 : external ? 9 : hybrid ? 8 : s.rack.hasKinu() ? 7 : devicesPresent ? (extended ? 5 : 6) : (extended ? 3 : 2);
+    const int version = routing ? 16 : native ? 15 : piano ? 14 : routed ? (s.rack.hasVoiceKey()?13:12) : wide ? 11 : playlist ? 10 : external ? 9 : hybrid ? 8 : s.rack.hasKinu() ? 7 : devicesPresent ? (extended ? 5 : 6) : (extended ? 3 : 2);
     const int count=wireTracks(version);
     const auto tracks=std::span(s.tracks).first(count);
     auto first=s.meter.points.front();
@@ -164,7 +165,7 @@ std::string encode(const Song& s) {
         }
     }
     o << "]";
-    if(version>=9)o << ",\"rackSchema\":" << (routed?(s.rack.hasVoiceKey()?13:12):s.rack.hasKinu()?8:6);
+    if(version>=9)o << ",\"rackSchema\":" << (routing?16:routed?(s.rack.hasVoiceKey()?13:12):s.rack.hasKinu()?8:6);
     if (devicesPresent) o << ",\"rack\":" << devices::encodeRack(s.rack,hybrid || (version>=9 && s.rack.hasKinu()),count);
     if (hasSlides) {
         o << ",\"slides\":[";
@@ -204,7 +205,7 @@ std::string encode(const Song& s) {
         }
         o << ']';
     }
-    if(native){
+    if(version>=15){
         o << ",\"ayplug\":[";
         bool comma=false;
         for(size_t t=0;t<tracks.size();++t)if(const auto& b=tracks[t].ay.binding){
@@ -270,7 +271,7 @@ static Song parseSong(std::string_view in, int* schema, const fs::path* path) {
         return {};
     };
     Song s;
-    token("{\"schema\":"); int version=number(); check(version>=1 && version<=15);
+    token("{\"schema\":"); int version=number(); check(version>=1 && version<=16);
     check(version>=8 || bytes<=LegacyMax);
     check(version>=10 || bytes<=HybridMax);
     const int count=wireTracks(version);
@@ -383,7 +384,8 @@ static Song parseSong(std::string_view in, int* schema, const fs::path* path) {
         int rackSchema=version==5?6:version;
         if(version>=9){
             token(",\"rackSchema\":");rackSchema=number();
-            if(version>=14)check(rackSchema==6 || rackSchema==8 || rackSchema==12 || rackSchema==13);
+            if(version==16)check(rackSchema==16);
+            else if(version>=14)check(rackSchema==6 || rackSchema==8 || rackSchema==12 || rackSchema==13);
             else check(version>=12 ? rackSchema==version : rackSchema==6 || rackSchema==8);
         }
         token(",\"rack\":");
@@ -453,7 +455,7 @@ static Song parseSong(std::string_view in, int* schema, const fs::path* path) {
             token("]");space();
         }
         check(any || version>=10);
-        if(version==15){
+        if(version>=15){
             token(",\"ayplug\":[");space();
             int previous=0;
             while(!in.starts_with("]")){
@@ -473,7 +475,7 @@ static Song parseSong(std::string_view in, int* schema, const fs::path* path) {
                 check(b->valid());s.tracks[lane-1].ay.binding=std::move(b);
                 token("]");space();
             }
-            check(previous>0);token("]");space();
+            check(previous>0 || version>=16);token("]");space();
         }
         if(version>=10){
             token(",\"playlist\":{\"cycle\":[");s.cycle.first=number();token(",");s.cycle.end=number();

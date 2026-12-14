@@ -2,6 +2,7 @@
 #pragma once
 #include "soundfont.hpp"
 #include "fx.hpp"
+#include "routing.hpp"
 #include "kinu.hpp"
 #include <algorithm>
 #include <optional>
@@ -9,15 +10,7 @@
 #include <utility>
 #include <vector>
 
-namespace ayaori {
-// Stable one-based wire IDs 1..16. The master has no track ID: it lives
-// after the track buses in RAM, and after the *wire* count on disk.
-inline constexpr int LegacyTracks = 3, MaxTracks = 16;
-}
-
 namespace ayaori::devices {
-
-inline constexpr int Master = MaxTracks;
 
 struct Instrument {
     // When disabled, the original track generator remains the source.
@@ -50,7 +43,7 @@ struct Instrument {
     }
 };
 
-// Song is a value (undo snapshots, worker jobs, UI drafts). A 17-bus rack
+// Song is a value (undo snapshots, worker jobs, UI drafts). A full rack
 // inline in every draft would exhaust a 1 MiB stack. Keep the fixed extent
 // and independent deep copies, but allocate on construction, off the audio
 // thread. There is deliberately no resize/clear, including on bus = {}.
@@ -84,9 +77,18 @@ public:
 
 struct State {
     RackRows<Instrument, Master> instruments;
-    RackRows<FxBus, Master + 1> bus;
+    RackRows<FxBus, BusCount> bus;
+    Routing routing;
+    bool hasRouting() const noexcept {return routing!=Routing{};}
+    bool removeBus(int id) {
+        if(id<FirstBus || !routing.exists(id))return false;
+        routing.remove(id);
+        bus[id]={};
+        return true;
+    }
     bool valid() const noexcept {
-        if (instruments.size()!=Master || bus.size()!=Master+1) return false;
+        if (instruments.size()!=Master || bus.size()!=BusCount || !routing.valid()) return false;
+        for(int i=FirstBus;i<BusCount;++i)if(!routing.exists(i) && bus[i]!=FxBus{})return false;
         for (auto& b : bus) if (!b.valid()) return false;
         for (auto& i : instruments) if (!i.valid()) return false;
         return true;
