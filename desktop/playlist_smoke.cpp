@@ -322,13 +322,24 @@ int playlistSmoke(Window& w,const QString& dir){
     // Cancel via mouse, toolbar or keyboard; no ghost tracks or dirty project.
     auto blank=QPoint(a->xAt(PPQ),a->head()+a->lineHeight()/2);
     tap(a,blank);CHECK(!QApplication::activeModalWidget());
-    for(int path=0;path<8;++path){
+    // A fake row seam would appear both in the header and in the grid.
+    const auto canvas=a->grab().toImage();
+    const auto pixel=[&](int x,int y){return canvas.pixelColor(qRound(x*canvas.devicePixelRatio()),qRound(y*canvas.devicePixelRatio()));};
+    for(int x:{25,a->xAt(PPQ/2)}){
+        const int y=a->head()+a->lineHeight()-1;
+        CHECK(pixel(x,y)==pixel(x,y-2) && pixel(x,y)==pixel(x,y+2));
+    }
+    for(int path=0;path<9;++path){
         if(!path)tap(a->addTrack,a->addTrack->rect().center());
         else if(path==1)key(w,Qt::Key_F7);
         else if(path==2)w.views[int(View::Piano)]->click();
         else if(path==3)tap(a,{12,blank.y()});
         else if(path==4)sendMouse(a,blank,QEvent::MouseButtonDblClick);
         else if(path==5)key(w,Qt::Key_T,Qt::ControlModifier|Qt::ShiftModifier);
+        else if(path==8){
+            CHECK(w.addMenu->title()=="&Add" && w.addMenu->actions().first()->text()=="Add &Plug-in…");
+            w.addMenu->actions().first()->trigger();
+        }
         else{
             a->addCurve->setFocus(Qt::TabFocusReason);
             key(*a->addCurve,Qt::Key_Backtab,Qt::ShiftModifier);

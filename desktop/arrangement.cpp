@@ -366,9 +366,12 @@ void Arrangement::paintEvent(QPaintEvent* event){
         leftShade=xAt(end<0?page.end():std::min(end,page.end()))-left();
     }
     const int count=(bottom()-head()+scroll->value())/lineHeight()+1;
+    // The vacant drop area is one continuous timeline, not a stack of
+    // empty-looking tracks. Only real rows have headers and separators.
     for(int i=scroll->value()/lineHeight();i<count;++i){
-        const auto r=band(i);
+        auto r=band(i);
         const bool real=i<int(rows.size());
+        if(!real)r.setBottom(bottom());
         const int t=real?rows[i].track:-1;
         const auto target=real?rows[i].target:std::optional<Target>{};
         if(real && !event->rect().intersects(r))continue;
@@ -386,7 +389,7 @@ void Arrangement::paintEvent(QPaintEvent* event){
             p.fillRect(xAt(cycle.first),r.top(),xAt(cycle.end)-xAt(cycle.first),r.height()-1,tint);
         }
         p.restore();
-        if(!real)continue;
+        if(!real)break;
         if(target){
             auto color=paintFor(target->owner-1);
             p.fillRect(7,r.top(),2,r.height()-1,color);

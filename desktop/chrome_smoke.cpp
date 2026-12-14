@@ -117,7 +117,7 @@ int menuTest(Window& w,const QString& dir){
         std::fprintf(stderr,"Menu collapsed: window %d, menu %d, time %d, font %s\n",
                      w.width(),bar->sizeHint().width(),w.time->minimumWidth(),qPrintable(bar->fontInfo().family()));
     CHECK(bar->isVisible());
-    CHECK(bar->actions().size()==5);
+    CHECK(bar->actions().size()==6);
     CHECK(!bar->isNativeMenuBar());
     CHECK(bar->height()==32 && bar->cursor().shape()==Qt::ArrowCursor);
     for(auto* item:bar->actions()){
@@ -324,7 +324,8 @@ int chromeSmoke(const QString& dir){
     CHECK(!w.findChild<QToolButton*>("view2") && w.undoAction && w.redoAction);
     CHECK(!w.findChild<QToolButton*>("openPreferences"));
     CHECK(w.optionsMenu->actions().size()==5 && w.optionsMenu->actions().first()->shortcut()==QKeySequence("Ctrl+,"));
-    CHECK(w.menus->actions().at(2)==w.optionsMenu->menuAction());
+    CHECK(w.menus->actions().at(2)==w.addMenu->menuAction());
+    CHECK(w.menus->actions().at(3)==w.optionsMenu->menuAction());
     CHECK(w.browseButton->parentWidget()==w.views[int(View::Arrange)]->parentWidget());
     CHECK(w.browser->isVisible() && w.browseButton->isChecked() && w.body->indexOf(w.browser)==0);
     auto* rail=w.transport->parentWidget();

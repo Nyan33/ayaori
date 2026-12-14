@@ -499,7 +499,7 @@ int smoke(const QString& dir) {
     CHECK(w.clip().notes.size()==changed.tracks[2].clips[0].notes.size()+1);
     key(w,Qt::Key_Z,Qt::ControlModifier);CHECK(w.song==changed);
     w.resize(820,520);QApplication::processEvents();
-    CHECK(w.touchMenu->isVisible() && !w.menus->isVisible() && w.touchMenu->menu()->actions().size()==5);
+    CHECK(w.touchMenu->isVisible() && !w.menus->isVisible() && w.touchMenu->menu()->actions().size()==6);
     CHECK(w.views[3]->mapTo(&w,w.views[3]->rect().topRight()).x()<w.width());
     w.views[0]->click();QApplication::processEvents();
     CHECK(w.arrange->isVisible() && !w.roll->isVisible());

@@ -55,7 +55,7 @@ Window::Window(bool test,QString settingsFile,QString folder):testing(test),sett
     stack->addWidget(split,1);
     arrange=new Arrangement(*this);arrange->setObjectName("arrangement");arrange->setMinimumHeight(155);
     arrange->setAcceptDrops(true);arrange->setMouseTracking(true);
-    arrange->setAccessibleName("Drag the ruler to loop. Double-click a pattern for piano roll or an automation clip for points.");
+    arrange->setAccessibleName("Drop an instrument or double-click empty space to add a track. Drag the ruler to loop. Double-click a pattern for piano roll or an automation clip for points.");
     arrange->setFocusPolicy(Qt::StrongFocus);
     split->addWidget(arrange);
     rollBox=new QWidget;auto bottom=column(rollBox);buildTools(bottom);
@@ -190,6 +190,9 @@ void Window::buildMenus() {
         if(roll->isVisible())roll->removeSelected();
         else if(arrange->isVisible())arrange->removeSelected();
     });
+    addMenu=menus->addMenu("&Add");
+    auto* add=addMenu->addAction("Add &Plug-in…",QKeySequence("Ctrl+Shift+T"),this,[this]{addInstrument();});
+    add->setObjectName("addInstrumentTrack");
     optionsMenu=menus->addMenu("&Options");
     auto option=[&](QString label,SettingsPage page){
         auto* action=optionsMenu->addAction(label,this,[this,page]{settings(page);});
@@ -220,8 +223,7 @@ void Window::buildMenus() {
         arrange->fitSong();
     })->setObjectName("fitArrangement");
     projectMenu=menus->addMenu("&Project");
-    projectMenu->addAction("Add instrument track…",QKeySequence("Ctrl+Shift+T"),this,[this]{addInstrument();})
-        ->setObjectName("addInstrumentTrack");
+    projectMenu->addAction(add); // share the existing shortcut, not a duplicate binding
     ay->menu(projectMenu);
     auto* vst=projectMenu->addMenu("VST3");
     vst->setObjectName("vstMenu");
@@ -380,7 +382,7 @@ void Window::applyDensity(){
     scaleMode->setFixedHeight(touch?44:32);
     gridSnap->setFixedHeight(touch?44:32);
     static_cast<KeyMenuBar*>(menus)->setTouchSize(touch);
-    for(auto menu:{fileMenu,editMenu,optionsMenu,viewMenu,projectMenu,touchMenu->menu()})
+    for(auto menu:{fileMenu,editMenu,addMenu,optionsMenu,viewMenu,projectMenu,touchMenu->menu()})
         menu->setStyleSheet(touch?"QMenu::item {padding:13px 26px 13px 12px;}":"");
     browser->applyDensity();
     // Preserve the vertical pitch centre. When all the notes will fit,

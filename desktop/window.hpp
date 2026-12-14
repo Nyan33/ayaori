@@ -320,7 +320,7 @@ struct Window final:QWidget {
     QWidget *rollBox,*workspace;
     QSplitter *split,*body;
     QMenuBar* menus;
-    QMenu *fileMenu,*editMenu,*optionsMenu,*projectMenu,*viewMenu;
+    QMenu *fileMenu,*editMenu,*addMenu,*optionsMenu,*projectMenu,*viewMenu;
     LoadMeter* audioMeter;
     QHBoxLayout *transport,*tools;
     Button *play,*loop,*selectTool,*pencil,*rubber,*ghost,*scaleSnap;
