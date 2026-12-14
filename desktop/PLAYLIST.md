@@ -3,9 +3,10 @@
 **File → New project** (`Ctrl+N`) opens an empty arrangement. To explore a
 pre-filled session instead, choose **File → Open demo**.
 
-1. Click **+** above the track headers (`Ctrl+Shift+T`). Choose a sound, then **Add
-   instrument track**. Cancel leaves the project unchanged. For VST3,
-   choose the VST3 filter and approve only a plug-in you trust.
+1. Choose **Add → Add Plug-in…** or click **+** above the track headers
+   (`Ctrl+Shift+T`). Choose an [installed instrument](../README.md#external-instruments),
+   then **Add instrument track**. Cancel leaves the project unchanged.
+   With no plug-ins installed, double-click a WAV in **Files** instead.
 2. Double-click the track grid to open the corresponding pattern in the
    piano roll. The header shows the track, bars and, where applicable, the
    linked pass. One edit changes all linked repeats. See below for the

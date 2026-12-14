@@ -55,8 +55,11 @@ automation and inactive extra slots; see [wire versions](desktop/FORMAT.md).
 Studio's sidebar, Add Instrument, Add FX and Replace share a catalog and
 role-filtered views. Discovery is a cancellable worker that inspects names,
 RIFF headers and bounded manifests. The UI applies only the latest request.
-No native module is imported, linked or executed. Availability comes from
-the built-in registry or an explicit decoder, never an extension match.
+No native module is imported, linked or executed during discovery. Empty
+scans yield an empty inventory. Only supported, declared plug-in classes
+appear in the instrument/effect lists. Files, MIDI routing, mixer tools and
+legacy project renderers never supply fallback rows. Unclassified VST3
+bundles require an explicit choice and confirmation before worker checks.
 Decode tickets are independent per track; a project switch cancels every
 ticket. Actual sound data, unlike search paths, belongs to the project.
 

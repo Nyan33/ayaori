@@ -8,8 +8,9 @@
    parent of `Example.ayplug/`, then **Apply and rescan**. Studio reads
    metadata without starting a processor or editor. Scanning is not a
    security review. **Unavailable** explains unsupported entries.
-3. Choose **+** above the track headers or press **Ctrl+Shift+T**. Search
-   for the instrument and choose **Add Instrument track**. Check the
+3. Choose **Add → Add Plug-in…**, **+** above the track headers or
+   **Ctrl+Shift+T**. Search for the instrument by name and choose
+   **Add instrument track**. Check the
    actual path, ID and processor SHA-256 against a release you independently
    trust. An optional Qt editor and model have their own digests and an
    unchecked permission. Decline the editor to use Studio's generic controls.

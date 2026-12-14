@@ -1,7 +1,8 @@
 # Studio controls
 
 - **New project** opens the empty arrangement without instruments, a
-  song or a second editor. Click **+** above the tracks (**Ctrl+Shift+T**),
+  song or a second editor. Choose an installed instrument from **Add →
+  Add Plug-in…** (**Ctrl+Shift+T**) or double-click a WAV in **Files**,
   then double-click a pattern slot to start. **File → Open demo** loads
   a separate example. The [playlist guide](../desktop/PLAYLIST.md) covers
   creating and renaming tracks, the loop brace and inline automation.
@@ -11,10 +12,10 @@
   A project embeds short samples. See [format and limits](../desktop/FORMAT.md).
 - In **Options** use **Plug-in folders** and **Sample folders**
   to add search roots. **Theme** previews a finish and accent. In
-  the **Plug-ins** sidebar, search for Kinu and press Enter to add a track.
-  **Replace · [name]** changes a selected channel. The same browser is in
-  **F9 → Instrument → + Instrument** and **Add FX**. Unavailable entries
-  are inventory only; scanning never loads native code.
+  **Plug-ins**, search for an [installed instrument](../README.md#external-instruments)
+  by name and press Enter to add a track. **Replace · [name]** changes
+  a selected channel. **Samples** handles WAV and SF2 separately.
+  Unavailable entries are inventory only; scanning never loads native code.
 - **VST3 worker builds only:** [configure the external worker](../experiments/vst3-host/README.md)
   and choose a trusted local instrument via **Ctrl+Shift+T**. Use
   **Project → VST3** to relink its binary or edit its parameters. Press **Ctrl+K** or the small keyboard beside Ghost in the
@@ -22,11 +23,11 @@
   octaves, or drag on the piano keys. **Esc** disarms, **Stop** disarms and
   rewinds. This is a dry monitor, not recording. It leaves clip playback
   and WAV export on their cached instrument and insert paths.
-- [Kinu](../desktop/LIBRARY.md) has two independent wavetable/sample
+- [Kinu in existing projects](../desktop/LIBRARY.md#existing-kinu-projects) has two independent wavetable/sample
   oscillators. Drop a WAV onto A or B. **Matrix** routes macros, key,
   velocity, an envelope or LFO. **FX** adds inserts inside the patch,
-  separate from F9. Try `Examples/Kinu-Hybrid.ayaori` and the portable
-  `Examples/Nacre.kinu` in the test ZIP. Classic table-only projects
+  separate from F9. The separate **AyaoriStudio-Kinu-proof** artifact
+  includes `proof-kinu/Kinu-Hybrid.ayaori` and `proof-kinu/Nacre.kinu`. Classic table-only projects
   still write schema 7; hybrid settings or macro lanes require 8.
   Save copies when using older versions.
 - Double-click a pattern or use **F7** for the piano roll. The header
@@ -60,25 +61,45 @@
   into **⋯** on a narrow screen. Double-tap a clip to edit; swipe the piano
   keys to scroll or pinch in the grid to change the pitch range. A second
   finger cancels the draft note. This is a desktop tablet layout, not an APK.
-- **F9** opens the separate mixer. Drag a rotary balance control vertically
-  or ride a channel/master fader. Shift-drag for precision, Esc cancels,
-  double-click resets. The original 0–100 linear gain is displayed in dB.
-  Right-click a channel gain or mute to create/edit automation. Click a bus
-  name to inspect its instrument and inserts. The spectrum icon switches
-  to the live analyzer. Use the mixer icon to get back. At compact widths
-  the back arrow returns to the channel strips.
-- **Add FX** on a channel or the next numbered slot on Master appends an
-  independent stereo effect. Enter on the focused free slot opens the FX
-  picker. Click the **effect name** or press **Enter** on an occupied
-  slot to open its editor in a separate window. Click the name again
-  to bring that instance to the front. Open several to compare settings.
-  Drag a row to reorder, click its power button to bypass it or drag its
-  Mix knob to blend that processor alone. Open **…** to insert, replace,
-  duplicate or remove. The [rack guide](../src/devices/README.md#effect-slots)
-  describes the seven built-in effects and the 16-slot limit per bus.
 - **File → Export audio or MIDI** (**Ctrl+Shift+R**) renders an arrangement,
   a placement's time span, a selected loop, or an inclusive range of bars. See
   [interchange and stem routing](../desktop/EXPORT.md).
+
+## Mixer
+
+**F9** opens the mixer. On the editor canvas, **Tab** switches between the
+mixer and the editor; in a dialog or form, Tab still moves focus. Master
+stays at the left. Select a channel to see its insert list. Double-click a
+track name or right-click and choose **Open instrument…** to return to its
+instrument editor when available.
+
+### Send a vocal and an instrumental to the same pre-master
+
+1. Choose **+ Bus**, name the bus *Pre-master* and leave its output on
+   Master. Right-click its header and choose **Pin next to Master** if
+   you'd like it to stay in view.
+2. Select the vocal channel. Right-click the destination socket beneath
+   *Pre-master* and choose **Route to this bus only**. Repeat for the
+   instrumental. This replaces the direct route to Master, so the mix
+   isn't fed to Master twice.
+3. Put shared processing on *Pre-master* and set the balance there. Keep
+   final processing, for example a limiter, on Master.
+
+### Add an effect
+
+- Use **Mixer tools…** for Studio's internal processors. Each audio bus
+  accepts up to 16 independent internal slots. Click the **effect name**
+  or press **Enter** on a filled slot to open its own editor window. Click
+  again to bring it to the front. Bypass and Mix belong to that instance;
+  multiple copies can use different settings. The
+  [rack guide](../src/devices/README.md#effect-slots) describes the chain.
+- Use **+ Plug-in…** to choose an installed VST3 effect on a supported
+  track. This separate slot is not available on Master, group buses,
+  MIDI Out or AyPlug instrument tracks. AyPlug effects aren't supported
+  yet. [Installing plug-ins](../README.md#external-instruments).
+- Drag a fader or balance control, Shift-drag for precision, Escape to
+  cancel or double-click to reset. Right-click a channel gain or mute to
+  create or edit an automation clip.
 
 ## Reproduce the screenshots
 

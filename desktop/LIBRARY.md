@@ -2,17 +2,25 @@
 
 ## First sound
 
-Studio starts with an empty playlist. Press **Ctrl+Shift+T** or click
-**+** to add an instrument track. No notes or tracks are created just
-by opening the picker. Choose Drums, Bass, Lead, Kinu, a SoundFont, a
-short WAV or a compatible VST3. Select **Kinu** for this walkthrough:
+Studio starts with an empty arrangement and ships without plug-ins.
+A system VST3 scan may show instruments already on your computer.
+Use **Add → Add Plug-in…**, **Ctrl+Shift+T** or the **+** above the tracks.
+Choose an installed instrument by name, or drag it from **Plug-ins** onto
+the empty arrangement. Cancel leaves the song unchanged. **Add → MIDI Out**
+is silent routing, not a synth. To play without a plug-in, double-click a
+WAV in **Files**, load a WAV or SF2 from **Samples**, or open **File → Open demo**.
 
-1. Type `Kinu` and press **Enter**. To replace a sound on an *existing*
-   track, select the track and use **Plug-ins** in the left browser
-   (**Ctrl+B** toggles the browser). Click the named **Replace** button,
-   not **Enter**. **F9** opens the mixer, where **Instrument** edits that channel.
-   To hear a completed example instead, use **File → Open** and choose
-   **Examples/Kinu-Hybrid.ayaori** or **Examples/Kinu-Studio.ayaori**.
+[Find compatible plug-ins and install them](https://github.com/Nyan33/ayaori#external-instruments).
+The same link is in the empty picker and plug-in folder settings. Following
+it opens a browser; Studio does not download the instruments.
+
+## Existing Kinu projects
+
+1. Open a song that already contains Kinu. For a test project, download
+   the separate **AyaoriStudio-Kinu-proof** artifact from a successful
+   Windows Studio run and open `proof-kinu/Kinu-Hybrid.ayaori`. It is not
+   part of the application ZIP. In the mixer, double-click the track name
+   or right-click it and choose **Open instrument…**.
 2. Choose a preset with the arrows or pull-down. Try *Copper bass* and
    *Paper bells* on different tracks. Click or slide across the keyboard
    to preview a note. With the keys focused, use ←/→ and Space.
@@ -26,7 +34,7 @@ short WAV or a compatible VST3. Select **Kinu** for this walkthrough:
    automation selector, then click the curve icon. The automation clip
    appears on the playlist. Double-click it to fine-tune its points.
    An automated parameter belongs to its clip; its manual control
-   stays disabled. Return via **F9 → Instrument → Edit Kinu**. Use **−**
+   stays disabled. Return via **F9** and the track name. Use **−**
    on the chosen parameter to remove its clip. Bypassing Kinu keeps its
    patch and automation. Remove those clips before replacing the synth.
 5. Save a copy and reopen it in this build. **File → Export audio or MIDI**
@@ -51,7 +59,7 @@ the song itself, including its current instrument state.
 ## Turn a WAV into an instrument
 
 Use Kinu's **Sound** tab. Drag a WAV from **Files**, a WAV result in
-**Plug-ins**, or your system file manager onto oscillator A. Alternatively
+**Samples**, or your system file manager onto oscillator A. Alternatively
 click A's folder button. Dropping on a track instead loads the track
 sampler, which is **not** an oscillator. You can leave B as a wavetable,
 load a second recording or turn its Level down to hear A on its own.
@@ -97,11 +105,11 @@ and independent.
 
 Use the disk button **beside the Sound / Matrix / FX tabs** to save a
 `.kinu` patch. The adjacent folder loads a patch such as
-**Examples/Nacre.kinu**. Both samples, region markers, the matrix,
+`proof-kinu/Nacre.kinu` from the separate proof archive. Both samples, region markers, the matrix,
 manual macro values, instrument level and internal FX travel with it.
 Song automation, MIDI notes and F9 effects stay with the project.
 The newer features require project schema 8; make a copy for older builds.
-This is a built-in instrument, not an external plug-in host.
+These controls edit the old project’s embedded instrument, not a new external plug-in.
 
 ## Find sounds on disk
 
@@ -112,8 +120,10 @@ The circular arrow in the browser repeats discovery. **Remove** forgets
 a folder without deleting any files. **Cancel** discards your edits.
 
 - **Files** provides a tree, WAV preview and your sample locations.
-  **Plug-ins** uses the same searchable list as the pickers. Search
-  matches the name, category and details, ignoring case. Press ↓ from
+  **Samples** searches configured WAV/SF2 folders. **Plug-ins** searches
+  installed plug-ins by name only, ignoring case. The Add picker accepts
+  instruments and the effect picker accepts effects; neither includes
+  presets, sample files, internal tools or unclassified bundles. Press ↓ from
   search and ↑ from the first row to go back. In the sidebar **Enter**,
   **Ctrl+Enter**, double-click and **Add track** all create a new instrument
   track for a selected sound. They never replace a track just because it
@@ -126,12 +136,11 @@ a folder without deleting any files. **Cancel** discards your edits.
   that named destination. Check the destination before confirming. Space
   and Delete edit search text; Enter while scanning or without a selected
   result does not load a sound.
-- Load an SF2 bank, the built-in **Thread Studies** bank, or a supported
-  short WAV. SF2 is indexed in either source type, WAV only in sample
+- SF2 files are indexed in either folder type, WAV only in sample
   folders. Decoding starts only after selection or explicit file preview.
-  A failed load does not replace your sound. In the mixer instrument
-  picker, **Track source** restores that channel’s default generator. Undo reverses a sound change.
-- **Add FX** appends an independent effect. Each audio mixer bus, including
+  A failed load does not replace your sound. Undo reverses a sound change.
+- **Mixer tools…** adds Studio’s internal processors separately from
+  external plug-ins. Each audio mixer bus, including
   Master, accepts up to 16 native inserts. Insert and Replace operate
   within that chain. Click a filled slot’s name (or press **Enter** on it)
   to open or focus its own editor. Other instances can stay open. Drag
@@ -146,12 +155,12 @@ a folder without deleting any files. **Cancel** discards your edits.
    a custom location if needed. Choose the containing folder, not a DLL
    inside the bundle.
 2. Choose **+** for a new track, **Replace instrument** on a track header,
-   or **Add FX** on a mixer channel. The
+   or **+ Plug-in…** on a supported mixer channel. The
    **VST3** button limits the results to that format without replacing
    the category filter. Check the name and destination, then press
-   **Enter**. A legacy bundle with no role metadata is checked as an
-   instrument or effect according to the picker. In the sidebar, select
-   **Effects** before loading such an insert.
+   **Enter**. For a legacy bundle with no declared type, choose
+   **Unclassified VST3…** in the appropriate instrument or effect picker.
+   The worker checks the requested role only after explicit approval.
 3. Review the local path in the confirmation. Only load a plug-in you
    trust. A [separate worker](../experiments/vst3-host/README.md) runs
    native code; it is **not a sandbox**. Cancelling leaves the project
@@ -164,9 +173,10 @@ a folder without deleting any files. **Cancel** discards your edits.
    different sound through the normal picker replaces the patch instead.
 
 The current worker supports plain MIDI notes, arrangements up to 30 seconds
-and one stereo VST3 insert per instrument track, before its native chain.
-There is no master VST3 slot. Use the mixer's **VST3** menu for Mix and
-Bypass. A non-worker build can show installed plug-ins but not load them.
+and one stereo VST3 insert per supported track, before its native chain.
+Master, group buses, MIDI Out and AyPlug instrument tracks don't accept
+VST3 inserts. **Project → VST3** has effect Mix and Bypass controls.
+A non-worker build can show installed plug-ins but not load them.
 
 **Unavailable** lists incompatible or inventory-only entries. Hover over
 a row for the reason. Scans examine VST3 bundle headers and bounded class

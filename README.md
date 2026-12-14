@@ -2,8 +2,10 @@
 
 Ayaori is a small, offline digital audio workstation. Sketch a part in the
 piano roll, loop it across the arrangement, automate a synth or mixer
-control and export the song as WAV, stems or MIDI. The built-in sounds
-work without a plug-in, an account or a network connection.
+control and export the song as WAV, stems or MIDI. **Studio ships without
+plug-ins.** Start with [a downloaded instrument](#external-instruments),
+your own WAV or SF2, or **File → Open demo**. No account is needed to
+make music offline.
 
 ![Arrangement with looping patterns, inline automation and the browser](docs/screenshots/arrangement.png)
 
@@ -34,9 +36,11 @@ is not the Studio editor.
 
 ## Make a first loop
 
-1. Click **+** above the track headers (**Ctrl+Shift+T**) and choose **Bass**.
-   Or search the **Plug-ins** sidebar and press **Enter** for a new track.
-   Use **Replace · Bass** only when you want to change that track's sound.
+1. Double-click a short WAV in **Files**. Or choose **Add → Add Plug-in…**
+   (**Ctrl+Shift+T**, also **+** above the track headers) and pick an
+   installed instrument by name. Dragging one from **Plug-ins** onto the
+   empty arrangement creates a track too. **Replace · [track]** changes
+   the sound on an existing track.
 2. Double-click the grid where you want to write. With the pencil (**B**),
    click to add and hear a note, drag its body to move it, drag the right edge
    to resize, or right-click to erase. **V** selects without adding or erasing.
@@ -47,18 +51,17 @@ is not the Studio editor.
    copy in the other slot.
 4. Right-click a track header and choose **Create automation clip**. Move
    the curve in the arrangement or double-click it for exact point values.
-   **F9** opens the mixer. Click the next numbered slot on Master to add an
-   effect. Each slot has independent bypass and Mix. Click two effect
-   names to adjust their windows side by side.
+   **F9** opens the mixer. **Tab** on the canvas switches views. Select
+   Master and use **Mixer tools…** to add a processor. Each slot has its
+   own bypass and Mix. Click two effect names to adjust them side by side.
+   For a shared submix, [route tracks through a bus](docs/WORKSPACE.md#mixer).
 5. Save, then use **File → Export audio or MIDI** (**Ctrl+Shift+R**).
-   The Windows ZIP includes a hybrid Kinu project and a portable preset in
-   `Examples/`.
 
 [All shortcuts and gestures](docs/WORKSPACE.md) · [Project format](desktop/FORMAT.md) · [Export and stems](desktop/EXPORT.md)
 
 ### Sound and mixing
 
-| [Kinu: two sample or wavetable layers](desktop/LIBRARY.md) | [Mixer: up to 16 built-in inserts per channel](src/devices/README.md#effect-slots) |
+| [Existing Kinu project: two sample or wavetable layers](desktop/LIBRARY.md) | [Mixer: up to 16 internal processors per channel](src/devices/README.md#effect-slots) |
 | --- | --- |
 | [![Kinu with two loaded samples, loop points, envelope and filter](docs/screenshots/kinu.png)](docs/screenshots/kinu.png) | [![Ten independent delays, one bypassed and another at 30 percent Mix](docs/screenshots/mixer.png)](docs/screenshots/mixer.png) |
 
@@ -86,21 +89,33 @@ MSVC Qt SDK on `PATH`. With the Visual Studio generator use
 [workflow](.github/workflows/studio-smoke.yml) also stages and tests a
 portable folder without the Qt SDK on `PATH`.
 
-### Vocal pitch routing
-
-Assign a short WAV to an empty track, right-click its empty A pattern and
-choose **Place WAV at original pitch in A**. Add **MIDI Out** as a second
-instrument, draw a melody on it, then use **F9** to insert **Neptunia**
-on the **audio** channel. Match the two ports. For automatic tuning
-between MIDI notes, enable **Auto** and select a tonic and scale. Held
-notes override the key. No external plug-in is needed. [Try the example and controls](desktop/NEPTUNIA.md).
-
 ### External instruments
 
-For native **.ayplug** MIDI instruments, extract the package, add its parent in
-**Options → Plug-in folders**, then choose the instrument from **+**. Review
-the processor and optional editor before allowing native code. [Install, use
-and relink an instrument](desktop/AYPLUG.md).
+**Where do I get plug-ins?** [Noire 六](https://github.com/Nyan33/ayaori-noire-roku/releases/tag/v1.0.0)
+is a compatible guitar to try. See [the full project list](#related-projects)
+for the other instruments, editors and their host requirements. A project
+link alone does **not** mean its download works in this version of Studio.
+
+1. Extract the ZIP for your OS and CPU. Keep each `.ayplug` or `.vst3`
+   bundle together. Do not select the ZIP or copy out a bare DLL.
+2. **Options → Plug-in folders → Add folder…**: select the containing
+   folder, then **Apply and rescan**. You can also use the gear in the
+   picker. No search or scan downloads anything or approves native code.
+3. **Add → Add Plug-in…** lists instruments. The mixer's **+ Plug-in…**
+   lists effects on supported tracks. Search matches names, not presets,
+   vendors, file paths or sound categories. To see why something is
+   missing, check **Plug-ins → Unavailable** in the browser.
+4. Review the path and build before approving a load. An AyPlug processor
+   runs **inside Studio**. Its optional editor needs separate consent.
+   [Installation, trust and recovery](desktop/AYPLUG.md).
+
+Studio currently loads **AyPlug ABI 2 MIDI instruments** with stereo
+output and no external media bank. AyPlug effects, ABI 1 devices and
+media-bank instruments are not supported by this host. Existing songs
+with Kinu, Neptunia or older generators retain their sound and editors;
+these are not plug-ins supplied to a new project. **Add → MIDI Out** is
+silent routing, and **Mixer tools** contains Studio’s own processors.
+Neither appears in plug-in search.
 
 **Try a guitar.** Download [Noire 六 v1.0.0](https://github.com/Nyan33/ayaori-noire-roku/releases/tag/v1.0.0)
 separately. For Windows x64, extract `NoireSix-1.0.0-windows-x86_64.zip` in
@@ -108,28 +123,32 @@ full. Add the folder **containing** `NoireSix.ayplug` and choose **Apply
 and rescan**. Press **Ctrl+Shift+T**, search for **Noire Six**, and check
 the path and hashes before approving the instrument. Its editor needs
 separate permission. Draw **E2** (MIDI 40) or try `Demo/First-Take.ayaori`
-from the guitar ZIP. This needs Studio's **project v15** native host, not
+from the guitar ZIP. This needs Studio's **project v15 or later** native host, not
 the older alpha.2 build. [Installation and controls](https://github.com/Nyan33/ayaori-noire-roku/blob/v1.0.0/INSTALL.md).
 
 The [optional VST3 worker](experiments/vst3-host/README.md) is included in
 the Windows test package. On Linux, [enable it at configure time](docs/LINUX.md#optional-vst3-worker).
 In **Options → Plug-in folders** add a folder, then select a **trusted**
-local instrument from **+** above the track headers. Scanning does not run plug-ins.
+local instrument from **+** above the track headers. For a bundle without
+type metadata, use **Unclassified VST3…** from the appropriate picker;
+it is checked only after confirmation, not offered as both types.
 **Project → VST3** contains relinking and parameter controls. Use **Ctrl+K**
 for live keyboard monitoring. Studio uses a
 render cache for arrangement playback and export, not the live monitor.
 This path has limits: 30 seconds of arrangement playback, one external instrument and one
-zero-latency stereo insert per track, no embedded vendor editor, no VST2.
+zero-latency stereo insert per supported track, no embedded vendor editor,
+no VST2. Master, group buses, MIDI Out and AyPlug instruments don't accept
+VST3 inserts.
 No third-party instrument is distributed with the app.
 
 ## Related projects
 
 - [Ayaori Plugin SDK](https://github.com/Nyan33/ayaori-plugin-sdk) — native AyPlug SDK, examples and reference host.
-- [Kinu](https://github.com/Nyan33/ayaori-kinu) — use the built-in synth and load its portable `.kinu` sounds in Studio. The separate module needs a media-bank host.
+- [Kinu](https://github.com/Nyan33/ayaori-kinu) — the separate module needs a media-bank host. [Open an existing Kinu song](desktop/LIBRARY.md#existing-kinu-projects) to edit its embedded synth.
 - [Noire 六](https://github.com/Nyan33/ayaori-noire-roku) — external six-string guitar with an optional interactive editor.
 - [Nessie](https://github.com/Nyan33/ayaori-nessie) — NES-style APU instrument.
 - [Ginny](https://github.com/Nyan33/ayaori-ginny) — Mega Drive FM and PSG instrument.
-- [Neptunia](https://github.com/Nyan33/ayaori-neptunia) — note-driven vocal pitch and formant processor; also bundled in Studio.
+- [Neptunia](https://github.com/Nyan33/ayaori-neptunia) — vocal pitch and formants. The external effect requires a compatible FX host. [Existing Studio vocal projects](desktop/NEPTUNIA.md) keep their processor.
 - [NoRef](https://github.com/Nyan33/ayaori-noref) — vocal chromatic generator and slice editor.
 
 Use the [separate chip host](native/README.md) to play Nessie and Ginny.
