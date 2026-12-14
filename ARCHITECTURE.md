@@ -37,7 +37,11 @@ Per-machine options, pinned folders and gesture state stay out of the song.
 Studio starts with `Song::blank()`; the three-track example is an
 explicit file-menu action. Up to 16 instrument slots retain stable indices
 across deletion. The active set, rather than a dense prefix, drives the
-playlist, mixer, monitor and exporters. The final bus is always Master.
+playlist, mixer, monitor and exporters. Master retains index 16 and is
+always processed last. Up to four optional [group buses](desktop/MIXER.md)
+follow it in storage only. The player validates and sorts the directed graph
+off-thread and preallocates shared delay lines with a read head per send
+to align parallel paths. The callback never sorts the graph.
 The legacy three-track formats still map their fourth bus to Master.
 The scale guide belongs to the project, but note highlighting, gestures,
 scroll position and the open editor never change stored pitch implicitly.

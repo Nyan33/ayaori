@@ -66,15 +66,16 @@ data must reject it rather than silently play or save a different melody.
 
 ## Playing the rack
 
-In [AyaoriStudio](../../README.md#build-the-studio), press **F9** and click
+In [AyaoriStudio](../../README.md#build-the-studio), press **F9** or **Tab** on the canvas and click
 a channel name to open its rack. Click the spectrum icon for the analyzer
-or the mixer icon to get back. The channel list is replaced by the selected
-rack on compact screens. Arrow back returns to the list.
+or the mixer icon to get back. On compact screens the back arrow returns
+to the channel bank. Double-click a track name to open its source. See
+[the pre-master walkthrough](../../desktop/MIXER.md) for sockets and pinning.
 
 The optional standalone `AyaoriRack` executable uses the same components
 and opens *Thread Studies*, an editable eight-bar project.
 That example starts with three tracks and a stereo master. Studio supports
-up to **16 independent instrument tracks** plus Master, including gaps after
+up to **16 independent instrument tracks**, four groups and Master, including gaps after
 deletion. Select a track, then an instrument or
 effect. Amber highlights the selection. The power switch controls bypass.
 The reset arrow restores the open processor's parameters without changing
@@ -87,7 +88,9 @@ Instrument, reset changes the level only; it does not discard the bank.
   rate. With no compatible device, playback and audition are disabled;
   editing and offline export still work.
 - **Instrument**: a track with no SoundFont uses its existing built-in
-  generator or an embedded WAV, if present. The power button loads the factory bank on first use. Open
+  generator or an embedded WAV, if present. In the standalone Device Lab
+  only, the power button loads the factory bank on first use. Studio
+  never creates a bank from an empty slot. Open
   an uncompressed `.sf2` file with the folder button, then choose a named
   bank/program from the selector or step with the arrows. The mini waveform
   shows PCM from a C4 zone if present, otherwise the first zone. Pitch keys
@@ -132,8 +135,8 @@ enables some so the effects can be heard.
 
 ## Effect slots
 
-In Studio press **F9**, choose an audio channel and click **+ Add FX**.
-On **Master**, click the next numbered empty slot instead. Click a filled
+In Studio press **F9**, choose an audio channel and click **Mixer tools**.
+On **Master** and submixes, click the next numbered empty slot instead. Click a filled
 row’s **name** to open its editor in a separate window. Click it again to
 focus that window, including when minimized. You can compare two delays
 or keep a master EQ beside the piano roll. Closing an editor does not
@@ -179,7 +182,7 @@ settings and serialization, an editor, and verified playback and export.
 Neptunia’s analysis latency is compensated. Echo time and reverb pre-delay
 are intentional musical effects, not processing latency.
 
-Each active track and Master hold up to **16** inserts apiece, including
+Each active audio track, group and Master can hold up to **16** inserts apiece, including
 bypassed ones.
 The fixed bound limits processing, meter storage and history; the seventeenth
 addition is disabled and never silently replaces another effect. The loader
@@ -200,14 +203,17 @@ missing or changed content, not authorship. Missing, linked or altered banks
 are rejected rather than substituted. A failed load does not install a
 partially read project. The generated factory bank needs no external file.
 
-[The shared codec](../../desktop/FORMAT.md) reads v1 through v11. Three-track
+[The shared codec](../../desktop/FORMAT.md) reads v1 through v16. Three-track
 projects keep their original wire layouts unless a newer feature is used.
 The device payload in v5 and v6 saves three instruments and four ordered
 chains. Kinu uses v7/v8, external bindings v9. The v10 playlist stores
 16 instruments and 17 chains, including default entries for vacant slots.
 Version 11 keeps these addresses and separates source loops, movable
 placements, automation spans, song length and the playback loop.
-Master is always last: the old fourth chain never becomes track 4.
+Versions 12–15 cover MIDI ports, Neptunia scale state, long note
+sources and native instrument bindings.
+The old fourth chain maps to Master, never track 4. Schema 16 places
+four group chains after Master in storage, not in processing order.
 A chain stores its next ID,
 count, then rows of [ID, catalog key, host Mix, processor parameters]. Power
 is the first processor parameter. Unknown keys, bad counts, duplicate IDs
@@ -237,9 +243,10 @@ storage; arbitrary edits are not guaranteed click-free.
   through it or `Player`; the legacy free `render` function is intentionally
   a dry, stateless generator and cannot run a feedback chain.
 - Signal order: SF2 if enabled, otherwise WAV or generator → track
-  gain/mute and balance → ordered track effects → sum → ordered Master
-  effects → master level. Automation here targets tempo, track
-  gain and mute. Processor knobs and host Mix are live edits, not automation
+  gain/mute and balance → ordered track effects → optional group chains
+  and their post-insert pan, mute and faders → Master effects → main pan
+  and level. Automation here targets tempo, track gain and mute.
+  Processor knobs and host Mix are live edits, not automation
   lanes. Compatible stream swaps match processor state by bus, ID and type,
   not row number. Pause retains the playhead and effect memory. Stop rewinds.
   The host can disable transport looping; the standalone lab loops by default.

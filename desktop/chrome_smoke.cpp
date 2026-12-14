@@ -399,14 +399,7 @@ int chromeSmoke(const QString& dir){
             key(*add,fx.count?Qt::Key_Enter:Qt::Key_Return);
         }else tap(add,add->rect().center());
         pump();
-        auto* modal=qobject_cast<QDialog*>(QApplication::activeModalWidget());
-        if(!modal || modal->objectName()!="fxCatalog")return false;
-        auto* query=modal->findChild<QLineEdit*>("catalogSearch");
-        auto* results=modal->findChild<QListView*>("catalogResults");
-        if(!query || !results)return false;
-        query->setText("delay");pump();
-        if(results->currentIndex().data(Qt::UserRole).toString()!="delay")return false;
-        key(*query,Qt::Key_Return);pump();
+        if(!workflow::selectMixerTool("delay"))return false;
         w.window()->activateWindow();w.setFocus();pump();
         return !QApplication::activeModalWidget();
     };

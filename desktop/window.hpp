@@ -294,6 +294,7 @@ struct Mixer:Pane {
     bool cancelGesture();
     int selectedBus() const;
     void inspect(int bus,int insert=0);
+    void openSource(int track);
     float peak(int bus,int channel) const;
     void resizeEvent(QResizeEvent*) override;
     void hideEvent(QHideEvent*) override;
@@ -314,6 +315,9 @@ struct Window final:QWidget {
     QString file;
     int track=2,slot=0;
     View mode=View::Arrange;
+    View beforeMixer=View::Arrange;
+    bool tabTraversal=false;
+    bool eventFilter(QObject*,QEvent*) override;
     Arrangement* arrange;
     Roll* roll;
     Mixer* mixer;

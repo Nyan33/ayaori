@@ -86,7 +86,7 @@ struct DeviceRack::Private {
     InsertList *list{};
     Button *expand{}, *instrumentTab{}, *addButton{}, *nextInsert{};
     QWidget *chainMonitor{};
-    std::array<int,Master+1> selected{};
+    std::array<int,BusCount> selected{};
     int boundIndex=-1;
     QBoxLayout* eqRow{};
     std::vector<QBoxLayout*> latches;
@@ -133,13 +133,16 @@ struct DeviceRack::Private {
     Song& song() const { return session->song; }
     FxBus& bus() const { return song().rack.bus[view.bus]; }
     Instrument& instrument() const { return song().rack.instruments[view.bus]; }
+    // A Studio chain never embeds another plug-in editor. An empty
+    // instrument track should not silently acquire a factory SoundFont.
+    bool chainOnly() const { return view.bus>=Master || bool(list->activate); }
     int& selection() { return selected[view.bus]; }
     Slot* current() const { return bus().find(view.slotId); }
     bool enabled() const {
         return page==Page::Instrument ? instrument().enabled : current() && current()->enabled();
     }
     void choose(int id) {
-        if (!session || (!id && view.bus==Master) || (id && !bus().find(id))) return;
+        if (!session || (!id && chainOnly()) || (id && !bus().find(id))) return;
         finish(true);
         selection()=id;
         browsing=false;
@@ -192,11 +195,14 @@ struct DeviceRack::Private {
     }
     void catalog(QPoint pt,int anchor=0,bool replace=false) {
         if (!session || (!replace && bus().full())) return;
-        if(hostCatalog){hostCatalog(true,view.bus,anchor,replace);return;}
-        auto* menu=popup("fxCatalog");
+        if(hostCatalog && !list->activate){hostCatalog(true,view.bus,anchor,replace);return;}
+        auto* menu=popup(list->activate?"mixerTools":"fxCatalog");
         const int channel=view.bus;
         std::string_view previous;
         for(const auto& item:FxCatalog) {
+            // Existing Neptunia instances remain editable, but it is a separate
+            // download, not a component of the Studio mixer utility menu.
+            if(list->activate && item.type==Fx::Neptunia)continue;
             if(item.latencyFrames && item.type!=Fx::Neptunia) continue;
             if(item.category!=previous) {
                 if (!previous.empty()) menu->addSeparator();
@@ -325,23 +331,23 @@ struct DeviceRack::Private {
         if (!session) { strip->hide(); list->sync(nullptr,0,0); nextInsert->hide(); filler->hide(); return; }
         strip->show();
         if (!bus().count) browsing=false;
-        instrumentTab->setVisible(view.bus!=Master);
-        if (view.bus!=Master) instrumentTab->light(instrument().enabled,page==Page::Instrument && !browsing);
+        instrumentTab->setVisible(!chainOnly());
+        if (!chainOnly()) instrumentTab->light(instrument().enabled,page==Page::Instrument && !browsing);
         const auto count=QString::number(bus().count)+" / "+QString::number(MaxFx);
         expand->setEnabled(bus().count!=0);
-        expand->setText((view.bus==Master?"Master inserts  ":"FX  ")+count+
+        expand->setText((view.bus==Master && !list->activate?"Master inserts  ":"FX  ")+count+
                         (list->activate || bus().count==0?"":browsing?"   ▴":"   ▾"));
         expand->setAccessibleName(expand->text());
         expand->light(bus().count!=0,list->activate ? page!=Page::Instrument : browsing);
-        addButton->setVisible(view.bus!=Master && !instrument().midiPort);
+        addButton->setVisible(view.bus<Master && !instrument().midiPort);
         addButton->setEnabled(!bus().full());
-        const bool append=view.bus==Master && !bus().full();
+        const bool append=view.bus>=Master && !bus().full();
         nextInsert->setVisible(append);
         if (append) {
             const auto number=QString("%1").arg(bus().count+1,2,10,QChar('0'));
             if (nextInsert->text()!=number) {
                 nextInsert->setText(number);
-                nextInsert->setAccessibleName("Add master effect in slot "+number);
+                nextInsert->setAccessibleName((list->activate?"Mixer tools, add to slot ":"Add master effect in slot ")+number);
                 nextInsert->setToolTip(nextInsert->accessibleName());
             }
         }
@@ -380,7 +386,7 @@ struct DeviceRack::Private {
             change([&]{instrument().enabled=!instrument().enabled;});
             return;
         }
-        if (page == Page::Instrument && !instrument().font && !instrument().kinu) { factory(); return; }
+        if (page == Page::Instrument && !instrument().font && !instrument().kinu) { if(!hostCatalog)factory(); return; }
         if (page==Page::Instrument && instrument().enabled && !song().tracks[view.bus].sample.data &&
             song().tracks[view.bus].source(view.bus)==0) {
             for (auto& c : song().tracks[view.bus].clips)
@@ -436,10 +442,10 @@ struct DeviceRack::Private {
     void refresh() {
         if (!session) return;
         auto& fx=bus();
-        if ((selection() && !fx.find(selection())) || (view.bus==Master && !selection()))
+        if ((selection() && !fx.find(selection())) || (chainOnly() && !selection()))
             selection()=fx.count ? fx.entries[fx.count-1].id : 0;
         const int index=fx.index(selection());
-        const auto target=index<0 ? (view.bus==Master ? Page::Empty : Page::Instrument)
+        const auto target=index<0 ? (chainOnly() ? Page::Empty : Page::Instrument)
                                  : Page(int(fx.entries[index].type()));
         // Any displaced parameter references must be rebound before use,
         // including after external undo/redo while an inspector is open.
@@ -484,11 +490,11 @@ struct DeviceRack::Private {
         }
         if (!session) { syncStrip(); rebuilding=false; return; }
         auto& fx=bus();
-        if ((selection() && !fx.find(selection())) || (view.bus==Master && !selection()))
+        if ((selection() && !fx.find(selection())) || (chainOnly() && !selection()))
             selection()=fx.count ? fx.entries[fx.count-1].id : 0;
         view.slotId=selection();
         boundIndex=fx.index(view.slotId);
-        page=current()?Page(int(current()->type())):(view.bus==Master?Page::Empty:Page::Instrument);
+        page=current()?Page(int(current()->type())):(chainOnly()?Page::Empty:Page::Instrument);
         midiPage=page==Page::Instrument && instrument().midiPort;
         content = new QWidget(owner);
         auto* layout = new QVBoxLayout(content);
@@ -658,13 +664,14 @@ void DeviceRack::Private::makeInstrument() {
         body->addWidget(destinations);
         bindings.emplace_back([this,destinations,&inst]{
             QStringList names;
-            for(int t=0;t<=Master;++t){
+            for(int t=0;t<BusCount;++t){
                 const auto& chain=song().rack.bus[t];
                 for(int i=0;i<chain.count;++i){
                     const auto* voice=std::get_if<Neptunia>(&chain.entries[i].settings);
                     if(!voice || !voice->enabled || voice->port!=inst.midiPort ||
                        (t<Master && (!song().tracks[t].active || song().rack.instruments[t].midiPort)))continue;
-                    const auto title=t==Master?QString("Master"):QString::fromStdString(song().tracks[t].name);
+                    const auto title=t==Master?QString("Master"):
+                        QString::fromStdString(t>Master?song().rack.routing.groups[t-FirstBus].name:song().tracks[t].name);
                     names<<QString("%1 · Neptunia %2").arg(title.isEmpty()?QString("Track %1").arg(t+1):title).arg(i+1);
                 }
             }
@@ -963,6 +970,10 @@ void DeviceRack::setInsertOpener(std::function<void(int,int)> open) {
         d->choose(id);
         if(open)open(bus,id);
     };
+    d->nextInsert->setProperty("mixerTools",true);
+    d->addButton->setText("Mixer tools…");
+    d->addButton->setAccessibleName("Mixer tools");
+    d->addButton->setFixedWidth(112);
     d->expand->setToolTip("Focus effect slots  ·  Up / Down to select, Enter to edit");
     if(d->session)d->rebuild();
 }
@@ -1015,7 +1026,7 @@ void DeviceRack::setAudition(std::function<void(int,int,int)> hit) {
     refresh();
 }
 void DeviceRack::selectBus(int bus) {
-    if (bus < 0 || bus > Master || d->view.bus == bus) return;
+    if (bus < 0 || bus >= BusCount || d->view.bus == bus) return;
     d->finish(true);
     d->view.bus = bus;
     d->view.trace = {};

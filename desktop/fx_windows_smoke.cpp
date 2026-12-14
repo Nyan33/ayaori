@@ -71,7 +71,11 @@ int fxWindowsSmoke(const QString& dir){
         CHECK(fx.count==0);
         auto* add=rack->findChild<QAbstractButton*>(bus==Master?"nextInsert":"addFx");
         for(const auto* type:{"delay","eq","neptunia","delay"}){
-            CHECK(workflow::choose(w,add,type));
+            if(QString::fromLatin1(type)=="neptunia"){
+                // Only legacy projects carry this processor in their rack.
+                w.edit([&]{fx.insert(fx.count,devices::Fx::Neptunia);});
+                w.mixer->inspect(bus,3);w.editEffect(bus,3);pump();
+            }else CHECK(workflow::choose(w,add,type));
             if(auto* voice=effectDialog(w,bus,3)){
                 voice->close();pump();
             }
@@ -174,10 +178,7 @@ int fxWindowsSmoke(const QString& dir){
     CHECK(popup);
     auto* replace=popup->findChild<QAction*>("fxReplace");
     CHECK(replace);popup->close();replace->trigger();pump();
-    auto* picker=qobject_cast<QDialog*>(QApplication::activeModalWidget());
-    CHECK(picker);
-    auto* query=picker->findChild<QLineEdit*>("catalogSearch");
-    CHECK(query);query->setText("delay");key(*query,Qt::Key_Return);pump();
+    CHECK(workflow::selectMixerTool("delay"));
     CHECK(!fx.find(1) && fx.find(5) && fx.get<Delay>(5).feedback==28 && !trackDelay);
     CHECK(trackVoice && effectDialog(w,Master,1) && w.effectEditors.size()==4);
     QPointer<QDialog> replacement=open(5);

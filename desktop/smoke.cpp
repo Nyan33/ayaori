@@ -254,7 +254,7 @@ int smoke(const QString& dir) {
     CHECK(capture("mixer-compact"));
     auto selected=w.findChild<QPushButton*>("bus1");CHECK(selected);
     selected->click();CHECK(w.mixer->selectedBus()==1 && w.sound.monitor.focus==1);
-    CHECK(!gain->isVisible() && w.findChild<QComboBox*>("monitorBus")->isVisible());
+    CHECK(master->isVisible() && selected->isVisible() && w.findChild<QComboBox*>("monitorBus")->isVisible());
     w.resize(1440,900);QApplication::processEvents();CHECK(gain->isVisible());
     auto hold=w.findChild<QCheckBox*>("holdAnalyzer");
     CHECK(hold);hold->click();CHECK(hold->isChecked());

@@ -84,7 +84,8 @@ public:
         auto box=new QVBoxLayout(this);
         box->setContentsMargins(0,0,0,0);
         box->addWidget(panel);
-        if(bus!=devices::Master)draft.song.activate(bus);
+        if(bus<devices::Master)draft.song.activate(bus);
+        if(bus>devices::Master)draft.song.rack.routing.groups[bus-devices::FirstBus].name="Bus";
         value()=*live();
         base=value().settings;
         auto& fx=draft.song.rack.bus[bus];

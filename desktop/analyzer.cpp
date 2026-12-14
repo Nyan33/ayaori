@@ -88,7 +88,7 @@ void Analyzer::spectrum(QPainter& p,QRect area){
     if(!frames)return;
     p.save();p.setClipRect(plot);p.setRenderHint(QPainter::Antialiasing);
     QPainterPath envelope;
-    auto c=bus==devices::Master?amber:trackColor[bus];
+    auto c=bus>devices::Master?sea:bus==devices::Master?amber:trackColor[bus];
     for(int i=1;i<N/2;++i){
         auto hz=i*(Rate/double(N));
         auto pt=QPointF(x(hz),y(10*std::log10(std::max(energy[i],1e-10))));

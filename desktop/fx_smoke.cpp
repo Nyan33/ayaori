@@ -60,20 +60,18 @@ int fxSmoke(const QString& dir){
     auto& fx=w.song.rack.bus[1];
     for(int i=1;i<=10;++i){
         CHECK(click("addFx"));
-        auto* menu=qobject_cast<QDialog*>(QApplication::activeModalWidget());
-        CHECK(menu && menu->objectName()=="fxCatalog");
-        auto* query=menu->findChild<QLineEdit*>("catalogSearch");
-        auto* results=menu->findChild<QListView*>("catalogResults");
-        CHECK(query && results && results->model()->rowCount()==int(devices::FxCatalog.size()));
+        auto* menu=qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        CHECK(menu && menu->objectName()=="mixerTools");
+        for(const auto& item:devices::FxCatalog){
+            const auto key="add_"+QString::fromUtf8(item.key.data(),qsizetype(item.key.size()));
+            CHECK(bool(menu->findChild<QAction*>(key))==(item.type!=devices::Fx::Neptunia));
+        }
         if(i==1)CHECK(menu->grab().save(dir+"/catalog.png"));
-        query->setText("delay");
-        CHECK(results->model()->rowCount()==1&&results->currentIndex().data(Qt::UserRole).toString()=="delay");
-        key(*query,Qt::Key_Return);pump();
-        CHECK(!QApplication::activeModalWidget());
+        CHECK(workflow::selectMixerTool("delay"));
         w.window()->activateWindow();w.setFocus();pump();
         CHECK(fx.count==i && rack->selectedInsert()==i && rack->selectedPage()==devices::Page::Delay);
     }
-    std::puts("Studio: F9, Bass, ten Add FX -> Delay catalog selections");
+    std::puts("Studio: F9, Bass, ten Mixer tools -> Delay selections");
     auto* list=dynamic_cast<InsertList*>(rack->findChild<QWidget*>("insertList"));
     CHECK(list && list->isVisible());
     auto point=[&](int id,InsertList::Part part){return list->bounds(id,part).center();};

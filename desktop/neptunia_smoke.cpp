@@ -257,7 +257,14 @@ int voiceSmoke(const QString& dir){
     };
     const auto dry=render("Original");
     CHECK(dry && std::abs(fundamental(*dry,0)-220.)<.6);
-    CHECK(choose(w,a->addTrack,"midi-out") && w.song.trackCount()==2 && w.track==1);
+    // A project may still contain the original MIDI Out/Neptunia pair.
+    // These are not entries in a clean install's effect picker.
+    w.edit([&]{
+        w.song.rack.instruments[1]=devices::Instrument::midiOut();
+        w.activateTrack(1,"MIDI Out");
+    });
+    w.select(1,0);pump();
+    CHECK(w.song.trackCount()==2 && w.track==1);
     auto port=[&](int n,bool accept){
         bool shown=false;
         QTimer::singleShot(0,&w,[&]{
@@ -297,8 +304,8 @@ int voiceSmoke(const QString& dir){
     auto* route=w.findChild<QPushButton*>("midiChannelPort1");
     auto* keys=w.findChild<QWidget*>("midiKeys1");
     CHECK(route && route->isVisible() && route->text()=="Port 17" && keys && keys->isVisible());
-    auto* plus=w.findChild<QAbstractButton*>("addFx");
-    CHECK(choose(w,plus,"neptunia"));
+    w.edit([&]{w.song.rack.bus[0].insert(0,devices::Fx::Neptunia);});
+    w.mixer->inspect(0,1);w.editEffect(0,1);pump();
     auto* dialog=w.findChild<QDialog*>("neptuniaDialog");
     auto* panel=dynamic_cast<::neptunia::Editor*>(w.findChild<QWidget*>("neptuniaEditor"));
     CHECK(dialog && panel && panel->isVisible() && panel->port()==1);

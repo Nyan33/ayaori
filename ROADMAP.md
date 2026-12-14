@@ -51,6 +51,10 @@ sink, not physical speakers or a touchscreen.
   30% Mix, change their order, undo/redo and reopen. Check both device-only
   and mixed projects, full and compact layouts and playback versus PCM16 export
   with `--smoke-fx DIR`.
+- [x] Drive a named, pinned Pre-Master through F9, connect parallel
+  and exclusive sends, reject feedback and compare live playback with
+  PCM16 export after reopening. Check legacy source pads, independent FX
+  windows and 820 × 512 touch layout with `--smoke-mixer DIR`.
 - [x] Confirm wet track stems bypass the Master chain and a partial bounce
   matches the same slice of the full render at 44.1, 48 and 96 kHz.
 - [x] In the opt-in Linux Qt build, drive an external Dexed 1.1.1 from

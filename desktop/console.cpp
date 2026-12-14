@@ -31,11 +31,19 @@ ConsoleControl::ConsoleControl(Window& window,int index,bool pan):
     });
 }
 int ConsoleControl::read(const Song& song) const{
-    if(bus==devices::Master)return song.master;
+    if(bus==devices::Master)return balance?song.rack.routing.masterPan:song.master;
+    if(bus>=devices::FirstBus){
+        const auto& group=song.rack.routing.groups[bus-devices::FirstBus];
+        return balance?group.pan:group.gain;
+    }
     return balance?song.tracks[bus].balance:song.value({Param::Gain,bus+1},w.tick());
 }
 void ConsoleControl::assign(Song& song,int value){
-    if(bus==devices::Master)song.master=value;
+    if(bus==devices::Master)(balance?song.rack.routing.masterPan:song.master)=value;
+    else if(bus>=devices::FirstBus){
+        auto& group=song.rack.routing.groups[bus-devices::FirstBus];
+        (balance?group.pan:group.gain)=value;
+    }
     else if(balance)song.tracks[bus].balance=value;
     else song.tracks[bus].gain=value;
 }
@@ -110,7 +118,7 @@ bool ConsoleControl::cancel(){
 }
 void ConsoleControl::mouseDoubleClickEvent(QMouseEvent* e){
     if(e->button()!=Qt::LeftButton || automated)return;
-    before.reset();setValue(balance?50:bus==devices::Master?100:76);
+    before.reset();setValue(balance?50:bus>=devices::Master?100:76);
 }
 void ConsoleControl::wheelEvent(QWheelEvent* e){
     if(before || automated){e->ignore();return;}
@@ -138,7 +146,7 @@ void ConsoleControl::paintDial(QPainter& p){
     QRectF arc=r.adjusted(-1,-1,1,1);
     p.setBrush(Qt::NoBrush);p.setPen(QPen(QColor("#535962"),1.8));
     p.drawArc(arc,225*16,-270*16);
-    p.setPen(QPen(trackColor[bus],2.2));
+    p.setPen(QPen((bus>devices::Master?sea:bus==devices::Master?amber:trackColor[bus]),2.2));
     p.drawArc(arc,90*16,int(std::lround((50-value())*2.7*16)));
     line(p,r.center().x(),r.top()-4,r.center().x(),r.top(),amber);
     if(width()>n+38){
@@ -174,7 +182,7 @@ void ConsoleControl::paintRail(QPainter& p){
         p.setBrush(QColor(0,0,0,13+5*(6-i)));
         p.drawRoundedRect(target.adjusted(4-i,6-i,i-2,i),i+2,i+2);
     }
-    auto stripe=automated || bus==devices::Master ? amber : trackColor[bus];
+    auto stripe=automated ? amber : (bus>devices::Master?sea:bus==devices::Master?amber:trackColor[bus]);
     line(p,x-cap/2-5,y,x+cap/2+5,y,stripe);
     p.drawPixmap(target,art);
 }

@@ -17,6 +17,22 @@
 | 13 | Layout 12 plus per-insert Neptunia tonic and scale. |
 | 14 | Long or dense piano sources and an expanded MIDI register, using the existing rack schema. |
 | 15 | One or more external ABI 2 instruments, alongside the full piano range and existing rack. |
+| 16 | Routing graph, submix chains and independent Master pan; the ayplug array may be empty. |
+
+A non-default routing graph, including a change to Master pan alone,
+selects rack schema 16. The first 16 chains still belong to track slots;
+chain 16 (zero based) is Master, and 17–20 are the optional submixes.
+After the Kinu layers, `groups` stores four rows
+`[name, gain, mute, pinned, pan]` with default values
+`["",100,false,false,50]`. An empty name reserves an unused slot, which
+must have its default settings, an empty chain and the default output.
+`masterPan` ranges from 0 to 100 and defaults to 50. `outputs` stores 21
+post-fader destination masks in chain order. Bit 0 sends to Master; bits
+1–4 select the four group slots. Zero means no output. Master itself
+must have mask zero. Unknown bits, links to absent groups and all cycles
+are rejected. Earlier racks load with every source routed directly to
+Master and all groups unused. They need no upgrade until these defaults
+change. See [the mixer walkthrough](MIXER.md).
 
 Each internal sender stores its own port (1–256); zero identifies an ordinary
 instrument. Each Neptunia insert stores its input port, transpose and formant

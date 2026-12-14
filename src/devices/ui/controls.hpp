@@ -14,16 +14,18 @@ inline const QColor panel("#24282e"), text("#eef0f3"), muted("#aab1bb"),
     amber("#ffb85a"), teal("#78cbb6"), blue("#83b9de"), lilac("#c1a6f1"),
     line("#414850"), recess("#191c20"), shadow("#111417"), steel("#333942");
 inline const auto busColors=[] {
-    std::array<QColor,Master+1> colors;
+    std::array<QColor,BusCount> colors;
     const QColor tracks[]{blue,teal,lilac};
     for (int i=0;i<Master;++i) colors[i]=tracks[i%3];
     colors[Master]=amber;
+    for(int i=FirstBus;i<BusCount;++i)colors[i]=teal;
     return colors;
 }();
 inline const auto busNames=[] {
-    std::array<QString,Master+1> names{"Drums","Bass","Lead"};
+    std::array<QString,BusCount> names{"Drums","Bass","Lead"};
     for (int i=3;i<Master;++i) names[i]=QString("Track %1").arg(i+1);
     names[Master]="Master";
+    for(int i=FirstBus;i<BusCount;++i)names[i]=QString("Bus %1").arg(i-FirstBus+1);
     return names;
 }();
 // A standalone rack keeps its own graphite palette. Embedded in Studio,

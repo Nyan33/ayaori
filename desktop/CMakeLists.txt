@@ -100,6 +100,10 @@ qt_add_resources(AyaoriStudio ayaori_hardware_art
         "${ayaori_hardware}/format-on.png"
         "${ayaori_hardware}/format-off-down.png"
         "${ayaori_hardware}/format-on-down.png")
+qt_add_resources(AyaoriStudio mixer_art
+    PREFIX "/ayaori/mixer" BASE "${CMAKE_CURRENT_SOURCE_DIR}/art/mixer"
+    FILES art/mixer/jack-free.png art/mixer/jack-linked.png
+          art/mixer/jack-source.png art/mixer/jack-down.png)
 qt_add_resources(AyaoriStudio console_art
     PREFIX "/console" BASE "${CMAKE_CURRENT_SOURCE_DIR}/.."
     FILES "${CMAKE_CURRENT_SOURCE_DIR}/../ayaori-knob.png"
@@ -131,6 +135,9 @@ add_test(NAME desktop_kinu_viewport COMMAND AyaoriStudio --smoke-kinu "${CMAKE_C
 set_tests_properties(desktop_kinu_viewport PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;AYAORI_SMOKE_VIEWPORT=1" TIMEOUT 90)
 add_test(NAME desktop_library COMMAND AyaoriStudio --smoke-library "${CMAKE_CURRENT_BINARY_DIR}/proof-library")
 set_tests_properties(desktop_library PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
+target_sources(AyaoriStudio PRIVATE mixer_smoke.cpp)
+add_test(NAME desktop_mixer COMMAND AyaoriStudio --smoke-mixer "${CMAKE_CURRENT_BINARY_DIR}/proof-mixer")
+set_tests_properties(desktop_mixer PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
 target_sources(AyaoriStudio PRIVATE chrome_smoke.cpp)
 add_test(NAME desktop_chrome COMMAND AyaoriStudio --smoke-chrome "${CMAKE_CURRENT_BINARY_DIR}/proof-chrome")
 set_tests_properties(desktop_chrome PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)

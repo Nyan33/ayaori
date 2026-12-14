@@ -4,6 +4,7 @@
 #include "browser.hpp"
 #include <QElapsedTimer>
 #include "smoke_input.hpp"
+#include "fx_workflow.hpp"
 #include "export.hpp"
 #include "src/devices/ui/insert_list.hpp"
 #include <QDialog>
@@ -24,6 +25,11 @@ void pump(){
 bool choose(Window& w, QAbstractButton* opener, const QString& id){
     if(!opener || !opener->isVisible() || !opener->isEnabled())return false;
     tap(opener,opener->rect().center());pump();
+    if(opener->objectName()=="addFx" || opener->objectName()=="nextInsert"){
+        const bool ok=selectMixerTool(id);
+        w.window()->activateWindow();w.setFocus();pump();
+        return ok;
+    }
     auto* picker=qobject_cast<QDialog*>(QApplication::activeModalWidget());
     if(!picker)return false;
     auto* list=picker->findChild<QListView*>("catalogResults");

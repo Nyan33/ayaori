@@ -12,6 +12,7 @@
 Q_LOGGING_CATEGORY(launchLog,"ayaori.startup",QtWarningMsg)
 
 namespace ui { int selectorSmoke(const QString& dir); int aySmoke(const QStringList& args); int voiceSmoke(const QString& dir); int scaleSmoke(const QString& dir); int sessionSmoke(const QString& dir); int phraseSmoke(const QString& dir); int timelineSmoke(const QString& dir); int iconSmoke(const QString& dir); int startupSmoke(const QStringList& args); }
+namespace ui { int mixerSmoke(const QString& dir); }
 
 int main(int argc,char** argv){
     QApplication app(argc,argv);
@@ -38,6 +39,7 @@ int main(int argc,char** argv){
     if(args.value(1)=="--smoke-session")return ui::sessionSmoke(args.value(2));
     if(args.value(1)=="--smoke-scale")return ui::scaleSmoke(args.value(2));
     if(args.value(1)=="--smoke-vst")return ui::vstSmoke(args.value(2),args.value(3),args.value(4));
+    if(args.value(1)=="--smoke-mixer")return ui::mixerSmoke(args.value(2));
     if(args.value(1)=="--smoke-kinu")return ui::kinuSmoke(args.value(2));
     if(args.value(1)=="--smoke-library")return ui::librarySmoke(args.value(2));
     if(args.value(1)=="--smoke-selectors")return ui::selectorSmoke(args.value(2));

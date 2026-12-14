@@ -67,6 +67,7 @@ Window::Window(bool test,QString settingsFile,QString folder):testing(test),sett
     split->setSizes({226,620});
     mixer=new Mixer(*this);mixer->setObjectName("mixer");
     stack->addWidget(mixer,1);
+    for(QWidget* canvas:std::array<QWidget*,4>{this,arrange,roll,mixer})canvas->installEventFilter(this);
     status=new Notice(this);
     connect(&pulse,&QTimer::timeout,this,[this]{
         sound.collect();
@@ -478,7 +479,31 @@ void Window::toggleBrowser(){
     auto& show=browserOpen[int(mode)];show=!show;
     browser->setVisible(show);browseButton->setChecked(show);
 }
+bool Window::eventFilter(QObject* object,QEvent* event){
+    // Handle canvas Tab before QWidget turns it into focus navigation.
+    // Never steal Tab from a control, popup, modal, or a child plug-in.
+    if(event->type()==QEvent::FocusIn){
+        const auto reason=static_cast<QFocusEvent*>(event)->reason();
+        tabTraversal=reason==Qt::TabFocusReason || reason==Qt::BacktabFocusReason;
+    }else if(event->type()==QEvent::MouseButtonPress)tabTraversal=false;
+    else if(event->type()==QEvent::KeyPress && !tabTraversal && !QApplication::activeModalWidget()
+            && !QApplication::activePopupWidget()){
+        auto* key=static_cast<QKeyEvent*>(event);
+        auto* focus=QApplication::focusWidget();
+        if(key->key()==Qt::Key_Tab && key->modifiers()==Qt::NoModifier &&
+           (!focus || focus==object || (object==this && (focus==arrange || focus==roll || focus==mixer)))){
+            if(!key->isAutoRepeat()){
+                auto back=beforeMixer==View::Piano && !song.tracks[track].active?View::Arrange:beforeMixer;
+                changeView(mode==View::Mixer?back:View::Mixer);
+            }
+            key->accept();
+            return true;
+        }
+    }
+    return QWidget::eventFilter(object,event);
+}
 void Window::changeView(View v,int at) {
+    if(v==View::Mixer && mode!=View::Mixer)beforeMixer=mode;
     if(v==View::Piano && !song.tracks[track].active){
         // A checkable toolbar button has already toggled on press. Opening
         // the picker is not a view switch, including on Cancel / async load.

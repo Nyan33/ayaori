@@ -29,6 +29,8 @@ inline bool drumMap(const ayaori::Song& song,int index){
 }
 inline QString channelName(const ayaori::Song& song,int index) {
     if(index==ayaori::devices::Master)return QStringLiteral("Master");
+    if(index>=ayaori::devices::FirstBus && index<ayaori::devices::BusCount)
+        return QString::fromStdString(song.rack.routing.groups[index-ayaori::devices::FirstBus].name);
     if(index<0 || index>=int(song.tracks.size()))return {};
     const auto& track=song.tracks[index];
     if(!track.name.empty())return QString::fromStdString(track.name);
@@ -41,7 +43,7 @@ inline QString channelName(const ayaori::Song& song,int index) {
     }
 }
 inline bool channelVisible(const ayaori::Song& song,int index){
-    if(index==ayaori::devices::Master)return true;
+    if(index>=ayaori::devices::Master)return song.rack.routing.exists(index);
     if(index<0 || index>=int(song.tracks.size()))return false;
     return song.tracks[index].active;
 }

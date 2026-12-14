@@ -113,7 +113,7 @@ void Button::paintEvent(QPaintEvent*) {
         p.setPen(QPen(color,1.8,Qt::SolidLine,Qt::RoundCap));
         p.drawLine(centre-QPoint(6,0),centre+QPoint(6,0));
         p.drawLine(centre-QPoint(0,6),centre+QPoint(0,6));
-        label(p,QRect(88,0,width()-94,height()),"Add effect…",color,14,
+        label(p,QRect(88,0,width()-94,height()),property("mixerTools").toBool()?"Mixer tools…":"Add effect…",color,14,
               Qt::AlignVCenter|Qt::AlignLeft,QFont::DemiBold);
     } else if (style == Tab) {
         p.fillRect(rect(), selected ? panel : underMouse() ? steel : recess);
