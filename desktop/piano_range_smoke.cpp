@@ -49,7 +49,8 @@ void middle(QWidget& target,QPoint pos,QEvent::Type type,Qt::KeyboardModifiers m
 }
 int tryHand(Window& w,TimelinePane& owner,QPoint start,QPoint delta,Qt::KeyboardModifiers mods={}){
     const auto page=owner.page.first;
-    const auto axis=owner.panAxis();
+    auto axis=owner.panAxis();
+    const int initialY=axis.value;
     const auto mode=w.mode;
     const int tick=w.tick(),track=w.track,slot=w.slot,selection=w.roll->selected;
     const auto tool=w.roll->tool;
@@ -57,7 +58,12 @@ int tryHand(Window& w,TimelinePane& owner,QPoint start,QPoint delta,Qt::Keyboard
     const auto at=[&](QPoint d){
         const auto dt=int(std::lround(double(d.x())*owner.page.length/axis.width));
         const int pitchOrY=axis.value+int(std::lround(d.y()*axis.unitsPerPixel));
-        return owner.page.first==page-dt && owner.panAxis().value==pitchOrY;
+        const auto actual=owner.panAxis();
+        if(owner.page.first==page-dt && actual.value==pitchOrY)return true;
+        std::fprintf(stderr,"Pan: expected %d/%d, actual %d/%d, width %d -> %d, capture %d, focus %d\n",
+                     page-dt,pitchOrY,owner.page.first,actual.value,axis.width,actual.width,
+                     int(bool(owner.hand)),int(owner.hasFocus()));
+        return false;
     };
     const auto untouched=[&]{
         return w.song==*expected && !w.history.canUndo() && !w.history.canRedo() &&
@@ -66,9 +72,17 @@ int tryHand(Window& w,TimelinePane& owner,QPoint start,QPoint delta,Qt::Keyboard
             !w.roll->drag && w.roll->sourcePreview<0 && !w.roll->seeking &&
             !w.arrange->range && !w.arrange->curve && !w.arrange->block;
     };
-    CHECK(owner.rect().contains(start) && untouched());
-    middle(owner,start,QEvent::MouseButtonPress,mods);
-    CHECK(owner.hand && at({}) && owner.cursor().shape()==Qt::ArrowCursor);
+    auto press=[&]{
+        // Escape and losing focus can finish a pending splitter layout.
+        // Keep the original musical position, but measure the viewport at
+        // each new press, never after movement or a trip past the edge.
+        axis=owner.panAxis();
+        if(axis.width<=0 || axis.value!=initialY || owner.page.first!=page ||
+           !owner.rect().contains(start) || !untouched())return false;
+        middle(owner,start,QEvent::MouseButtonPress,mods);
+        return owner.hand && at({}) && owner.cursor().shape()==Qt::ArrowCursor;
+    };
+    CHECK(press());
     middle(owner,start+QPoint(1,0),QEvent::MouseMove,mods);
     CHECK(at({}) && owner.cursor().shape()==Qt::ArrowCursor);
     middle(owner,start+delta,QEvent::MouseMove,mods);
@@ -84,7 +98,8 @@ int tryHand(Window& w,TimelinePane& owner,QPoint start,QPoint delta,Qt::Keyboard
     CHECK(!owner.hand && at({}) && owner.cursor().shape()==Qt::ArrowCursor && untouched());
     middle(owner,start+delta,QEvent::MouseButtonRelease,mods);
     for(auto type:{QEvent::FocusOut,QEvent::WindowDeactivate,QEvent::UngrabMouse}){
-        middle(owner,start,QEvent::MouseButtonPress,mods);
+        owner.window()->activateWindow();owner.setFocus(Qt::MouseFocusReason);workflow::pump();
+        CHECK(press());
         middle(owner,start+delta,QEvent::MouseMove,mods);
         CHECK(at(delta));
         if(type==QEvent::FocusOut){
@@ -95,7 +110,8 @@ int tryHand(Window& w,TimelinePane& owner,QPoint start,QPoint delta,Qt::Keyboard
         middle(owner,start+delta,QEvent::MouseButtonRelease,mods);
         CHECK(!owner.hand && at({}) && owner.cursor().shape()==Qt::ArrowCursor && untouched());
     }
-    middle(owner,start,QEvent::MouseButtonPress,mods);
+    owner.window()->activateWindow();owner.setFocus(Qt::MouseFocusReason);workflow::pump();
+    CHECK(press());
     middle(owner,start+delta/2,QEvent::MouseMove,mods);
     middle(owner,start+delta,QEvent::MouseButtonRelease,mods);
     CHECK(!owner.hand && at(delta) && owner.cursor().shape()!=Qt::ClosedHandCursor && untouched());

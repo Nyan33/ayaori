@@ -63,7 +63,17 @@ int menuTest(Window& w,const QString& dir){
     auto* bar=w.menus;
     auto* accessible=QAccessible::queryAccessibleInterface(bar);
     CHECK(accessible && accessible->role()==QAccessible::MenuBar);
-    CHECK(bar->isVisible() && bar->actions().size()==5 && !bar->isNativeMenuBar());
+    if(!bar->fontMetrics().inFont('F')){
+        std::fprintf(stderr,"Qt %s has no UI glyphs. Check the installed fonts and QT_QPA_FONTDIR.\n",
+                     qPrintable(QApplication::platformName()));
+        return 1;
+    }
+    if(!bar->isVisible())
+        std::fprintf(stderr,"Menu collapsed: window %d, menu %d, time %d, font %s\n",
+                     w.width(),bar->sizeHint().width(),w.time->minimumWidth(),qPrintable(bar->fontInfo().family()));
+    CHECK(bar->isVisible());
+    CHECK(bar->actions().size()==5);
+    CHECK(!bar->isNativeMenuBar());
     CHECK(bar->height()==32 && bar->cursor().shape()==Qt::ArrowCursor);
     for(auto* item:bar->actions()){
         const auto key=bar->actionGeometry(item);

@@ -65,6 +65,20 @@ public:
         setAttribute(Qt::WA_Hover);
         setCursor(Qt::ArrowCursor);
     }
+    static void fitItems(QComboBox* field, bool roots=false){
+        // The inset and arrow consume 31 px. Use the polished font, not
+        // sample text from another platform. Reserve both root spellings
+        // up front so changing key cannot move the adjacent snap button.
+        field->ensurePolished();
+        const auto fm=field->fontMetrics();
+        int widest=0;
+        for(int i=0;i<field->count();++i){
+            widest=std::max(widest,fm.horizontalAdvance(field->itemText(i)));
+            if(roots)for(int mode=0;mode<int(modes.size());++mode)
+                widest=std::max(widest,fm.horizontalAdvance(tonicName(i,mode)));
+        }
+        field->setFixedWidth(std::max(field->minimumWidth(),widest+34));
+    }
     void paintEvent(QPaintEvent*) override {
         QStyleOptionComboBox style;
         initStyleOption(&style);
@@ -128,12 +142,11 @@ void Window::buildTools(QBoxLayout* box){
     scaleRoot=combo("scaleRoot","Root note",52);
     scaleRoot->addItems({"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"});
     scaleMode=combo("scaleMode","Highlight notes in this scale",150);
-    for(const auto& mode:modes){
-        const auto label=QString::fromLatin1(mode.name);
-        scaleMode->addItem(label);
-        scaleMode->setFixedWidth(std::max(scaleMode->width(),scaleMode->fontMetrics().horizontalAdvance(label)+34));
-    }
-    scaleMode->view()->setMinimumWidth(178);
+    for(const auto& mode:modes)scaleMode->addItem(QString::fromLatin1(mode.name));
+    RollSelector::fitItems(gridSnap);
+    RollSelector::fitItems(scaleRoot,true);
+    RollSelector::fitItems(scaleMode);
+    scaleMode->view()->setMinimumWidth(std::max(178,scaleMode->width()));
     scaleSnap=button(gridKeys,G::PitchSnap,"Snap new notes and pitch edits to the scale",[this]{
         roll->cancel();
         edit([this]{song.scaleSnap=scaleSnap->isChecked();});

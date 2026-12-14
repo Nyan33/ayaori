@@ -46,6 +46,11 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cmake --build build --config Release --parallel 3
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # Qt's offscreen Windows backend uses FreeType, not the native
+          # font database. Read installed fonts during CTest only. Without
+          # these, even ASCII becomes boxes with the wrong advance widths.
+          $env:QT_QPA_FONTDIR = Join-Path $env:SystemRoot 'Fonts'
+          if (!(Test-Path "$env:QT_QPA_FONTDIR/*.ttf" -PathType Leaf)) { throw 'No system TrueType fonts for Qt' }
           ctest --test-dir build -C Release --output-on-failure --no-tests=error
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Stage a Windows test folder with the native media backend

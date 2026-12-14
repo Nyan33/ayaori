@@ -20,8 +20,11 @@ cmake -S . -B build-android -G Ninja -DCMAKE_BUILD_TYPE=Release \
 cmake --build build-android --target ayaori_core --parallel 3
 ```
 
-Output: `build-android/libayaori_core.a`. This is a static ARM64 library,
-not an app. It has no Android audio output or UI by itself. To check the
+Output: `build-android/libayaori_core.a`. Link the CMake target `ayaori_core`
+to include its Neptunia dependency automatically. For manual linking, pass
+`build-android/third_party/neptunia/libneptunia_dsp.a` after the core archive.
+These are static ARM64 libraries, not an app. They have no Android audio
+output or UI by themselves. To check the
 architecture on a Linux x86-64 build machine:
 
 ```sh
