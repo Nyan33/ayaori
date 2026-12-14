@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "selector.hpp"
 #include "window.hpp"
 #include "ay_host.hpp"
 #include "export.hpp"
@@ -38,7 +39,7 @@ void Window::exportFile(){
     auto inner=column(panel,0,12);
     auto form=new QFormLayout;form->setHorizontalSpacing(18);form->setVerticalSpacing(10);inner->addLayout(form);
     auto combo=[&](QString id,QString title){
-        auto c=new QComboBox;c->setObjectName(id);c->setAccessibleName(title);
+        auto c=new Selector;c->setObjectName(id);c->setAccessibleName(title);
         form->addRow(title,c);return c;
     };
     // Keep the slot number and the pattern suffix visible even for long
