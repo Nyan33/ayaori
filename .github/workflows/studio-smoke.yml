@@ -84,6 +84,14 @@ jobs:
           Copy-Item desktop/NEPTUNIA.md,desktop/AYPLUG.md $dest
           Copy-Item third_party/neptunia/LICENSE "$dest/LICENSES/Neptunia-AGPL-3.0-only.txt"
           Copy-Item third_party/neptunia/NOTICE "$dest/LICENSES/Neptunia-NOTICE.txt"
+          $startup = (New-Item -ItemType Directory -Force "$dest/resources/startup").FullName
+          foreach ($item in 'Ayaori-Spark-Soft-Tail.wav','NOTICE.md') {
+            $inputFile = "build/desktop/Release/resources/startup/$item"
+            if ((Get-FileHash $inputFile).Hash -ne (Get-FileHash "resources/startup/$item").Hash) {
+              throw "Unexpected startup runtime file: $item"
+            }
+            Copy-Item $inputFile $startup
+          }
           $art = (New-Item -ItemType Directory -Force "$dest/resources/neptunia").FullName
           foreach ($item in 'encoder.png','key.png','shell.png','switch.png','LICENSE-assets','NOTICE') {
             $inputFile = "build/desktop/Release/resources/neptunia/$item"

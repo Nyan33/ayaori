@@ -15,6 +15,8 @@ struct Preferences {
     QByteArray outputId;
     int bufferFrames=1024;
     int snap=0,velocity=96,initialBpm=120;
+    QString startupWav; // Empty selects the package default; never part of a song.
+    bool startupSound=true;
     bool audition=true,ghosts=true,hints=true,touch=false;
     bool operator==(const Preferences&) const=default;
 };

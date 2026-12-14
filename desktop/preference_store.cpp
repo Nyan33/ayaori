@@ -39,6 +39,9 @@ Preferences readPreferences(const QString& path){
     p.audition=o.value("audition").toBool(defaults.audition);
     p.hints=o.value("hints").toBool(defaults.hints);
     p.touch=o.value("touch").toBool(defaults.touch);
+    p.startupSound=o.value("startupSound").toBool(defaults.startupSound);
+    const auto jingle=o.value("startupWav").toString();
+    if(jingle.size()<=4096 && QDir::isAbsolutePath(jingle))p.startupWav=jingle;
     auto id=o.value("outputId").toString().toLatin1();
     if(id.size()<=2048)p.outputId=QByteArray::fromBase64(id,QByteArray::AbortOnBase64DecodingErrors);
     if(o.value("version").toInt()>=3){
@@ -62,6 +65,7 @@ bool writePreferences(const QString& path,const Preferences& p) {
                   {"systemVst3",p.folders.systemVst3},
                   {"plugins",QJsonArray::fromStringList(p.folders.paths(Source::Plugins))},
                   {"samples",QJsonArray::fromStringList(p.folders.paths(Source::Samples))},
+                  {"startupSound",p.startupSound},{"startupWav",p.startupWav},
                   {"outputId",QString::fromLatin1(p.outputId.toBase64())},
                   {"bufferFrames",p.bufferFrames},{"velocity",p.velocity},{"snap",p.snap},
                   {"newBpm",p.initialBpm},{"ghosts",p.ghosts},{"audition",p.audition},{"hints",p.hints},{"touch",p.touch}};

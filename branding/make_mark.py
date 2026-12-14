@@ -11,7 +11,7 @@ from mathutils import Vector
 from pathlib import Path
 
 
-def build(folder,draft):
+def build(folder,draft,layers=False):
     letter="A"
     bpy.ops.wm.read_factory_settings(use_empty=True)
     sc=bpy.context.scene
@@ -194,6 +194,19 @@ def build(folder,draft):
                     view.shading.color_type="MATERIAL"
         bpy.ops.wm.save_as_mainfile(filepath=str(folder/(letter+"-Source.blend")),compress=True)
 
+    if layers:
+        compose((0,0,7),(0,0,0),2.62,640,True)
+        sc.cycles.samples=48
+        sc.cycles.adaptive_min_samples=12
+        sc.cycles.adaptive_threshold=.028
+        blades=["Warp","Weft","Shuttle","03   cue"]
+        meshes=[o for o in sc.objects if o.type=="MESH" and not o.hide_render]
+        for layer in ["Base",*blades]:
+            for obj in meshes:
+                obj.visible_camera=obj.name not in blades if layer=="Base" else obj.name==layer
+            render(layer if layer!="03   cue" else "Light")
+        return
+
     compose((-.22,-2.30,7.7),(0,-.045,.05),3.12,496 if draft else 600,False)
     save("Hero")
     render("Hero")
@@ -203,8 +216,8 @@ def build(folder,draft):
 
 if __name__=="__main__":
     args=sys.argv[sys.argv.index("--")+1:]
-    if len(args) not in (1,2) or (len(args)==2 and args[1]!="proof"):
-        raise SystemExit("Supply an output directory and optionally: proof")
+    if len(args) not in (1,2) or (len(args)==2 and args[1] not in ("proof","layers")):
+        raise SystemExit("Supply an output directory and optionally: proof or layers")
     dest=Path(args[0]).resolve()
     dest.mkdir(exist_ok=True,parents=True)
-    build(dest,len(args)>1)
+    build(dest,"proof" in args[1:],"layers" in args[1:])

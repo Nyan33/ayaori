@@ -176,6 +176,24 @@ void Window::settings(SettingsPage initial){
     audio->addRow("Buffer request",frames);
     auto format=new QLabel("48 kHz  ·  Stereo");audio->addRow("Playback",format);
     auto audition=option(audio,"audition","Preview notes when editing",prefs.audition);
+    auto startup=option(audio,"startupSound","Play startup sound",prefs.startupSound);
+    auto jingleRow=new QWidget;
+    auto jingleBox=row(jingleRow,0,6);
+    auto jingle=new QLineEdit(prefs.startupWav);
+    jingle->setObjectName("startupWav");jingle->setReadOnly(true);
+    jingle->setPlaceholderText("Ayaori sound");jingle->setAccessibleName("Startup WAV");
+    jingle->setToolTip(prefs.startupWav);
+    auto chooseJingle=new QPushButton("Browse…"),defaultJingle=new QPushButton("Default");
+    jingleBox->addWidget(jingle,1);jingleBox->addWidget(chooseJingle);jingleBox->addWidget(defaultJingle);
+    audio->addRow("Startup WAV",jingleRow);
+    jingleRow->setEnabled(startup->isChecked());
+    connect(startup,&QCheckBox::toggled,jingleRow,&QWidget::setEnabled);
+    connect(jingle,&QLineEdit::textChanged,jingle,&QLineEdit::setToolTip);
+    connect(defaultJingle,&QPushButton::clicked,jingle,&QLineEdit::clear);
+    connect(chooseJingle,&QPushButton::clicked,&d,[&]{
+        const auto path=QFileDialog::getOpenFileName(&d,"Choose a startup sound",jingle->text(),"PCM WAV (*.wav)");
+        if(!path.isEmpty())jingle->setText(path);
+    });
     auto hint=new QLabel("The driver may adjust the buffer. Set the export rate in File → Export.");
     quiet(hint);audio->addRow(hint);
     auto editing=page(pages,"Editing");
@@ -230,7 +248,7 @@ void Window::settings(SettingsPage initial){
         else if(tab==samples)samples->reset();
         else if(tab==audio->parentWidget()){
             device->setCurrentIndex(0);frames->setCurrentIndex(frames->findData(p.bufferFrames));
-            audition->setChecked(p.audition);
+            audition->setChecked(p.audition);startup->setChecked(p.startupSound);jingle->clear();
         }else if(tab==editing->parentWidget()){
             touch->setChecked(p.touch);snap->setCurrentIndex(p.snap);velocity->setValue(p.velocity);
             bpm->setValue(p.initialBpm);ghosts->setChecked(p.ghosts);
@@ -245,6 +263,7 @@ void Window::settings(SettingsPage initial){
     if(d.exec()!=QDialog::Accepted){revert();return;}
     Preferences next=prefs;next.folders=draft;
     next.outputId=device->currentData().toByteArray();next.bufferFrames=frames->currentData().toInt();
+    next.startupSound=startup->isChecked();next.startupWav=jingle->text();
     next.audition=audition->isChecked();next.snap=snap->currentIndex();next.initialBpm=bpm->value();
     next.touch=touch->isChecked();next.theme=Theme(theme->currentIndex());next.accent=Accent(accent->currentIndex());
     next.velocity=velocity->value();next.ghosts=ghosts->isChecked();

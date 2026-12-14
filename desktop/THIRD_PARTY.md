@@ -46,3 +46,9 @@ are in `docs/LINUX.md` inside Ayaori-source.zip; Windows uses the matching
 MSVC build in `.github/workflows/studio-smoke.yml`. VST is a trademark of
 Steinberg Media Technologies GmbH. Dexed is a test dependency only; no
 third-party instrument or compatibility runtime is packaged.
+
+The startup card embeds Manrope and DM Mono under SIL OFL 1.1; their notices
+are embedded with the fonts and included in `branding/startup/` in the
+corresponding source. The optional startup recording is a separate file with
+its own terms in `resources/startup/NOTICE.md`. It is not part of the EXE
+or relicensed under the software's GPL license, and no voice library ships.

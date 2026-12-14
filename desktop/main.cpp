@@ -1,20 +1,30 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "window.hpp"
+#include "startup.hpp"
 #include <QApplication>
 #include <QScreen>
+#include <QStandardPaths>
+#include <QStyle>
+#include <QFutureWatcher>
+#include <QLoggingCategory>
+#include <QtConcurrentRun>
 
-namespace ui { int aySmoke(const QStringList& args); int voiceSmoke(const QString& dir); int scaleSmoke(const QString& dir); int sessionSmoke(const QString& dir); int phraseSmoke(const QString& dir); int timelineSmoke(const QString& dir); int iconSmoke(const QString& dir); }
+Q_LOGGING_CATEGORY(launchLog,"ayaori.startup",QtWarningMsg)
+
+namespace ui { int aySmoke(const QStringList& args); int voiceSmoke(const QString& dir); int scaleSmoke(const QString& dir); int sessionSmoke(const QString& dir); int phraseSmoke(const QString& dir); int timelineSmoke(const QString& dir); int iconSmoke(const QString& dir); int startupSmoke(const QStringList& args); }
 
 int main(int argc,char** argv){
     QApplication app(argc,argv);
     app.setOrganizationName("Ayaori");
     app.setApplicationName("Ayaori Studio");
+    app.setApplicationVersion(AYAORI_VERSION);
     QIcon mark(":/studio/ayaori.png");
     mark.addFile(":/studio/ayaori-16.png",QSize(16,16));
     mark.addFile(":/studio/ayaori-32.png",QSize(32,32));
     app.setWindowIcon(mark);
     ui::style();
     auto args=app.arguments();
+    if(args.value(1)=="--smoke-startup")return ui::startupSmoke(args);
     if(args.value(1)=="--smoke-ayplug")return ui::aySmoke(args);
 #ifdef AYAORI_HAS_NOTE_SLIDES
     if(args.value(1)=="--smoke-slides")return ui::slidesSmoke(args.value(2));
@@ -34,11 +44,50 @@ int main(int argc,char** argv){
     if(args.value(1)=="--smoke-fx-windows")return ui::fxWindowsSmoke(args.value(2));
     if(args.value(1)=="--smoke-fx")return ui::fxSmoke(args.value(2));
     if(args.value(1)=="--smoke")return ui::smoke(args.value(2));
-    auto window=std::make_unique<ui::Window>();
-    auto& w=*window;
-    if(!args.value(1).isEmpty())w.openFile(args.value(1));
-    QSize screen=app.primaryScreen()->availableSize();
-    w.resize(QSize(1440,900).boundedTo(screen-QSize(48,72)));
-    w.show();
+    if(args.value(1).startsWith("--"))return 2;
+    const auto settings=QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)+"/preferences.json";
+    const auto projectFile=args.value(1);
+    const bool opening=!projectFile.isEmpty();
+    const bool reduce=qEnvironmentVariableIsSet("AYAORI_REDUCE_MOTION")
+        || app.style()->styleHint(QStyle::SH_Widget_Animation_Duration)==0;
+    QElapsedTimer launchTime;launchTime.start();
+    auto splash=std::make_unique<ui::StartupSplash>(reduce);
+    ui::StartupJingle jingle(&app);
+    std::unique_ptr<ui::Window> window;
+    splash->show();
+    splash->advance(ui::StartupStage::Preferences,opening);
+    auto showStudio=[&](const QString& error){
+        auto& w=*window;
+        QSize screen=app.primaryScreen()->availableSize();
+        w.resize(QSize(1440,900).boundedTo(screen-QSize(48,72)));
+        w.show();
+        splash.reset();
+        qCDebug(launchLog)<<"Studio shown in"<<launchTime.elapsed()<<"ms; opening requested:"<<opening<<"; opened:"<<(!w.file.isEmpty());
+        if(!error.isEmpty())w.error(error);
+    };
+    QTimer::singleShot(0,&app,[&]{
+        jingle.start(ui::readPreferences(settings));
+        splash->advance(ui::StartupStage::Workspace,opening);
+        window=std::make_unique<ui::Window>(false,settings);
+        if(!opening){showStudio({});return;}
+        splash->advance(ui::StartupStage::Project,true);
+        // Parse and validate the user's startup document away from the GUI.
+        // Widget construction and applying the result remain on the UI thread.
+        using Opening=std::pair<std::shared_ptr<ayaori::Song>,QString>;
+        auto* task=new QFutureWatcher<Opening>(&app);
+        QObject::connect(task,&QFutureWatcherBase::finished,&app,[&,task]{
+            auto [song,error]=task->result();
+            task->deleteLater();
+            if(song){
+                try{window->load(std::move(*song),projectFile);}
+                catch(const std::exception& e){error=QString::fromUtf8(e.what());}
+            }
+            showStudio(error);
+        });
+        task->setFuture(QtConcurrent::run([projectFile]() -> Opening {
+            try{return {std::make_shared<ayaori::Song>(ayaori::readSong(ui::pathOf(projectFile))),{}};}
+            catch(const std::exception& e){return {{},QString::fromUtf8(e.what())};}
+        }));
+    });
     return app.exec();
 }

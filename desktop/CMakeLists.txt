@@ -56,6 +56,32 @@ qt_add_resources(AyaoriStudio studio_icons
     FILES "${CMAKE_CURRENT_SOURCE_DIR}/../branding/ayaori.png"
           "${CMAKE_CURRENT_SOURCE_DIR}/../branding/ayaori-16.png"
           "${CMAKE_CURRENT_SOURCE_DIR}/../branding/ayaori-32.png")
+target_sources(AyaoriStudio PRIVATE startup.cpp)
+target_compile_definitions(AyaoriStudio PRIVATE AYAORI_VERSION="${PROJECT_VERSION}")
+set(startup_art "${PROJECT_SOURCE_DIR}/branding/startup")
+qt_add_resources(AyaoriStudio startup_art
+    PREFIX "/startup" BASE "${startup_art}"
+    FILES "${startup_art}/card.png" "${startup_art}/A-Base.png" "${startup_art}/A-Shuttle.png"
+          "${startup_art}/A-Warp.png" "${startup_art}/A-Weft.png" "${startup_art}/A-Light.png"
+          "${startup_art}/Manrope_400Regular.ttf" "${startup_art}/Manrope_700Bold.ttf"
+          "${startup_art}/DMMono_400Regular.ttf" "${startup_art}/OFL-Manrope.txt" "${startup_art}/OFL-DM-Mono.txt")
+option(AYAORI_PACKAGE_STARTUP_JINGLE "Copy the noncommercial startup sound beside Studio" ON)
+if(AYAORI_PACKAGE_STARTUP_JINGLE)
+    set(startup_audio "${PROJECT_SOURCE_DIR}/resources/startup")
+    if(CMAKE_CONFIGURATION_TYPES)
+        foreach(config IN LISTS CMAKE_CONFIGURATION_TYPES)
+            configure_file("${startup_audio}/Ayaori-Spark-Soft-Tail.wav" "${CMAKE_CURRENT_BINARY_DIR}/${config}/resources/startup/Ayaori-Spark-Soft-Tail.wav" COPYONLY)
+            configure_file("${startup_audio}/NOTICE.md" "${CMAKE_CURRENT_BINARY_DIR}/${config}/resources/startup/NOTICE.md" COPYONLY)
+        endforeach()
+    else()
+        configure_file("${startup_audio}/Ayaori-Spark-Soft-Tail.wav" "${CMAKE_CURRENT_BINARY_DIR}/resources/startup/Ayaori-Spark-Soft-Tail.wav" COPYONLY)
+        configure_file("${startup_audio}/NOTICE.md" "${CMAKE_CURRENT_BINARY_DIR}/resources/startup/NOTICE.md" COPYONLY)
+    endif()
+endif()
+target_sources(AyaoriStudio PRIVATE startup_smoke.cpp)
+add_test(NAME desktop_startup COMMAND AyaoriStudio --smoke-startup
+    "${CMAKE_CURRENT_BINARY_DIR}/proof-startup" "${AYAORI_PACKAGE_STARTUP_JINGLE}")
+set_tests_properties(desktop_startup PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 20)
 qt_add_resources(AyaoriStudio console_art
     PREFIX "/console" BASE "${CMAKE_CURRENT_SOURCE_DIR}/.."
     FILES "${CMAKE_CURRENT_SOURCE_DIR}/../ayaori-knob.png"

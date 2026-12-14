@@ -49,6 +49,8 @@ int persistenceTest(){
     auto p=readPreferences(path);
     REQUIRE(p.folders==Folders() && p.outputId=="abc" && p.velocity==101 && p.touch && p.bufferFrames==256);
     REQUIRE(p.theme==Theme::Graphite && p.accent==Accent::Automatic && p.folders.systemVst3);
+    REQUIRE(p.startupSound && p.startupWav.isEmpty());
+    p.startupSound=false;p.startupWav=dir.filePath("音声.wav");
     p.theme=Theme::Midnight;p.accent=Accent::Lilac;p.folders.systemVst3=false;
     REQUIRE(p.folders.add(Source::Plugins,dir.filePath("音源"))==FolderResult::Added);
     REQUIRE(p.folders.add(Source::Samples,dir.filePath("DRUMS /06"))==FolderResult::Added);
@@ -63,7 +65,7 @@ int persistenceTest(){
 #ifndef Q_OS_WIN
     REQUIRE(migrated.folders.paths(Source::Plugins)==QStringList{"/legacy"});
 #endif
-    REQUIRE(replace(R"({"version":3,"theme":999,"accent":-1,"systemVst3":"wrong"})"));
+    REQUIRE(replace(R"({"version":3,"theme":999,"accent":-1,"systemVst3":"wrong","startupSound":"wrong","startupWav":"relative.wav"})"));
     REQUIRE(readPreferences(path)==Preferences{});
     for(const auto& damaged:{QByteArray("garbage"),QByteArray("{\"version\":99}"),QByteArray(550000,'A')}){
         REQUIRE(replace(damaged) && readPreferences(path)==Preferences() && !writePreferences(path,p));
