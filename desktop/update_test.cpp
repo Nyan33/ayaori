@@ -272,12 +272,8 @@ void testCatalog() {
         const auto kinu=products.value("kinu");
         CHECK(kinu.product.version=="1.0.0" &&
               kinu.product.releaseUrl.endsWith("/releases/tag/v1.0.0"));
-        if (kinu.target.startsWith("linux-"))
-            CHECK(!kinu.product.available && kinu.product.reason=="Windows only" &&
-                  kinu.product.bytes==0 && kinu.digest.isEmpty() && kinu.shippedInventory.isEmpty());
-        else
-            CHECK(kinu.product.available && kinu.product.reason.isEmpty() &&
-                  kinu.product.bytes>0 && !kinu.digest.isEmpty());
+        CHECK(kinu.product.available && kinu.product.reason.isEmpty() &&
+              kinu.product.bytes>0 && !kinu.digest.isEmpty() && !kinu.shippedInventory.isEmpty());
         const auto ivory=products.value("ivory-cart");
         CHECK(ivory.product.version=="1.0.0" && ivory.product.available &&
               ivory.product.releaseUrl.endsWith("/releases/tag/v1.0.0"));
@@ -522,7 +518,6 @@ void releases(const QString& dir) {
             const auto directory=root+"/"+a.spec.bundle();
             verifyBundle(a,directory);
             if (a.spec.id=="kinu"){
-                CHECK(target=="windows-x86_64");
                 CHECK(QDir(directory+"/Presets").entryList({"*.aypreset"},QDir::Files).size()==108);
                 CHECK(QDir(directory+"/media").entryList({"*.bin"},QDir::Files).size()==108);
             }

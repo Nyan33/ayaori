@@ -88,10 +88,11 @@ def pins(root: Path | None):
                 or release["html_url"] != f"{owner}/tag/v{version}"):
             raise ValueError(f"Not the designated stable release: {repo}")
         for platform in ("windows-x86_64", "linux-x86_64"):
-            if key == "kinu" and platform != "windows-x86_64":
-                continue  # Kinu 1.0.0 only publishes a stable Windows ZIP.
-            filename = (f"Kinu-{version}-Windows-x64.zip" if key == "kinu"
-                        else f"{stem}-{version}-{platform}{suffix}.zip")
+            if key == "kinu":
+                os_suffix = "Windows-x64" if platform == "windows-x86_64" else "Linux-x64"
+                filename = f"Kinu-{version}-{os_suffix}.zip"
+            else:
+                filename = f"{stem}-{version}-{platform}{suffix}.zip"
             matches = [a for a in release["assets"] if a["name"] == filename]
             if len(matches) != 1:
                 raise ValueError(f"Missing or ambiguous release asset: {filename}")
