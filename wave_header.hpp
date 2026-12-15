@@ -2,6 +2,8 @@
 #pragma once
 #include "export.hpp"
 #include <cstdint>
+#include <bit>
+#include <cmath>
 #include <ostream>
 
 namespace ayaori::io {
@@ -12,12 +14,22 @@ struct WaveHeader {
     int bytes,stride,channels,rate,frames;
     uint64_t dataSize,pad,riffSize;
     bool rf64;
-    WaveHeader(const ExportSpec& opts,int count) noexcept
+    WaveHeader(const ExportSpec& opts,int count,uint64_t trailingChunks=0) noexcept
         : fp(opts.encoding==Encoding::Float32),
           bytes(fp?4:opts.encoding==Encoding::Pcm24?3:2),
           stride(bytes*opts.channels),channels(opts.channels),rate(opts.rate),frames(count),
           dataSize(uint64_t(count)*stride),pad(dataSize&1),
-          riffSize((fp?50:36)+dataSize+pad),rf64(riffSize>UINT32_MAX) {}
+          riffSize((fp?50:36)+dataSize+pad+trailingChunks),rf64(riffSize>UINT32_MAX) {}
+    static int32_t pcm(float v,int depth) noexcept {
+        if(depth==16)return quantize(v);
+        return int32_t(std::clamp(std::lround(8388608.*std::clamp(v,-1.f,1.f)),-8388608L,8388607L));
+    }
+    void pack(std::span<const float> samples,char* dest) const noexcept {
+        for(float v:samples){
+            uint32_t bits=fp?std::bit_cast<uint32_t>(v):uint32_t(pcm(v,bytes*8));
+            for(int j=0;j<bytes;++j){*dest++=char(bits&0xff);bits>>=8;}
+        }
+    }
     void write(std::ostream& out) const {
         auto put=[&](uint64_t x,int n){while(n--){out.put(char(x&0xff));x>>=8;}};
         if(rf64) {

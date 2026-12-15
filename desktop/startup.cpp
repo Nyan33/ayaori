@@ -16,6 +16,7 @@
 #include <QRadialGradient>
 #include <QScreen>
 #include <QStyle>
+#include <QVariantAnimation>
 #include <QtConcurrentRun>
 #include <algorithm>
 #include <cmath>
@@ -105,18 +106,48 @@ void StartupSplash::advance(StartupStage next,bool openProject){
     repaint();
 }
 
+void StartupSplash::intoSetup(const QRect& screen,std::function<void()> finished){
+    animation.stop();
+    progress=1;
+    label="Studio ready";
+    setAccessibleDescription(label);
+    if(reduced){finished();return;}
+    const QRect start=geometry();
+    auto* transition=new QVariantAnimation(this);
+    transition->setDuration(690);
+    transition->setStartValue(0.);
+    transition->setEndValue(1.);
+    connect(transition,&QVariantAnimation::valueChanged,this,[this,start,screen](const QVariant& v){
+        const auto t=v.toReal();
+        expansion=t;
+        const auto k=smooth(t,.25,1.);
+        const auto at=[k](int a,int b){return qRound(a+(b-a)*k);};
+        setGeometry(at(start.x(),screen.x()),at(start.y(),screen.y()),
+                    at(start.width(),screen.width()),at(start.height(),screen.height()));
+        update();
+    });
+    connect(transition,&QVariantAnimation::finished,this,std::move(finished));
+    transition->start(QAbstractAnimation::DeleteWhenStopped);
+}
+
 void StartupSplash::paintEvent(QPaintEvent*){
     QPainter p(this);
     p.setRenderHints(QPainter::Antialiasing|QPainter::SmoothPixmapTransform|QPainter::TextAntialiasing);
     p.scale(qreal(width())/W,qreal(height())/H);
     p.fillRect(QRect(0,0,W,H),QColor("#0c0e11"));
-    p.drawPixmap(QRect(0,0,W,H),card);
-    const auto t=reduced?1.55:clock.elapsed()*.001;
+    const auto travel=smooth(expansion,.25,1.);
+    const int dx=qRound(53*travel),dy=qRound(51*travel);
+    p.drawPixmap(QRect(0,0,W,H),card,card.rect().adjusted(dx,dy,-dx,-dy));
+    const auto t=reduced?1.55:std::max(clock.elapsed()*.001,expansion*1.55);
     const auto rise=settle(t,0,.72),lit=smooth(t,.72,1.34);
     const auto impact=std::exp(-std::pow((t-1.34)/.23,2.0));
     p.save();
-    p.translate(371,336+28*(rise-1));p.rotate((rise-1)*3.2);
-    const auto zoom=(465./640)*(1.12-rise*.12);p.scale(zoom,zoom);p.translate(-320,-320);
+    const auto x=371*(1-travel)+50.*W/width()*travel;
+    const auto y=(336+28*(rise-1))*(1-travel)+45.*H/height()*travel;
+    p.translate(x,y);p.rotate((rise-1)*3.2*(1-travel));
+    const auto zoom=(465./640)*(1.12-rise*.12)*(1-travel);
+    p.scale(zoom+64.*W/width()/640*travel,zoom+64.*H/height()/640*travel);
+    p.translate(-320,-320);
     p.drawPixmap(0,0,base);p.drawPixmap(0,0,darkLight);
     auto blade=[&](const QPixmap& image,qreal delay,qreal x,qreal y){
         const auto u=settle(t,delay,delay+.64);
@@ -142,6 +173,7 @@ void StartupSplash::paintEvent(QPaintEvent*){
         p.fillRect(QRect(136,115,322,290),halo);
     }
     p.restore();
+    p.setOpacity(1-smooth(expansion,.12,.58));
     QPainterPath name;
     name.setFillRule(Qt::WindingFill);
     name.addText(690,359,face(manrope,166,true,-8),"Ayaori");
@@ -150,6 +182,7 @@ void StartupSplash::paintEvent(QPaintEvent*){
     chrome.setColorAt(0,QColor("#fafaf8"));chrome.setColorAt(.56,QColor("#edeff0"));chrome.setColorAt(1,QColor("#bec4cb"));
     p.fillPath(name,chrome);
     p.setPen(QColor("#b1bac8"));p.setFont(face(manrope,34,true,12));p.drawText(703,452,"STUDIO");
+    p.setOpacity(1-smooth(expansion,0,.39));
     auto bar=[&](QRectF bounds,int radius,const QBrush& brush){p.setPen(Qt::NoPen);p.setBrush(brush);p.drawRoundedRect(bounds,radius,radius);};
     bar(QRectF(116,625,1208,15),7,QColor("#525962"));
     bar(QRectF(116,624,1208,15),7,QColor("#0c0d0f"));

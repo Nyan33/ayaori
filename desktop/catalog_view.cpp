@@ -120,7 +120,7 @@ CatalogView::CatalogView(Window& window,CatalogUse purpose,int channel,bool repl
         vstFilter->setCheckable(true);vstFilter->setText("VST3");
         vstFilter->setAccessibleName("Show VST3 plug-ins");
         vstFilter->setToolTip("Show installed VST3 plug-ins");
-        vstFilter->setStyleSheet("QToolButton{background:palette(button);color:#c1c8d1;border:1px solid palette(shadow);"
+        vstFilter->setStyleSheet("QToolButton{background:palette(button);color:palette(button-text);border:1px solid palette(shadow);"
                                  "border-radius:3px;padding:4px;font-size:11px;}"
                                  "QToolButton:checked{color:palette(highlight);border-color:palette(highlight);}"
                                  "QToolButton:hover, QToolButton:focus{border-color:palette(highlight);}");
@@ -148,7 +148,7 @@ CatalogView::CatalogView(Window& window,CatalogUse purpose,int channel,bool repl
     auto* hints=column(noResults,0,2);
     hints->addStretch();
     empty=new QLabel;empty->setTextFormat(Qt::PlainText);empty->setAlignment(Qt::AlignCenter);
-    empty->setStyleSheet("color:#aab1bb;");empty->setWordWrap(true);
+    empty->setWordWrap(true);
     empty->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
     empty->setObjectName("catalogEmpty");
     hints->addWidget(empty);

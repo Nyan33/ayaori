@@ -57,7 +57,10 @@ is not the Studio editor.
    Master and use **Mixer tools…** to add a processor. Each slot has its
    own bypass and Mix. Click two effect names to adjust them side by side.
    For a shared submix, [route tracks through a bus](docs/WORKSPACE.md#mixer).
-5. Save, then use **File → Export audio or MIDI** (**Ctrl+Shift+R**).
+5. Set optional tags and artwork in **Project Info** (**F11**). Save, then
+   use **File → Export audio or MIDI** (**Ctrl+Shift+R**). The packaged
+   Windows build can write WAV, FLAC, MP3 and Ogg Opus in one pass.
+   Private project notes stay in the project.
 
 [All shortcuts and gestures](docs/WORKSPACE.md) · [Project format](desktop/FORMAT.md) · [Export and stems](desktop/EXPORT.md)
 

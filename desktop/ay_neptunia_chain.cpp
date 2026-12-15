@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "../engine.hpp"
+#include "../export.hpp"
+#include <algorithm>
 #include "../project.hpp"
 #include "../src/devices/player.hpp"
 #include "../src/devices/ay_effect.hpp"
@@ -36,6 +38,19 @@ int main(int argc,char** argv) try {
         auto player=std::make_unique<devices::Player>(*plan);
         Audio out;
         player->render(*plan,0,frames,out.data());
+        // Multi-format export must not drop the approved effect when it
+        // changes from the playback block size to its 2048-frame fan-out.
+        if(external && on && mix==100){
+            ExportSpec opts;opts.rate=hz;opts.end=2*PPQ;
+            size_t compared=0;
+            streamExport(*reopened,opts,[&](int bus,std::span<const float> pcm){
+                const auto n=std::min(pcm.size(),out.size()-compared);
+                if(bus!=int(Bus::Mix) || !std::equal(pcm.begin(),pcm.begin()+n,out.begin()+compared))
+                    throw std::runtime_error("Neptunia export differs from Studio playback");
+                compared+=n;
+            },nullptr,{},{},{},factory);
+            if(compared!=out.size())throw std::runtime_error("Truncated Neptunia stream");
+        }
         return out;
     };
     for(int hz:{44100,48000,96000}){
@@ -48,5 +63,5 @@ int main(int argc,char** argv) try {
             if(mix!=0 && a==dry)return 6;
         }
     }
-    std::cout<<"Neptunia .ayplug in Studio Player: 44.1/48/96 kHz, 1/2 slots, mix 0/30/100, bypass. Exact built-in PCM.\n";
+    std::cout<<"Neptunia .ayplug in Studio Player: 44.1/48/96 kHz, 1/2 slots, mix 0/30/100, bypass. Exact built-in PCM and matching export stream.\n";
 } catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

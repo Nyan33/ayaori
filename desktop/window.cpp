@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "window.hpp"
+#include "audio_clip_view.hpp"
+#include "audio_editor.hpp"
 #include "ay_host.hpp"
 #include "load_meter.hpp"
 #include "channels.hpp"
@@ -55,7 +57,7 @@ Window::Window(bool test,QString settingsFile,QString folder):testing(test),sett
     stack->addWidget(split,1);
     arrange=new Arrangement(*this);arrange->setObjectName("arrangement");arrange->setMinimumHeight(155);
     arrange->setAcceptDrops(true);arrange->setMouseTracking(true);
-    arrange->setAccessibleName("Drop an instrument or double-click empty space to add a track. Drag the ruler to loop. Double-click a pattern for piano roll or an automation clip for points.");
+    arrange->setAccessibleName("Drop a WAV on an audio track to layer clips. Drag the triangles to fade or the circles to bend. Double-click audio to edit its waveform. Drag the ruler to loop. Double-click a pattern for piano roll or an automation clip for points.");
     arrange->setFocusPolicy(Qt::StrongFocus);
     split->addWidget(arrange);
     rollBox=new QWidget;auto bottom=column(rollBox);buildTools(bottom);
@@ -162,9 +164,9 @@ protected:
             const int flags=Qt::AlignCenter|Qt::TextSingleLine|Qt::TextShowMnemonic|
                             (hints?0:Qt::TextHideMnemonic);
             auto caption=key.translated(0,int(down)-1);
-            p.setPen(QColor(0,0,0,135));
+            p.setPen(ink.lightness()<128?QColor(255,255,255,140):QColor(0,0,0,135));
             p.drawText(caption.translated(0,1),flags,option.text);
-            p.setPen(!enabled?low:down?amber:selected?ink:QColor("#dee2e8"));
+            p.setPen(!enabled?low:down?amber:selected || ink.lightness()<128?ink:QColor("#dee2e8"));
             p.drawText(caption,flags,option.text);
         }
     }
@@ -203,6 +205,9 @@ void Window::buildMenus() {
     addMenu=menus->addMenu("&Add");
     auto* add=addMenu->addAction("Add &Plug-in…",QKeySequence("Ctrl+Shift+T"),this,[this]{addInstrument();});
     add->setObjectName("addInstrumentTrack");
+    auto* audio=addMenu->addAction("&Audio clip…",this,[this]{importAudio(*this,tick());});
+    audio->setObjectName("addAudioClip");
+    connect(addMenu,&QMenu::aboutToShow,this,[this,audio]{audio->setEnabled(freeTrack()>=0);});
     // Internal MIDI routing is deliberately not a synthesizer result.
     auto* midi=addMenu->addAction("&MIDI Out",this,[this]{
         const int target=freeTrack();
@@ -240,6 +245,7 @@ void Window::buildMenus() {
         arrange->fitSong();
     })->setObjectName("fitArrangement");
     projectMenu=menus->addMenu("&Project");
+    projectMenu->addAction("Project &Info…",QKeySequence(Qt::Key_F11),this,[this]{projectInfo();})->setObjectName("projectInfo");
     projectMenu->addAction(add); // share the existing shortcut, not a duplicate binding
     ay->menu(projectMenu);
     auto* vst=projectMenu->addMenu("VST3");
@@ -297,6 +303,15 @@ void Window::buildMenus() {
     projectMenu->addSeparator();
     projectMenu->addAction("Project settings…",QKeySequence("Alt+Return"),this,[this]{signature(0);});
     projectMenu->addAction("Time signature at playhead…",this,[this]{signature(tick());});
+    autoCrossfadeAction=projectMenu->addAction("Auto crossfade");
+    autoCrossfadeAction->setObjectName("autoCrossfade");
+    autoCrossfadeAction->setCheckable(true);
+    autoCrossfadeAction->setToolTip("Crossfade overlapping audio clips on the same track. Off removes automatic transitions, not manual fades.");
+    connect(autoCrossfadeAction,&QAction::triggered,this,[this](bool on){
+        if(song.autoCrossfade==on)return;
+        arrange->cancel();
+        edit([&]{song.autoCrossfade=on;});
+    });
     auto* sampleMenu=projectMenu->addMenu("Sample");
     auto rootKey=sampleMenu->addAction("Sample root note…",this,[this]{
         auto& sample=song.tracks[track].sample;
@@ -324,7 +339,7 @@ void Window::buildMenus() {
     reset->setObjectName("sampleChangeSource");
     connect(projectMenu,&QMenu::aboutToShow,this,[this,sampleMenu,rootKey,reset,hasPatch]{
         const auto& slot=song.tracks[track].sample;
-        sampleMenu->menuAction()->setVisible(slot.data && !song.tracks[track].external.binding &&
+        sampleMenu->menuAction()->setVisible(slot.data && !slot.region && !song.tracks[track].external.binding &&
                                            !song.rack.instruments[track].enabled);
         rootKey->setText(slot.data?trackTitle(track)+" sample root: "+pitchLabel(slot.rootKey,prefs.noteLabels)+"…":"Sample root note…");
         reset->setText(song.tracks[track].generator>=0 || hasPatch()?
@@ -381,7 +396,7 @@ void Window::buildTransport(QBoxLayout* box){
     followPlayhead->setObjectName("followPlayhead");followPlayhead->setCheckable(true);
     gap(transport,0);
     auto display=new QWidget;display->setObjectName("timeDisplay");
-    display->setStyleSheet("#timeDisplay{background:palette(base); border-radius:4px; border:1px solid #111419;}");
+    display->setStyleSheet("#timeDisplay{background:palette(base); border-radius:4px; border:1px solid palette(shadow);}");
     display->setFixedHeight(34);auto d=row(display,0,12);d->setContentsMargins(12,0,12,0);
     time=label(d,"00.00.00",ink,17,true,true);// A stable width keeps the transport still when the bar number grows.
     time->setMinimumWidth(time->fontMetrics().horizontalAdvance("32769.32.16")+2);
@@ -557,6 +572,10 @@ bool Window::eventFilter(QObject* object,QEvent* event){
 }
 void Window::changeView(View v,int at) {
     if(v==View::Mixer && mode!=View::Mixer)beforeMixer=mode;
+    if(v==View::Piano && song.tracks[track].sample.region){
+        if(views[int(View::Piano)])views[int(View::Piano)]->setChecked(false);
+        editAudioClip(*this,track);return;
+    }
     if(v==View::Piano && !song.tracks[track].active){
         // A checkable toolbar button has already toggled on press. Opening
         // the picker is not a view switch, including on Cancel / async load.
@@ -654,6 +673,7 @@ void Window::select(int t,int s) {
         roll->referenceTick=tick();roll->fullLength=false;
     }
     roll->cancel();track=t;slot=s;roll->activeSlide=roll->selected=-1;
+    if(mode==View::Piano && song.tracks[t].sample.region)changeView(View::Arrange);
     // Keep an explicit playlist selection and F9's destination in sync.
     // The Master is not a MIDI track; selecting it never reassigns notes.
     if(mode!=View::Mixer && song.tracks[t].active && mixer->selectedBus()!=t)mixer->inspect(t);
@@ -674,6 +694,7 @@ void Window::togglePlay() {
     refresh();
 }
 void Window::preview(int pitch,int velocity) {
+    if(song.tracks[track].sample.region)return;
     if(!prefs.audition || song.rack.instruments[track].midiPort)return;
     if(song.tracks[track].ay.binding){ay->preview(track,0,pitch,velocity/127.f);return;}
     if(song.tracks[track].external.binding) {
@@ -709,6 +730,7 @@ void Window::sync(){
     syncKinu();syncEffects();
     setWindowTitle((file.isEmpty()?QString("Untitled"):QFileInfo(file).fileName())+
                    (saved==song?"":" *")+(mode==View::Piano?"  ·  "+trackTitle(track):QString())+"  ·  Ayaori");
+    autoCrossfadeAction->setChecked(song.autoCrossfade);
     undoAction->setEnabled(history.canUndo());
     redoAction->setEnabled(history.canRedo());
     QSignalBlocker b(tempo);
@@ -751,6 +773,7 @@ void Window::publish(bool keepTime){
         for(int t=0;t<int(song.tracks.size());++t)if(song.tracks[t].active){track=t;break;}
         if(!song.tracks[track].active && mode==View::Piano)changeView(View::Arrange);
     }
+    if(mode==View::Piano && song.tracks[track].sample.region)changeView(View::Arrange);
     ay->refresh();
     rebuildLive(keepTime);
     refreshVst();
@@ -873,6 +896,7 @@ void Window::load(Song content,QString path){
             first=std::min(first,tr.visibleStart(s));
     for(const auto& a:song.automation)first=std::min(first,a.first);
     if(first>=arrange->page.end() && first<MaxSongTicks)arrange->ensureTime(first);
+    showInfoCard();
 }
 void Window::openFile(QString path){
     if(path.isEmpty())path=QFileDialog::getOpenFileName(this,"Open project",file,"Ayaori projects (*.ayaori)");

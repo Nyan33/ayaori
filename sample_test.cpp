@@ -30,7 +30,28 @@ static std::vector<uint8_t> wave(int channels,int bits,bool floating){
 static bool rejects(const std::vector<uint8_t>& data){
     try{(void)decodeWav(data);return false;}catch(const std::runtime_error&){return true;}
 }
+static void extensibleWav(){
+    for(int channels:{1,2})for(int bits:{8,16,24,32,0}){
+        auto original=wave(channels,bits?bits:32,bits==0);
+        auto bytes=original;
+        // JUNK + pad puts the format body at offset 30.
+        bytes[4]+=24;bytes[26]=40;bytes[30]=0xfe;bytes[31]=0xff;
+        const uint8_t ext[]={22,0,uint8_t(bits?bits:32),0,uint8_t(channels==1?4:3),0,0,0,
+                             uint8_t(bits?1:3),0,0,0,0,0,0x10,0,0x80,0,0,0xaa,0,0x38,0x9b,0x71};
+        bytes.insert(bytes.begin()+46,std::begin(ext),std::end(ext));
+        check(*decodeWav(bytes)==*decodeWav(original));
+        if(bits==32){
+            auto twentyFour=bytes;twentyFour[48]=24;
+            check(*decodeWav(twentyFour)==*decodeWav(original));
+        }
+        for(int i:{26,42,46,48,50,54,57,58,66,69}){
+            auto invalid=bytes;invalid[i]=255;check(rejects(invalid));
+        }
+        bytes[48]=0;check(rejects(bytes));
+    }
+}
 int main(){
+    extensibleWav();
     for(int channels:{1,2})for(int bits:{8,16,24,32,0}){
         auto bytes=wave(channels,bits?bits:32,bits==0);auto sample=decodeWav(bytes);
         check(sample->channels==channels && sample->frames()==4 && sample->rate==44100);

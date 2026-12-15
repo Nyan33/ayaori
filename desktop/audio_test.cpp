@@ -8,6 +8,46 @@
 
 using namespace ayaori;
 namespace {
+void clipPreview(){
+    auto s=Song::blank();
+    s.activate(0);
+    auto src=std::make_shared<Sample>();src->rate=44100;src->channels=2;
+    for(int i=0;i<44100;i++){
+        auto v=int16_t(std::lround(12000.*std::sin((2.*3.141592653589793*220./44100)*i)));
+        src->pcm.push_back(v);src->pcm.push_back(-v);
+    }
+    const int first=4*PPQ,end=first+2*PPQ;
+    s.automation.push_back({s.nextId++,Tempo,{{first,150,false},{end,115,true}},first,end,-1});
+    s.tracks[0].gain=100;
+    s.tracks[0].sample={src,60,318,42041,AudioRegion{first,AudioMode::Stretch,505,AudioFit::Beats,2*PPQ}};
+    const auto plan=compile(s);
+    const int at=plan.clock.frame(first),n=plan.clock.frame(end)-at;
+    std::vector<float> expected(2*n),actual(2*n);
+    render(plan,at,n,expected.data());
+    CHECK(std::any_of(expected.begin(),expected.end(),[](float v){return std::abs(v)>.2f;}));
+    auto owner=std::make_unique<ui::Sound>(true);
+    auto& output=*owner;
+    output.publish(compile(s));output.seek(247);
+    const auto pull=[&](float* p,int frames){
+        watching=true;output.pull(p,frames);watching=false;
+        CHECK(!allocations && !frees && output.position()==247 && !output.playing());
+    };
+    for(bool repeat:{true,false}){
+        CHECK(output.previewClip(plan.audio[0],repeat));
+        for(int pass=0;pass<(repeat?3:1);++pass){
+            for(int offset=0;offset<n;offset+=257)pull(actual.data()+2*offset,std::min(257,n-offset));
+            CHECK(actual==expected && output.previewing()==repeat);
+        }
+        if(repeat){
+            pull(actual.data(),n-3);pull(actual.data(),8);
+            CHECK(std::equal(actual.begin(),actual.begin()+6,expected.end()-6));
+            CHECK(std::equal(actual.begin()+6,actual.begin()+16,expected.begin()));
+        }
+        output.stopPreview();pull(actual.data(),1024);
+        CHECK(std::all_of(actual.begin(),actual.begin()+2048,[](float x){return x==0;}));
+    }
+    std::cout<<"Clip audition: three loops, split wrap, one-shot, independent cursor, Stop and heap guard OK\n";
+}
 void metronomeTest(){
     auto song=Song::blank(100);
     constexpr int end=8*PPQ;
@@ -88,6 +128,7 @@ void metronomeTest(){
 }
 int main(int argc,char** argv) {
     QCoreApplication app(argc,argv);
+    clipPreview();
     metronomeTest();
     ui::AudioLoad measured;
     CHECK(!measured.read(0).active);

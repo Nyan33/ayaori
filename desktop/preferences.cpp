@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "selector.hpp"
+#include "studio_finish.hpp"
 #include "window.hpp"
 #include "browser.hpp"
 #include "library.hpp"
@@ -24,7 +25,8 @@ namespace ui {
 namespace {
 void quiet(QLabel* label){
     label->setWordWrap(true);
-    label->setStyleSheet("color:#aab1bb");
+    label->setProperty("ayaoriCaption",1);
+    auto palette=label->palette();palette.setColor(QPalette::WindowText,dim);label->setPalette(palette);
 }
 // Enter inserts a folder into the draft. It must not also invoke the
 // dialog's default Apply action (and thereby bypass Cancel).
@@ -228,8 +230,9 @@ void Window::settings(SettingsPage initial){
     pages->addTab(plugins,"Plug-ins");pages->addTab(samples,"Samples");
     auto appearance=page(pages,"Theme");
     auto theme=new Selector;theme->setObjectName("theme");
-    theme->addItems({"Graphite","Midnight","Olive"});
-    theme->setCurrentIndex(int(prefs.theme));appearance->addRow("Theme",theme);
+    for(const auto& item:firstRunThemes())theme->addItem(item.name,int(item.value));
+    if(prefs.theme==Theme::Olive)theme->addItem(studioFinish(Theme::Olive).theme.name,int(Theme::Olive));
+    theme->setCurrentIndex(theme->findData(int(prefs.theme)));appearance->addRow("Theme",theme);
     auto accent=new Selector;accent->setObjectName("accent");
     accent->addItems({"Theme default","Amber","Sky","Mint","Lilac","Rose"});
     for(int i=0;i<accent->count();++i)
@@ -238,8 +241,8 @@ void Window::settings(SettingsPage initial){
     auto themeHint=new QLabel("Changes preview immediately. Cancel restores your previous colors.");
     quiet(themeHint);appearance->addRow(themeHint);
     auto preview=[&]{
-        const auto id=Theme(theme->currentIndex());
-        accent->setItemIcon(0,chip(themeAccent(id,Accent::Automatic)));
+        const auto id=Theme(theme->currentData().toInt());
+        for(int i=0;i<accent->count();++i)accent->setItemIcon(i,chip(themeAccent(id,Accent(i))));
         applyTheme(id,Accent(accent->currentIndex()));
     };
     connect(theme,&QComboBox::currentIndexChanged,&d,preview);
@@ -270,12 +273,12 @@ void Window::settings(SettingsPage initial){
             touch->setChecked(p.touch);snap->setCurrentIndex(p.snap);velocity->setValue(p.velocity);
             labels->setCurrentIndex(int(p.noteLabels));
             bpm->setValue(p.initialBpm);ghosts->setChecked(p.ghosts);
-        }else{theme->setCurrentIndex(int(p.theme));accent->setCurrentIndex(int(p.accent));}
+        }else{theme->setCurrentIndex(theme->findData(int(p.theme)));accent->setCurrentIndex(int(p.accent));}
     });
     box->addWidget(buttons);d.resize(574,406);
     for(auto* b:d.findChildren<QPushButton*>()){b->setAutoDefault(false);b->setDefault(false);}
     auto revert=[&]{
-        if(int(prefs.theme)!=theme->currentIndex()||int(prefs.accent)!=accent->currentIndex())
+        if(int(prefs.theme)!=theme->currentData().toInt()||int(prefs.accent)!=accent->currentIndex())
             applyTheme(prefs.theme,prefs.accent);
     };
     if(d.exec()!=QDialog::Accepted){revert();return;}
@@ -283,7 +286,7 @@ void Window::settings(SettingsPage initial){
     next.outputId=device->currentData().toByteArray();next.bufferFrames=frames->currentData().toInt();
     next.startupSound=startup->isChecked();next.startupWav=jingle->text();
     next.audition=audition->isChecked();next.snap=snap->currentIndex();next.initialBpm=bpm->value();
-    next.touch=touch->isChecked();next.theme=Theme(theme->currentIndex());next.accent=Accent(accent->currentIndex());
+    next.touch=touch->isChecked();next.theme=Theme(theme->currentData().toInt());next.accent=Accent(accent->currentIndex());
     next.noteLabels=NoteLabels(labels->currentIndex());
     next.velocity=velocity->value();next.ghosts=ghosts->isChecked();
     if(!writePreferences(settingsPath,next)){

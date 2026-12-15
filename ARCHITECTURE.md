@@ -77,6 +77,30 @@ preset loading does not replace mixer inserts or project automation.
 The same offline and live signal path runs without Qt widgets or a worker.
 See [Kinu design decisions](desktop/KINU-DESIGN.md).
 
+A scheduled audio clip is a track source, not a held MIDI note. The
+region retains the original immutable WAV and a half-open cut. The
+independent sampler and additional clips may share the same recording;
+project extensions persist shared PCM once. The control side prepares an
+absolute-frame schedule and stereo-linked overlap alignment for Stretch.
+The optional Vocal mode estimates a shared spectral envelope before
+stretching. Its derived buffer is not project data. Playback uses the
+same bounded samples as the dry preview and offline render; mixer playback
+and export apply the same routing and effects. No analysis or decoding
+runs in the audio callback. See [recorded audio](desktop/PLAYLIST.md#edit-recorded-audio).
+
+
+A lane is ordered by onset, longer clip first at a tie, then by stored
+index. The control thread resolves overlapping spans and compiles sparse
+active sets (release before attack). A seek finds its first set by binary
+search. The mixer visits only active clips in fixed-size chunks, then
+applies a single track chain. The editor uses the same gain map on both
+waveform peaks and handles. Automatic overlaps attenuate the earlier blend,
+not just its last placement. An insert entirely inside a longer recording
+uses quarter-length ramps and returns to the bed. The default complementary
+ramps preserve unity for identical input, including a third overlap.
+An intentionally unpaired or manually pinned edge can change summed gain.
+See [fades and crossfades](desktop/PLAYLIST.md#fades-and-crossfades).
+
 [Portable user data](portable/README.md) is a host-side file operation,
 not part of the engine, project schema or audio callback. Only an explicit
 save creates a file. The editor derives its destination from the application

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "analyzer.hpp"
 #include "console.hpp"
+#include "src/devices/ui/finish_art.hpp"
 #include <QPainterPath>
 #include <algorithm>
 #include <cmath>
@@ -10,11 +11,14 @@
 namespace ui {
 namespace {
 constexpr double tau=2*std::numbers::pi;
+bool lightPanels(){return devices::studioLightFinish(QGuiApplication::palette());}
 void well(QPainter& p,QRect area){
     QLinearGradient glass(0,area.top(),0,area.bottom());
-    glass.setColorAt(0,QColor("#13161a"));glass.setColorAt(1,QColor("#181b20"));
-    p.fillRect(area,glass);p.setPen(seam);p.drawRect(area);
-    line(p,area.left(),area.bottom()+1,area.right(),area.bottom()+1,QColor("#444950"));
+    const bool light=lightPanels();
+    glass.setColorAt(0,light?slab.darker(105):QColor("#13161a"));
+    glass.setColorAt(1,light?bed:QColor("#181b20"));
+    p.fillRect(area,glass);p.setPen(light?grid:seam);p.drawRect(area);
+    line(p,area.left(),area.bottom()+1,area.right(),area.bottom()+1,light?slab:QColor("#444950"));
 }
 }
 Analyzer::Analyzer(){setMinimumSize(294,268);setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);}
@@ -72,23 +76,26 @@ void Analyzer::spectrum(QPainter& p,QRect area){
     auto plot=area.adjusted(35,10,-16,-23);
     auto x=[&](double hz){return plot.left()+std::log(hz/20.)/std::log(1000.)*plot.width();};
     auto y=[&](double db){return plot.top()+std::clamp(-db/90.,0.,1.)*plot.height();};
+    const bool light=lightPanels();
+    const auto scale=light?dim:low;
     int left=0;
     for(int hz:{20,50,100,200,500,1000,2000,5000,10000,20000}){
         int at=int(x(hz));
-        line(p,at,plot.top(),at,plot.bottom(),QColor("#2b3038"));
+        line(p,at,plot.top(),at,plot.bottom(),light?grid:QColor("#2b3038"));
         if(at-left<30)continue;
         QString s=hz<1000?QString::number(hz):QString::number(hz/1000)+"k";
-        text(p,QRect(at-20,plot.bottom()+2,40,18),s,low,10,false,Qt::AlignCenter,true);left=at;
+        text(p,QRect(at-20,plot.bottom()+2,40,18),s,scale,10,false,Qt::AlignCenter,true);left=at;
     }
     for(int db=0;db>=-90;db-=plot.height()<158?30:15){
         int row=int(y(db));
-        line(p,plot.left(),row,plot.right(),row,QColor("#2f353e"));
-        text(p,QRect(area.left()+2,row-8,27,16),QString::number(db),low,10,false,Qt::AlignRight|Qt::AlignVCenter,true);
+        line(p,plot.left(),row,plot.right(),row,light?grid:QColor("#2f353e"));
+        text(p,QRect(area.left()+2,row-8,27,16),QString::number(db),scale,10,false,Qt::AlignRight|Qt::AlignVCenter,true);
     }
     if(!frames)return;
     p.save();p.setClipRect(plot);p.setRenderHint(QPainter::Antialiasing);
     QPainterPath envelope;
     auto c=bus>devices::Master?sea:bus==devices::Master?amber:trackColor[bus];
+    if(light && bus!=devices::Master)c=c.darker(228);
     for(int i=1;i<N/2;++i){
         auto hz=i*(Rate/double(N));
         auto pt=QPointF(x(hz),y(10*std::log10(std::max(energy[i],1e-10))));
@@ -105,17 +112,19 @@ void Analyzer::spectrum(QPainter& p,QRect area){
 void Analyzer::scope(QPainter& p,QRect area){
     well(p,area);
     auto plot=area.adjusted(24,7,-9,-8);
+    const bool light=lightPanels();
     for(int i=0;i<=8;++i){
         int x=plot.left()+plot.width()*i/8;
-        line(p,x,plot.top(),x,plot.bottom(),QColor("#282e36"));
+        line(p,x,plot.top(),x,plot.bottom(),light?grid:QColor("#282e36"));
     }
     for(int channel=0;channel<2;++channel){
         auto& source=channel?r:l;
         int middle=plot.top()+(2*channel+1)*plot.height()/4;
         text(p,QRect(area.x(),middle-8,24,16),channel?"R":"L",dim,10,true,Qt::AlignCenter);
-        line(p,plot.left(),middle,plot.right(),middle,QColor("#3a404a"));
+        line(p,plot.left(),middle,plot.right(),middle,light?grid.darker(119):QColor("#3a404a"));
         if(!frames)continue;
-        p.setPen(channel?sea:blue);
+        const auto signal=channel?sea:blue;
+        p.setPen(light?signal.darker(228):signal);
         for(int x=0;x<plot.width();++x){
             int a=x*scopeFrames/plot.width(),b=std::max(a+1,(x+1)*scopeFrames/plot.width());
             float lo=1.f,hi=-1.f;
@@ -141,7 +150,9 @@ void Analyzer::paintEvent(QPaintEvent*){
     int size=w<440?10:12;
     for(int c=0;c<2;++c){
         auto s=QString("%1    %2   /   %3").arg(c?"R":"L",levelText(peak[c]),levelText(rms[c]));
-        text(p,QRect(c*w/2,h-37,w/2,20),s,c?sea:blue,size,true,Qt::AlignCenter,true);
+        const auto color=c?sea:blue;
+        text(p,QRect(c*w/2,h-37,w/2,20),s,lightPanels()?color.darker(228):color,
+             size,true,Qt::AlignCenter,true);
     }
     text(p,QRect(0,h-18,w,18),"Peak   /   RMS      ·      dBFS",low,10,false,Qt::AlignCenter);
 }

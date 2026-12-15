@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "controls.hpp"
 #include "preferences.hpp"
+#include "studio_finish.hpp"
 #include <QApplication>
 #include <QFontDatabase>
 #include <QFocusEvent>
@@ -15,26 +16,25 @@ QFont type(int pixels,bool bold,bool mono) {
     f.setWeight(bold ? QFont::DemiBold : QFont::Normal);
     return f;
 }
-namespace {
-struct Finish {
-    QColor deck,slab,bed,floor,seam,grid,accent;
-};
-Finish finish(Theme id){
-    switch(id){
-    case Theme::Midnight:return {"#1a2433","#28394d","#15202d","#0f1721","#080e15","#344c63","#8acaff"};
-    case Theme::Olive:return {"#282c28","#343b35","#20251f","#191e19","#121612","#435047","#b7dc85"};
-    default:return {"#24282e","#30343b","#1f2227","#191c20","#111419","#41454d","#ffb85a"};
-    }
-}
-}
 QColor themeAccent(Theme id,Accent accent){
+    const auto& finish=studioFinish(id);
+    if(finish.light){
+        switch(accent){
+        case Accent::Amber:return QColor("#7e3c00");
+        case Accent::Sky:return QColor("#065493");
+        case Accent::Mint:return QColor("#005949");
+        case Accent::Lilac:return QColor("#62418a");
+        case Accent::Rose:return QColor("#912747");
+        default:return finish.theme.accent;
+        }
+    }
     switch(accent){
     case Accent::Amber:return QColor("#ffb85a");
     case Accent::Sky:return QColor("#8acaff");
     case Accent::Mint:return QColor("#7cd9b6");
     case Accent::Lilac:return QColor("#c1abff");
     case Accent::Rose:return QColor("#ff9ea9");
-    default:return finish(id).accent;
+    default:return finish.theme.accent;
     }
 }
 void style() {
@@ -43,35 +43,39 @@ void style() {
     applyTheme(Theme::Graphite,Accent::Automatic);
 }
 void applyTheme(Theme id,Accent accent){
-    const auto colors=finish(id);
-    deck=colors.deck;slab=colors.slab;bed=colors.bed;floorInk=colors.floor;
+    const auto& colors=studioFinish(id);
+    deck=colors.theme.chassis;slab=colors.theme.surface;bed=colors.bed;floorInk=colors.floor;
+    ink=colors.theme.text;dim=colors.secondary;low=colors.muted;
+    const auto onAccent=colors.light?QColor("#ffffff"):colors.seam;
     seam=colors.seam;grid=colors.grid;amber=themeAccent(id,accent);
     trackColor.back()=amber;
     QPalette p;
     for (auto [role,color]:std::initializer_list<std::pair<QPalette::ColorRole,QColor>>{
         {QPalette::Window,deck},{QPalette::Base,bed},{QPalette::AlternateBase,slab},
         {QPalette::Dark,floorInk},{QPalette::Shadow,seam},{QPalette::Mid,grid},
-        {QPalette::Light,amber.lighter(115)},{QPalette::Link,amber},
+        {QPalette::Light,colors.light?amber.darker(110):amber.lighter(115)},{QPalette::Link,amber},
         {QPalette::WindowText,ink},{QPalette::Button,slab},{QPalette::ButtonText,ink},
-        {QPalette::Text,ink},{QPalette::Highlight,amber},{QPalette::HighlightedText,seam},
+        {QPalette::Text,ink},{QPalette::Highlight,amber},{QPalette::HighlightedText,onAccent},
         {QPalette::PlaceholderText,low},{QPalette::ToolTipBase,bed},{QPalette::ToolTipText,ink}})
         p.setColor(role,color);
     for(auto role:{QPalette::ButtonText,QPalette::Text,QPalette::WindowText})
         p.setColor(QPalette::Disabled,role,low);
+    qApp->setProperty("ayaoriHardwareFinish",
+        id==Theme::Graphite || id==Theme::Olive ? QString{} : colors.theme.id);
     QApplication::setPalette(p);
     auto rules=QStringLiteral(R"(
         QMenuBar { background:transparent; spacing:0px; padding:0px; border:none; }
         QMenu { padding:5px; background:#24282e; border:1px solid #111419; }
         QMenu::item { padding:7px 30px 7px 12px; border-radius:3px; }
-        QMenu::item:selected { background:#41454d; color:#ffb85a; }
-        QMenu::item:disabled { color:#929aa6; }
+        QMenu::item:selected { background:palette(highlight); color:palette(highlighted-text); }
+        QMenu::item:disabled { color:palette(placeholder-text); }
         QMenu::separator { background:#41454d; height:1px; margin:4px 6px; }
-        QToolTip {color:#eef0f3; background:#1b1e22; padding:4px; border:1px solid #41454d;}
+        QToolTip {color:palette(window-text); background:#1b1e22; padding:4px; border:1px solid #41454d;}
         QLineEdit, QComboBox, QSpinBox { background:#1b1e22; padding:5px; border:1px solid #111419; border-radius:3px; }
         QLineEdit:focus,QComboBox:focus,QSpinBox:focus {border:1px solid #ffb85a;}
         QPushButton {padding:6px 12px; background:#393e46; border:1px solid #181b20; border-radius:4px;}
         QPushButton:hover {background:#494e57;}
-        QPushButton:default {background:#ffb85a; color:#16191d;}
+        QPushButton:default {background:#ffb85a; color:palette(highlighted-text);}
         QPushButton:focus {border:1px solid #ffb85a;}
         QSplitter::handle {background:#111419;}
         QSplitter::handle:hover {background:#ffb85a;}
@@ -83,14 +87,14 @@ void applyTheme(Theme id,Accent accent){
         QScrollBar::add-line, QScrollBar::sub-line {width:0;height:0;}
         QTabWidget#preferencesTabs::pane { border:1px solid palette(shadow); background:palette(base); }
         QTabBar#preferencesPages::tab, QTabBar#browserPages::tab {
-            color:#aab1bb; background:palette(dark); padding:7px 10px;
+            color:palette(window-text); background:palette(dark); padding:7px 10px;
             border-bottom:2px solid palette(dark); }
         QTabBar#preferencesPages::tab:selected, QTabBar#browserPages::tab:selected {
-            color:#eef0f3; border-color:palette(highlight); background:palette(base); }
+            color:palette(window-text); border-color:palette(highlight); background:palette(base); }
         QTabBar#preferencesPages::tab:hover, QTabBar#browserPages::tab:hover { color:palette(light); }
         QWidget#browser { background:palette(base); }
         QPushButton#catalogApply:enabled, QPushButton#scanRoots:enabled, QPushButton#saveOptions:enabled {
-            color:palette(shadow);background:palette(highlight);font-weight:600; }
+            color:palette(highlighted-text);background:palette(highlight);font-weight:600; }
         QPushButton#catalogApply:hover:enabled, QPushButton#scanRoots:hover:enabled, QPushButton#saveOptions:hover:enabled {
             background:palette(light); }
         QListWidget#libraryRoots, QListWidget#sampleRoots {
@@ -104,7 +108,22 @@ void applyTheme(Theme id,Accent accent){
          .replace("#1b1e22",floorInk.name()).replace("#191c20",floorInk.name())
          .replace("#111419",seam.name()).replace("#41454d",grid.name())
          .replace("#393e46",slab.lighter(116).name()).replace("#494e57",grid.lighter(112).name());
+    // QSS's palette() parser has no placeholder-text role in older Qt.
+    rules.replace("palette(placeholder-text)",low.name());
+    if(colors.light){
+        rules.replace("#464c55",grid.darker(123).name()).replace("#757c86",seam.name())
+             .replace("#181b20",seam.name());
+    }
     qApp->setStyleSheet(rules);
+    // Secondary labels need to follow an instant preview, too. Never rewrite
+    // a plug-in's own palette or assign a role to an authored track colour.
+    for(auto* w:QApplication::allWidgets()){
+        const auto role=w->property("ayaoriCaption").toInt();
+        if(!role)continue;
+        auto v=w->palette();
+        v.setColor(QPalette::WindowText,role==1?dim:role==2?low:amber);
+        w->setPalette(v);
+    }
     // Custom-painted grids use the same palette as native Qt controls.
     for(auto* widget:QApplication::topLevelWidgets())widget->update();
 }
@@ -362,7 +381,7 @@ void Notice::place() {
 
 void drawKeycap(QPainter& painter,QRect target,bool down,bool latched,bool hovered,bool focused){
     if(target.isEmpty())return;
-    const QPixmap art(down?":/ayaori/devices/key-down.png":
+    const QPixmap art=finishedHardware(down?":/ayaori/devices/key-down.png":
                       latched?":/ayaori/devices/key-latched.png":":/ayaori/devices/key-up.png");
     if(art.isNull())return;
     const int edge=art.width()/4;
@@ -495,7 +514,7 @@ void Button::paintEvent(QPaintEvent*) {
         p.setPen(QPen(ink,1.4));p.setBrush(Qt::NoBrush);p.drawRoundedRect(r,3,3);
     }
     const int size=std::min({width()-6,height()-6,height()>=44?23:20});
-    const auto color=!isEnabled()?QColor("#858d98"):active?amber.lighter(108):hover||hardware?ink:dim;
+    const auto color=!isEnabled()?low:active?(deck.lightness()>127?amber:amber.lighter(108)):hover||hardware?ink:dim;
     glyph(p,symbol,QRectF((width()-size)*.5,(height()-size)*.5+isDown(),size,size),color,isChecked());
     // An independent latch has an inlaid witness mark. Mutually exclusive
     // editor/tool keys use just the lowered cap, even with colour turned off.
@@ -523,12 +542,16 @@ QWidget* bar(QBoxLayout* box,int height){
     auto b=new QWidget;b->setFixedHeight(height);box->addWidget(b);return b;
 }
 void gap(QBoxLayout* box,int pad) {
-    auto d=new QWidget;d->setStyleSheet("background:#444951");d->setFixedSize(1,22);
+    auto d=new QWidget;d->setStyleSheet("background:palette(mid)");d->setFixedSize(1,22);
     box->addSpacing(pad);box->addWidget(d);box->addSpacing(pad);
 }
 QLabel* label(QBoxLayout* box,QString s,QColor c,int size,bool bold,bool mono) {
     auto l=new QLabel(s);l->setFont(type(size,bold,mono));l->setTextFormat(Qt::PlainText);
-    auto v=l->palette();v.setColor(QPalette::WindowText,c);l->setPalette(v);box->addWidget(l);return l;
+    if(c!=ink){
+        if(c==dim || c==low || c==amber)l->setProperty("ayaoriCaption",c==dim?1:c==low?2:3);
+        auto v=l->palette();v.setColor(QPalette::WindowText,c);l->setPalette(v);
+    }
+    box->addWidget(l);return l;
 }
 QString noteName(int pitch){
     static const char* names[]={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};

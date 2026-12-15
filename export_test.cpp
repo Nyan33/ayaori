@@ -71,6 +71,30 @@ void largeWave() {
     }
     std::puts("WAVE: RIFF/RF64 transition, ds64 and large 96 kHz frame counts checked");
 }
+void streamFanOut(){
+    auto s=demo();
+    ExportSpec spec;spec.source=Bus::Stems;spec.rate=44100;spec.channels=1;spec.first=61;spec.end=PPQ+7;
+    const auto clock=timeline(s,spec.rate,spec.end);
+    const int frames=clock.frame(spec.end)-clock.frame(spec.first);
+    std::array<int,MaxTracks> counts{};int block=0;
+    streamExport(s,spec,[&](int bus,std::span<const float> pcm){
+        VERIFY(bus>=0 && bus<MaxTracks && s.tracks[bus].active && !pcm.empty() && pcm.size()<=2048);
+        counts[bus]+=int(pcm.size());++block;
+    });
+    VERIFY(block==s.trackCount()*((frames+2047)/2048));
+    for(int t=0;t<MaxTracks;++t)VERIFY(counts[t]==(s.tracks[t].active?frames:0));
+    spec.source=Bus::Mix;spec.channels=2;
+    ExportMonitor monitor;
+    rejects([&]{streamExport(s,spec,[&](int bus,std::span<const float> pcm){
+        VERIFY(bus==int(Bus::Mix) && pcm.size()==4096);
+        monitor.cancel=true;
+    },&monitor);});
+    VERIFY(monitor.cancel);
+    spec.encoding=Encoding::Midi1;rejects([&]{streamExport(s,spec,[](auto,auto){});});
+    spec.encoding=Encoding::Pcm24;
+    const int limit=int((UINT32_MAX-36)/6);
+    VERIFY(!io::WaveHeader(spec,limit).rf64 && io::WaveHeader(spec,limit,128).rf64);
+}
 void longBounce() {
     Scratch temp;
     constexpr int bar=4*PPQ;
@@ -270,6 +294,6 @@ void all(){
 }
 }
 int main(){
-    try{largeWave();all();expanded();longBounce();std::puts("WAVE: 18 format combinations, PCM16 identity, odd padding, aligned stems and cancellation OK");}
+    try{largeWave();streamFanOut();all();expanded();longBounce();std::puts("WAVE: 18 format combinations, PCM16 identity, odd padding, aligned stems and cancellation OK");}
     catch(const std::exception& e){std::fprintf(stderr,"%s\n",e.what());return 1;}
 }

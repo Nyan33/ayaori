@@ -2,7 +2,10 @@
 #include "project.hpp"
 #include "atomic_file.hpp"
 #include "sample_codec.hpp"
+#include "audio_codec.hpp"
+#include "audio_lane_codec.hpp"
 #include "control_codec.hpp"
+#include "project_info_codec.hpp"
 #include "src/devices/codec.hpp"
 #include <map>
 #include <span>
@@ -80,7 +83,10 @@ std::string encode(const Song& s) {
     for(const auto& bus:s.rack.bus)for(int j=0;j<bus.count;++j)
         if(const auto* fx=std::get_if<devices::Neptunia>(&bus.entries[j].settings);fx && !fx->binarySha.empty())
             nativeFx=true;
-    const bool extensions=noteGroups || automationBindings || nativeMedia || nativeFx;
+    const AudioReferences media(s);
+    const bool audioLanes=audioLanesNeeded(s);
+    const bool extensions=noteGroups || automationBindings || nativeMedia || nativeFx ||
+        !s.info.empty() || media.needed || audioLanes;
     const bool wide=extensions || routing || native || piano || routed || s.minimumTicks!=SongTicks || s.cycle.end>SongTicks ||
         s.cycle==Cycle{0,SongTicks} || s.endTick()>SongTicks ||
         s.meter.points.back().tick>=SongTicks ||
@@ -151,7 +157,7 @@ std::string encode(const Song& s) {
         bool comma=false;
         for(int i=0;i<count;i++){
             const auto& slot=s.tracks[i].sample;
-            if(!slot.data)continue;
+            if(!slot.data || media.owner[i]!=i)continue;
             if(comma)o << ',';
             comma=true;
             o << '[' << i+1 << ',' << slot.rootKey << ',' << slot.data->rate << ',' << slot.data->channels << ",\"";
@@ -275,6 +281,7 @@ std::string encode(const Song& s) {
             o << "]}";
         });
         if(automationBindings)section("automationBindings",[&]{writeControlBindings(o,s);});
+        if(!s.info.empty())section("projectInfo",[&]{writeProjectInfo(o,s.info);});
         if(nativeMedia)section("nativeMedia",[&]{
             o << "{\"version\":1,\"banks\":[";
             bool comma=false;
@@ -300,6 +307,8 @@ std::string encode(const Song& s) {
             }
             o << "]}";
         });
+        if(media.needed)section("audioClips",[&]{media.write(o,s);});
+        if(audioLanes)section("audioLanes",[&]{writeAudioLanes(o,s);});
         o << '}';
     }
     o << "}\n";
@@ -616,6 +625,7 @@ static Song parseSong(std::string_view in, int* schema, const fs::path* path) {
             space();readControlBindings(in,s);bindingsRead=true;
         });
         check(bindingsRead==hasControlBindings(s));
+        section("\"projectInfo\":",[&]{space();s.info=readProjectInfo(in);});
         section("\"nativeMedia\":",[&]{
             token("{\"version\":");check(number()==1);token(",\"banks\":[");
             int last=0;
@@ -652,6 +662,12 @@ static Song parseSong(std::string_view in, int* schema, const fs::path* path) {
                 token(",");
             }
             token("]");token("}");
+        });
+        section("\"audioClips\":",[&]{
+            readAudioClips(s,token,number,signedNumber,[&](char c){space();return in.starts_with(c);});
+        });
+        section("\"audioLanes\":",[&]{
+            readAudioLanes(s,in,token,number,signedNumber,[&](char c){space();return in.starts_with(c);});
         });
         check(seen);token("}");
     }

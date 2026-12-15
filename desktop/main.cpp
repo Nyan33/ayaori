@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "window.hpp"
 #include "startup.hpp"
+#include "first_run_wizard.hpp"
 #include <QApplication>
 #include <QScreen>
 #include <QStandardPaths>
+#ifdef Q_OS_WIN
+#include <QSslSocket>
+#endif
 #include <QStyle>
 #include <QFutureWatcher>
 #include <QLoggingCategory>
@@ -14,6 +18,8 @@ Q_LOGGING_CATEGORY(launchLog,"ayaori.startup",QtWarningMsg)
 namespace ui { int selectorSmoke(const QString& dir); int aySmoke(const QStringList& args); int ivorySmoke(const QStringList& args); int bankSmoke(const QStringList& args); int voiceSmoke(const QString& dir,const QString& pkg={},const QString& pin={}); int scaleSmoke(const QString& dir); int sessionSmoke(const QString& dir); int phraseSmoke(const QString& dir); int timelineSmoke(const QString& dir); int iconSmoke(const QString& dir); int startupSmoke(const QStringList& args); }
 namespace ui { int controlSmoke(const QString& dir); }
 namespace ui { int mixerSmoke(const QString& dir); }
+namespace ui { int exportSmoke(const QString& dir,bool full); }
+namespace ui { int projectInfoSmoke(const QString& dir); }
 namespace ui { int transportSmoke(const QString& dir); }
 
 int main(int argc,char** argv){
@@ -27,6 +33,19 @@ int main(int argc,char** argv){
     app.setWindowIcon(mark);
     ui::style();
     auto args=app.arguments();
+#ifdef Q_OS_WIN
+    if(args.value(1)=="--smoke-update-tls"){
+        // No network access: verify the staged app sees the native TLS plug-in
+        // without an installed Qt, OpenSSL, SDK paths, or any user's settings.
+        const auto available=QSslSocket::availableBackends();
+        const auto active=QSslSocket::activeBackend();
+        qInfo()<<"Qt TLS backends:" << available << "active:" << active;
+        return QSslSocket::supportsSsl() && active=="schannel" ? 0 : 1;
+    }
+#endif
+    if(args.value(1)=="--smoke-export")return ui::exportSmoke(args.value(2),args.value(3)=="full");
+    if(args.value(1)=="--smoke-project-info")return ui::projectInfoSmoke(args.value(2));
+    if(args.value(1)=="--smoke-first-run")return ui::setup::smoke(args.value(2));
     if(args.value(1)=="--smoke-startup")return ui::startupSmoke(args);
     if(args.value(1)=="--smoke-ayplug")return ui::aySmoke(args);
     if(args.value(1)=="--smoke-bank")return ui::bankSmoke(args);
@@ -35,6 +54,7 @@ int main(int argc,char** argv){
     if(args.value(1)=="--smoke-slides")return ui::slidesSmoke(args.value(2));
 #endif
     if(args.value(1)=="--smoke-icons")return ui::iconSmoke(args.value(2));
+    if(args.value(1)=="--smoke-audio-clip")return ui::audioClipSmoke(args.value(2));
     if(args.value(1)=="--smoke-drop")return ui::playlistDropSmoke(args.value(2));
     if(args.value(1)=="--smoke-timeline")return ui::timelineSmoke(args.value(2));
     if(args.value(1)=="--smoke-piano-range")return ui::pianoRangeSmoke(args.value(2));
@@ -74,11 +94,14 @@ int main(int argc,char** argv){
         qCDebug(launchLog)<<"Studio shown in"<<launchTime.elapsed()<<"ms; opening requested:"<<opening<<"; opened:"<<(!w.file.isEmpty());
         if(!error.isEmpty())w.error(error);
     };
+    auto ready=[&](QString error){
+        ui::setup::activate(*window,*splash,reduce,[&,error]{showStudio(error);});
+    };
     QTimer::singleShot(0,&app,[&]{
         jingle.start(ui::readPreferences(settings));
         splash->advance(ui::StartupStage::Workspace,opening);
         window=std::make_unique<ui::Window>(false,settings);
-        if(!opening){showStudio({});return;}
+        if(!opening){ready({});return;}
         splash->advance(ui::StartupStage::Project,true);
         // Parse and validate the user's startup document away from the GUI.
         // Widget construction and applying the result remain on the UI thread.
@@ -91,7 +114,7 @@ int main(int argc,char** argv){
                 try{window->load(std::move(*song),projectFile);}
                 catch(const std::exception& e){error=QString::fromUtf8(e.what());}
             }
-            showStudio(error);
+            ready(error);
         });
         task->setFuture(QtConcurrent::run([projectFile]() -> Opening {
             try{return {std::make_shared<ayaori::Song>(ayaori::readSong(ui::pathOf(projectFile))),{}};}

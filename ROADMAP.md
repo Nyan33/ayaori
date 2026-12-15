@@ -21,6 +21,11 @@ a project and a Type 1 MIDI file. It uses Qt input events and a memory audio
 sink, not physical speakers or a touchscreen.
 
 - [x] Reopen the edited project and an embedded sample without its source WAV.
+- [x] In one audio lane, load two overlapping recordings and a fully enclosed
+  insert. Shape manual and automatic fades on the waveform, Undo, save, remove
+  the two external sources and reopen. Compare 336,000 live stereo frames with
+  File → Export (`--smoke-audio-clip DIR`). The engine also checks 256 placements
+  through bar 1,901 and coexistence with embedded AyPlug banks and external FX.
 - [x] Load a [separately approved ABI 2 instrument](desktop/AYPLUG.md),
   restore a saved track in another Linux process, and retain notes after
   removal or replacement of its binary (`desktop_ayplug`).
@@ -87,6 +92,16 @@ sink, not physical speakers or a touchscreen.
 **Pass:** complete the workflow offline with built-in sounds, without hand-editing files. Compare repeated renders of the same fixture on the same build.
 
 ## M2 · Arrange and perform
+
+- [x] Import WAV into an empty track, double-click to trim/replace,
+  audition, fit timing and create a shared sampler; verify Piano Roll,
+  Undo, save and reopening with the WAV removed. Exercise keyboard
+  reachability at 100–200% (`desktop_audio_clip`, Linux Qt offscreen).
+- [x] Check absolute clip timing and offline/export sample agreement:
+  separate pitch and time, shifted vocal formants, drum onsets, and
+  cross-rate reads and tempo ramps (`audio_clip`, `desktop_audio`).
+- [ ] Listen and check clip editing, output, and preview on native
+  Windows and physical Android hardware.
 
 - [ ] Add a clip launcher beside the Arrangement. Launch at the next bar, let only one source drive each track, and provide an explicit return to Arrangement.
 - [ ] Capture a performance into independent arrangement placements. Undo the whole take in one operation without altering the source clips.

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "src/devices/ui/finish_art.hpp"
 #include "console.hpp"
 #include "channels.hpp"
 #include "control_lane.hpp"
@@ -148,7 +149,7 @@ void ConsoleControl::paintDial(QPainter& p){
     int n=std::min(width()-18,height()-9);
     auto r=QRect((width()-n)/2,(height()-n)/2,n,n);
     int frame=int(std::lround(value()*.6));
-    p.drawPixmap(r,art,QRect((frame%8)*128,(frame/8)*128,128,128));
+    p.drawPixmap(r,devices::finishArt("dial.png",art),QRect((frame%8)*128,(frame/8)*128,128,128));
     QRectF arc=r.adjusted(-1,-1,1,1);
     p.setBrush(Qt::NoBrush);p.setPen(QPen(QColor("#535962"),1.8));
     p.drawArc(arc,225*16,-270*16);
@@ -190,6 +191,6 @@ void ConsoleControl::paintRail(QPainter& p){
     }
     auto stripe=automated ? amber : (bus>devices::Master?sea:bus==devices::Master?amber:trackColor[bus]);
     line(p,x-cap/2-5,y,x+cap/2+5,y,stripe);
-    p.drawPixmap(target,art);
+    p.drawPixmap(target,devices::finishArt("fader.png",art));
 }
 }

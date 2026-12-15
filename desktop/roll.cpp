@@ -154,34 +154,39 @@ void Roll::paintEvent(QPaintEvent*){
     const Clip& display=drag?drag->draft:w.clip();
     const auto guide=scale();
     const bool drums=drumMap(w.song,w.track);
+    const bool light=deck.lightness()>127;
     for(int i=0;i<rows;i++){
         int pitch=lowPitch+i;
         auto y=noteRect({0,page.first,spanTicks(),pitch,0});
         bool black=0x54a&(1<<(pitch%12));
         const bool tonic=guide.tonic(pitch),inKey=guide.contains(pitch);
-        auto shade=black?floorInk:deck;
-        if(guide.mode)shade=inKey?deck:floorInk;
+        const bool shaded=guide.mode?!inKey:black;
+        const auto shade=light?(shaded?bed:floorInk):(shaded?floorInk:deck);
         p.fillRect(y,shade);
         if(tonic){
             auto accent=amber;accent.setAlpha(32);p.fillRect(y,accent);
         }
         auto key=QRect(0,y.top(),g.x()-1,y.height());
-        p.fillRect(key,black?QColor("#949aa4"):QColor("#b0b4bc"));
-        if(black)p.fillRect(0,key.y(),key.width()*3/5,key.height(),deck);
+        // The key bed remains a piano: an ebony key is dark even on ivory.
+        p.fillRect(key,light?(black?QColor("#dce0e5"):QColor("#f8f9fa"))
+                             :(black?QColor("#949aa4"):QColor("#b0b4bc")));
+        if(black)p.fillRect(0,key.y(),key.width()*3/5,key.height(),light?QColor("#333b47"):deck);
         if(guide.mode){
             if(tonic)p.fillRect(key,amber);
             else if(!inKey)p.fillRect(key,QColor(11,14,18,102));
             else p.fillRect(key.right()-2,key.y(),3,key.height(),color);
         }
         if(armed())paintLiveKey(p,key,pitch,black);
-        if(!black||i==0)line(p,0,key.bottom(),key.right(),key.bottom(),bed);
+        const bool lit=(guide.mode && tonic) || (armed() && keys.owners[pitch]);
+        const QColor keyInk=lit?palette().highlightedText().color():groupInk;
+        if(!black||i==0)line(p,0,key.bottom(),key.right(),key.bottom(),light?grid:bed);
         if(drums && (pitch==36 || pitch==38 || pitch==42)){
             const char* label=pitch==36?"Kick":pitch==38?"Snare":"Hat";
             const auto body=key.adjusted(0,0,-5,0);
-            text(p,body,QString::fromLatin1(label),seam,std::min(11,y.height()+1),true,Qt::AlignRight|Qt::AlignVCenter);
+            text(p,body,QString::fromLatin1(label),keyInk,std::min(11,y.height()+1),true,Qt::AlignRight|Qt::AlignVCenter);
         }else if(tonic || pitch%12==0){
             line(p,g.x(),y.bottom(),g.right(),y.bottom(),slab);
-            text(p,key.adjusted(0,0,-6,0),pitchName(pitch),seam,std::min(12,y.height()+1),true,Qt::AlignRight|Qt::AlignVCenter);
+            text(p,key.adjusted(0,0,-6,0),pitchName(pitch),keyInk,std::min(12,y.height()+1),true,Qt::AlignRight|Qt::AlignVCenter);
         }
     }
     p.fillRect(0,0,g.x()-1,g.y(),deck);
@@ -201,6 +206,10 @@ void Roll::paintEvent(QPaintEvent*){
         if(local%(step*Step) && (pos.beat!=1 || pos.part))return;
         const int x=xAt(local);
         QColor c=pos.part?QColor("#2b2e34"):pos.beat==1?QColor("#545963"):grid;
+        if(light){
+            c=!pos.part && pos.beat==1?seam:grid;
+            if(pos.part)c.setAlpha(96);
+        }
         line(p,x,g.y(),x,g.bottom(),c);if(velocityLane)line(p,x,velY,x,height(),c);
     });
     p.save();p.setClipRect(g);

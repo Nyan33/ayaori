@@ -70,6 +70,9 @@ jobs:
           Copy-Item LICENSE,README.md,desktop/THIRD_PARTY.md,desktop/LIBRARY.md,desktop/KINU-DESIGN.md,desktop/FORMAT.md $dest
           $platforms = New-Item -ItemType Directory -Force "$dest/platforms"
           Copy-Item "$env:SDK/plugins/platforms/qwindows.dll" $platforms.FullName
+          # HTTPS for opt-in release checks uses Windows certificate trust.
+          $tls = New-Item -ItemType Directory -Force "$dest/tls"
+          Copy-Item "$env:SDK/plugins/tls/qschannelbackend.dll" $tls.FullName
           $multimedia = New-Item -ItemType Directory -Force "$dest/multimedia"
           $windows = Get-ChildItem "$env:SDK/plugins/multimedia/*windows*.dll" | Where-Object { !$_.Name.EndsWith("d.dll") } | Select-Object -First 1
           if (!$windows) { throw 'Qt native Windows media backend not found' }
@@ -86,7 +89,8 @@ jobs:
           Copy-Item upstream/LICENSE.txt "$dest/LICENSES/VST3-SDK-MIT.txt"
           # The host contains the voice DSP and panel, not the SDK module.
           # The optional skin is a set of replaceable files with its own notice.
-          Copy-Item desktop/NEPTUNIA.md,desktop/AYPLUG.md $dest
+          Copy-Item desktop/NEPTUNIA.md,desktop/AYPLUG.md,desktop/UPDATES.md $dest
+          Copy-Item third_party/puff/puff.h "$dest/LICENSES/puff.txt"
           Copy-Item third_party/neptunia/LICENSE "$dest/LICENSES/Neptunia-AGPL-3.0-only.txt"
           Copy-Item third_party/neptunia/NOTICE "$dest/LICENSES/Neptunia-NOTICE.txt"
           $startup = (New-Item -ItemType Directory -Force "$dest/resources/startup").FullName
@@ -106,7 +110,19 @@ jobs:
             Copy-Item $inputFile $art
           }
           Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/qt/qtbase/v6.8.3/LICENSES/LGPL-3.0-only.txt' -OutFile "$($licenses.FullName)/LGPL-3.0-only.txt"
-          git archive --format=zip --output="$dest/Ayaori-source.zip" HEAD
+          # Bind the portable handoff to this binary and the configured project.
+          # The manifest is NOT a replacement for the official ZIP digest.
+          $version = (Select-String -Path build/CMakeCache.txt -Pattern '^CMAKE_PROJECT_VERSION:STATIC=(.+)$').Matches.Groups[1].Value
+          if ($version -notmatch '^([0-9]+\.){2}[0-9]+$') { throw 'Missing CMake project version' }
+          @{
+            format = 'ayaori-studio'
+            version = $version
+            target = 'windows-x86_64'
+            sha256 = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          } | ConvertTo-Json -Compress | Set-Content "$dest/release.json" -Encoding ascii
+          # Editable artwork stays in the source repository, not in the portable
+          # distribution (including its nested code archive). Keep runtime art.
+          git archive --format=zip --output="$dest/Ayaori-source.zip" HEAD -- . ':(exclude,glob,icase)**/*.blend*'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Exercise packaged EXE without SDK paths or a physical audio device
         shell: pwsh
@@ -117,12 +133,42 @@ jobs:
           $env:QT_MEDIA_BACKEND = 'windows'
           $folder = (Resolve-Path AyaoriStudio).Path
           $proof = (New-Item -ItemType Directory -Force proof).FullName
+          $tls = Start-Process -FilePath "$folder/AyaoriStudio.exe" -ArgumentList '--smoke-update-tls' -WorkingDirectory $PWD -PassThru -RedirectStandardError "$proof/tls.log"
+          if (!$tls.WaitForExit(30000)) { $tls.Kill(); throw 'TLS preflight timeout' }
+          Get-Content "$proof/tls.log"
+          if ($tls.ExitCode) { throw 'Packaged Studio cannot load Schannel' }
           $process = Start-Process -FilePath "$folder/AyaoriStudio.exe" -ArgumentList '--smoke proof' -WorkingDirectory $PWD -PassThru
           if (!$process.WaitForExit(90000)) { $process.Kill(); throw 'Desktop smoke timeout' }
           if ($process.ExitCode) { throw "Desktop smoke exited $($process.ExitCode)" }
           foreach ($item in 'night.mid','night.ayaori','empty-instrument-picker.png','patterns.png','preferences.png','mixer.png','mixer-compact.png','export-stems.png','export-midi.png','piano.png','touch-arrange.png','touch-piano.png','touch-small.png') {
             if ((Get-Item "$proof/$item").Length -lt 64) { throw "Missing proof: $item" }
           }
+      - name: Stage verified local encoders and their licenses
+        shell: pwsh
+        run: |
+          python -I -B .github/scripts/windows_codecs.py AyaoriStudio "$env:RUNNER_TEMP/ayaori-codecs"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Export a project from the portable EXE and independently check audio and tags
+        shell: pwsh
+        run: |
+          $folder = (Resolve-Path AyaoriStudio).Path
+          $proof = (New-Item -ItemType Directory proof-export).FullName
+          $runnerPath = $env:PATH
+          $env:PATH = "$env:SystemRoot\system32;$env:SystemRoot"
+          $env:QT_PLUGIN_PATH = ''
+          $env:QT_QPA_PLATFORM = 'windows'
+          $env:QT_MEDIA_BACKEND = 'windows'
+          foreach ($check in 'project-info', 'export', 'selectors') {
+            $arguments = "--smoke-$check proof-export"
+            if ($check -eq 'export') { $arguments += ' full' }
+            $p = Start-Process -FilePath "$folder/AyaoriStudio.exe" -ArgumentList $arguments -WorkingDirectory $PWD -PassThru -RedirectStandardOutput "$proof/$check.log" -RedirectStandardError "$proof/$check-errors.log"
+            if (!$p.WaitForExit(180000)) { $p.Kill(); throw "Timeout: $check" }
+            Get-Content "$proof/$check.log","$proof/$check-errors.log"
+            if ($p.ExitCode) { throw "$check failed: $($p.ExitCode)" }
+          }
+          $env:PATH = $runnerPath
+          python -I -B .github/scripts/windows_export_proof.py proof-export "$env:RUNNER_TEMP/ayaori-codecs"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Exercise packaged mixer and save separate FX proof
         shell: pwsh
         run: |
@@ -236,10 +282,19 @@ jobs:
           # Keep projects, presets and external packages only in the proof
           # artifacts below. Legacy rendering support stays in the host.
           $unexpected = Get-ChildItem -LiteralPath 'AyaoriStudio' -Recurse -Force | Where-Object {
-            $_.Name -match '\.(ayplug|ayplug\.data|vst3|kinu|sf2|ayaori)$' -or
+            $_.Name -match '\.(ayplug|ayplug\.data|vst3|kinu|sf2|ayaori|blend.*)$' -or
             ($_.PSIsContainer -and $_.Name -in @('Examples','Presets'))
           }
-          if ($unexpected) { throw "Example or plug-in in Studio package: $($unexpected.FullName -join ', ')" }
+          if ($unexpected) { throw "Unexpected file in Studio package: $($unexpected.FullName -join ', ')" }
+          $source = [IO.Compression.ZipFile]::OpenRead((Resolve-Path 'AyaoriStudio/Ayaori-source.zip').Path)
+          try {
+            if (!$source.GetEntry('desktop/main.cpp')) { throw 'Studio source code missing' }
+            if ($source.Entries | Where-Object { $_.FullName -match '(?i)\.blend[^/]*$' }) {
+              throw 'Editable artwork found in packaged source'
+            }
+          } finally {
+            $source.Dispose()
+          }
       - name: Keep Kinu media and FX proof separately
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
@@ -289,6 +344,11 @@ jobs:
             proof/
             proof-vst3-native/
             build/desktop/proof/
+            proof-export/*.png
+            proof-export/*.log
+            build/desktop/proof-first-run/*.png
+            build/desktop/proof-audio-clip/*.png
+            build/desktop/proof-selectors/*.png
             build/Testing/Temporary/LastTest.log
           if-no-files-found: warn
           retention-days: 7

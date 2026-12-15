@@ -439,7 +439,7 @@ void Player::render(const Plan& plan, int position, int frames, float* stereo, b
 Cue::Cue(const Song& source, int track, int pitch, int velocity, int rate) {
     if (track < 0 || track >= Master || pitch < LowestKey || pitch > HighestKey || velocity <= 0 ||
         rate < 8000 || rate > 192000) return;
-    if(!source.tracks[track].active || source.tracks[track].external.binding || source.tracks[track].ay.binding ||
+    if(!source.tracks[track].active || source.tracks[track].sample.region || source.tracks[track].external.binding || source.tracks[track].ay.binding ||
        source.rack.instruments[track].midiPort)return; // No stale built-in preview.
     audio.resize(rate/5*2);
     if (source.rack == State{} && !source.tracks[track].sample.data && rate == Rate) {

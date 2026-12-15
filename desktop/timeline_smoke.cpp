@@ -76,7 +76,8 @@ bool bounce(Window& w,const QString& path,bool midi,int range,int first=1,int la
         if(!format || !area || !from || !to || !line || !button || area->findData(range)<0){
             dialog->close();return;
         }
-        format->setCurrentIndex(midi?3:0);
+        if(midi)dialog->findChild<QComboBox*>("exportType")->setCurrentIndex(1);
+        else format->setCurrentIndex(0);
         area->setCurrentIndex(area->findData(range));
         if(range==2){
             from->setValue(first);to->setValue(last);
@@ -1012,6 +1013,9 @@ int liveThumbnail(Window& w,const QString& dir,int passes){
     return 0;
 }
 } // namespace
+bool bounceAudioArrangement(Window& w,const QString& path){
+    return bounce(w,path,false,0);
+}
 int timelineSmoke(const QString& dir){
     using namespace workflow;
     CHECK(!dir.isEmpty() && QDir().mkpath(dir));

@@ -288,6 +288,7 @@ int playlistDropSmoke(const QString& dir){
     CHECK(dragTo(list,catalog("Bass"),space,1,Release,"drop-next"));
     CHECK(wait([&]{return w.song.trackCount()==2;}));
     CHECK(w.song.trackCount()==2 && w.track==1 && w.mixer->selectedBus()==1 && w.trackTitle(1)=="Bass");
+    CHECK(w.song.tracks[1].sample.region && w.song.tracks[1].sample.region->tick==PPQ*6);
     auto before=std::make_unique<Song>(w.song);
     CHECK(dragTo(list,catalog("Drums"),a->cell(0,0).center(),0,Decline));
     CHECK(w.song==*before && w.track==1 && w.mixer->selectedBus()==1);
@@ -296,7 +297,7 @@ int playlistDropSmoke(const QString& dir){
     CHECK(dragTo(list,catalog("Drums"),a->cell(0,0).center(),0,Release,"drop-replace"));
     CHECK(wait([&]{return bool(w.song.tracks[0].sample.data);}));
     CHECK(w.song.trackCount()==2 && !w.song.tracks[0].ay.binding && w.song.tracks[0].clips[0].notes==notes);
-    CHECK(w.song.tracks[0].sample.rootKey==60);
+    CHECK(w.song.tracks[0].sample.rootKey==60 && !w.song.tracks[0].sample.region);
     CHECK(w.song.tracks[1]==before->tracks[1] && w.mixer->selectedBus()==0);
     w.undo();CHECK(w.song==*before);
     const int curve=w.placeAutomation({Param::Gain,1},0,0,PPQ*4);
@@ -316,6 +317,9 @@ int playlistDropSmoke(const QString& dir){
     CHECK(dragTo(tree,sampleDrag(browser->sequence),space,2,Release,"drop-wave"));
     CHECK(w.song.trackCount()==3 && w.track==2 && w.mixer->selectedBus()==2 && w.trackTitle(2)=="Kick");
     CHECK(w.song.tracks[2].sample.data==browser->sample);
+    // Bass.wav and Kick.wav in this fixture deliberately share their PCM.
+    CHECK(browser->sample==w.song.tracks[1].sample.data);
+    CHECK(w.song.tracks[2].sample.region && w.song.tracks[2].sample.region->tick==PPQ*6);
     w.undo();CHECK(w.song==*before);
     tabs->setCurrentIndex(1);QApplication::processEvents();
     w.edit([&]{for(int i=2;i<devices::Master;++i)w.activateTrack(i,"Kit");});

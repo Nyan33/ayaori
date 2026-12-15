@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "finish_art.hpp"
 #include "insert_list.hpp"
 #include <QApplication>
 #include <QKeyEvent>
@@ -88,11 +89,16 @@ void InsertList::resizeEvent(QResizeEvent*) { bar->setGeometry(width()-12,0,12,h
 void InsertList::paintEvent(QPaintEvent*) {
     QPainter p(this);
     p.setRenderHints(QPainter::Antialiasing|QPainter::SmoothPixmapTransform);
-    const auto accent=rackAccent();
-    const auto background=rackBase();
+    const auto colors=QGuiApplication::palette();
+    const bool light=studioLightFinish(colors);
+    const auto accent=light?colors.highlight().color():rackAccent();
+    const auto background=light?colors.base().color():rackBase();
+    const auto captionTone=light?colors.color(QPalette::PlaceholderText):muted;
+    const auto lettering=light?colors.windowText().color():text;
+    const auto hoverFace=light?colors.button().color():steel;
     const QColor selection=QColor::fromRgbF(background.redF()*.88f+accent.redF()*.12f,
         background.greenF()*.88f+accent.greenF()*.12f,background.blueF()*.88f+accent.blueF()*.12f);
-    p.fillRect(rect(),recess);
+    p.fillRect(rect(),light?colors.window().color():recess);
     if (!bus) return;
     for (int i=first;i<std::min(bus->count,first+rows);++i) {
         const auto& s=bus->entries[i];
@@ -102,15 +108,16 @@ void InsertList::paintEvent(QPaintEvent*) {
         const auto mix=bounds(s.id,Mix).adjusted(legend,0,0,0);
         const int y=grip.y()+Row/2;
         const bool selected=s.id==active, enabled=s.enabled();
-        p.fillRect(0,grip.top(),right(),Row-1,selected?selection:hover==i?steel:background);
+        p.fillRect(0,grip.top(),right(),Row-1,selected?selection:hover==i?hoverFace:background);
         if (selected) p.fillRect(0,grip.top()+1,3,Row-3,accent);
         p.setPen(Qt::NoPen);
-        p.setBrush(hover==i?muted:QColor("#636d78"));
+        p.setBrush(light?captionTone:hover==i?muted:QColor("#636d78"));
         for (int j=-1;j<2;++j) for (int x : {10,15}) p.drawEllipse(QPointF(x,y+5*j),1.25,1.25);
-        label(p,grip.adjusted(20,0,0,0),QString("%1").arg(i+1,2,10,QChar('0')),selected?accent:muted,12,
+        label(p,grip.adjusted(20,0,0,0),QString("%1").arg(i+1,2,10,QChar('0')),selected?accent:captionTone,12,
               Qt::AlignCenter,QFont::Medium,true);
         const bool down=held==s.id && dragging==Power && bounds(s.id,Power).contains(last);
-        p.drawPixmap(bounds(s.id,Power).adjusted(2,3,-1,-3),down?(enabled?onDown:offDown):(enabled?on:off));
+        const auto& original=down?(enabled?onDown:offDown):(enabled?on:off);
+        p.drawPixmap(bounds(s.id,Power).adjusted(2,3,-1,-3),switchArt(true,enabled,down,original));
         const auto* info=describeFx(s.type());
         QString title=QString::fromUtf8(info->name.data(),qsizetype(info->name.size()));
         int matches=0;
@@ -120,17 +127,17 @@ void InsertList::paintEvent(QPaintEvent*) {
         if (matches>1) title+="  #"+QString::number(s.id);
         const auto font=type(14,QFont::DemiBold);
         const auto shown=QFontMetrics(font).elidedText(title,Qt::ElideRight,name.width()-10);
-        label(p,name.adjusted(5,0,0,0),shown,!enabled?muted:selected?accent:text,14,
+        label(p,name.adjusted(5,0,0,0),shown,!enabled?captionTone:selected?accent:lettering,14,
               Qt::AlignLeft|Qt::AlignVCenter,QFont::DemiBold);
-        if (legend) label(p,QRect(name.right(),grip.top(),legend,Row),"Mix",muted,11);
+        if (legend) label(p,QRect(name.right(),grip.top(),legend,Row),"Mix",captionTone,11);
         p.save();
         if (!enabled) p.setOpacity(.53);
         const int f=qRound(s.mix*.6);
-        p.drawPixmap(mix.adjusted(2,3,-52,-3),dial,QRect(f%8*128,f/8*128,128,128));
-        label(p,mix.adjusted(36,0,-3,0),QString::number(s.mix)+"%",s.mix==100?text:accent,12,
+        p.drawPixmap(mix.adjusted(2,3,-52,-3),finishArt("dial.png",dial),QRect(f%8*128,f/8*128,128,128));
+        label(p,mix.adjusted(36,0,-3,0),QString::number(s.mix)+"%",s.mix==100?lettering:accent,12,
               Qt::AlignCenter,QFont::DemiBold,true);
         p.restore();
-        p.setBrush(muted);
+        p.setBrush(captionTone);
         p.setPen(Qt::NoPen);
         for (int k=-1;k<=1;++k) p.drawEllipse(QPointF(right()-18+6*k,y),1.65,1.65);
         if (held && dragging==Grip && i==target) {

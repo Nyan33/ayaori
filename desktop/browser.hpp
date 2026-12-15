@@ -25,7 +25,8 @@ struct Browser final : QWidget {
     QLabel *sampleName,*info;
     Button *listen,*autoListen,*assign;
     ayaori::SamplePtr sample;
-    unsigned sequence=0;
+    unsigned sequence=0,previewEpoch=0;
+    bool previewing() const;
     QString selection;
     void choose(const QModelIndex& idx);
     void play();

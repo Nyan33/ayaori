@@ -43,6 +43,8 @@ bool sameFxInput(const Song& a,const Song& b,int t) {
         a.tracks[t].externalFx.source==b.tracks[t].externalFx.source &&
         a.tracks[t].gain==b.tracks[t].gain && a.tracks[t].mute==b.tracks[t].mute &&
         a.tracks[t].balance==b.tracks[t].balance && a.tracks[t].sample==b.tracks[t].sample &&
+        a.tracks[t].extraAudio==b.tracks[t].extraAudio &&
+        (!a.tracks[t].sample.region || a.autoCrossfade==b.autoCrossfade) &&
         a.rack.instruments[t]==b.rack.instruments[t] && samePluginControls(a,b,t,DeviceKind::VstInsert);
 }
 struct Reply { QString error; SamplePtr audio; std::shared_ptr<const VstBinding> binding; QByteArray controls{}; };

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "window.hpp"
+#include "audio_clip_view.hpp"
+#include "audio_editor.hpp"
 #include "ay_host.hpp"
 #include "channels.hpp"
 #include "control_lane.hpp"
@@ -7,6 +9,8 @@
 #include "catalog_view.hpp"
 #include <QDragEnterEvent>
 #include <QMimeData>
+#include <QFileInfo>
+#include <QUrl>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QKeyEvent>
@@ -260,8 +264,8 @@ void Arrangement::cancel(){
     cancelHand();
     if(dropEntry>=0)w.browser->catalog->previewDrop(false);
     dropRow=dropEntry=-1;
-    if(curve && curve->kind==CurveDrag::Point)QToolTip::hideText();
-    range.reset();curve.reset();block.reset();unsetCursor();update();
+    if(audioDrag || (curve && curve->kind==CurveDrag::Point))QToolTip::hideText();
+    range.reset();curve.reset();block.reset();audioDrag.reset();unsetCursor();update();
 }
 void Arrangement::drawRuler(QPainter& p){
     const int y=braceHeight(w);
@@ -314,14 +318,16 @@ void Arrangement::drawClip(QPainter& p,const Track& tr,int t,int slot) {
     p.fillRect(r,body);
     p.fillRect(r.x(),r.y(),r.width(),title,active?floorInk:body.darker(112));
     const auto label=w.trackTitle(t)+(slot?" B":" A");
-    text(p,visible.adjusted(6,0,-10,title-r.height()),label,active?body:seam,11,true);
+    // Clip colours belong to the arrangement, not to the chassis finish.
+    const QColor titleInk=active?(deck.lightness()>127?ink:body):QColor("#101317");
+    text(p,visible.adjusted(6,0,-10,title-r.height()),label,titleInk,11,true);
     const auto base=tr.start(slot);
     const int firstEdge=base+std::max(1,(page.first-base)/placement.source+1)*placement.source;
     const auto period=double(placement.source)*span()/page.length;
     if(period>=7)for(int tick=firstEdge;tick<std::min(page.end(),tr.end(slot));tick+=placement.source){
         int edge=xAt(tick);if(edge<=r.x())continue;
         p.setPen(QPen(body.darker(160),1,Qt::DashLine));p.drawLine(edge,r.y()+title,edge,r.bottom());
-        p.setBrush(active?body:seam);p.setPen(Qt::NoPen);
+        p.setBrush(titleInk);p.setPen(Qt::NoPen);
         p.drawPolygon(QPolygon{{edge-3,r.y()},{edge+3,r.y()},{edge,r.y()+5}});
     }
     int lo=HighestKey+1,hi=LowestKey-1;
@@ -351,13 +357,15 @@ void Arrangement::drawAutomation(QPainter& p,const Automation& a,QRect box){
     const int title=titleHeight(w);
     p.save();p.setClipRect(visible,Qt::IntersectClip);
     p.fillRect(box,floorInk);
-    p.fillRect(box.left(),box.top(),box.width(),title,selected?color:color.darker(245));
+    const QColor header=selected?color:color.darker(245);
+    const QColor titleInk=qGray(header.rgb())>127?QColor("#101317"):QColor("#fafbfc");
+    p.fillRect(box.left(),box.top(),box.width(),title,header);
     const auto textBox=visible.adjusted(6,0,-6,title-box.height());
     if(textBox.width()>0){
         const auto label=fitCaption(w,a.target,ownerRow(a),textBox.width(),11);
-        text(p,textBox,label,selected?seam:ink,11,true);
+        text(p,textBox,label,titleInk,11,true);
     }
-    const auto handle=selected?seam:color;
+    const auto handle=selected?titleInk:color;
     if(box.width()>35)for(int x:{box.left()+2,box.right()-2})
         line(p,x,box.top()+4,x,box.top()+title-4,handle);
     p.setRenderHint(QPainter::Antialiasing);
@@ -429,7 +437,7 @@ void Arrangement::paintEvent(QPaintEvent* event){
             p.fillRect(7,r.top(),2,r.height()-1,color);
             auto heading=fitCaption(w,*target,t,left()-31,12,true);
             text(p,QRect(18,r.y()+5,left()-24,r.height()/2),heading,ink,12,true);
-            text(p,QRect(18,r.center().y()-4,left()-24,r.height()/2),format(w.song,*target,w.song.value(*target,w.tick())),color,11);
+            text(p,QRect(18,r.center().y()-4,left()-24,r.height()/2),format(w.song,*target,w.song.value(*target,w.tick())),deck.lightness()>127?dim:color,11);
             for(const auto& clip:w.song.automation)if(ownerRow(clip)==t && clip.target==*target){
                 if(curve && curve->original.id==clip.id)continue;
                 drawAutomation(p,clip,automationRect(clip.id));
@@ -443,13 +451,14 @@ void Arrangement::paintEvent(QPaintEvent* event){
             text(p,QRect(12,r.top()-(showPort?8:0),mute.left()-16,r.height()),name,ink,13,true);
             if(showPort)text(p,QRect(12,r.center().y()+2,mute.left()-16,18),
                 source.enabled?QString("Port %1").arg(source.midiPort):QString("Port %1 · Off").arg(source.midiPort),
-                source.enabled?paintFor(t):low,11);
+                source.enabled?(deck.lightness()>127?dim:paintFor(t)):low,11);
             const bool muted=w.song.value({Param::Mute,t+1},w.tick());
             p.fillRect(mute,muted?amber:floorInk);
-            text(p,mute,"M",muted?seam:dim,11,true,Qt::AlignCenter);
+            text(p,mute,"M",muted?palette().highlightedText().color():dim,11,true,Qt::AlignCenter);
             if(w.song.find({Param::Mute,t+1}))p.fillRect(mute.x(),mute.bottom()-1,mute.width(),2,amber);
             const auto& tr=w.song.tracks[t];
-            if(block && block->track==t && block->moved){
+            if(tr.sample.region)drawAudio(p,t);
+            else if(block && block->track==t && block->moved){
                 auto draft=tr;
                 draft.placements[block->slot]=block->draft;
                 for(int s=0;s<int(tr.clips.size());++s)drawClip(p,draft,t,s);
@@ -521,10 +530,15 @@ void Arrangement::chooseAutomation(int t,int first){
 void Arrangement::trackMenu(int t,int first,QPoint screen){
     QMenu menu(this);
     menu.addAction("Add instrument track…",this,[this]{w.addInstrument();})->setEnabled(w.freeTrack()>=0);
+    const int lane=t>=0 && first>=0 && w.song.tracks[t].sample.region?t:-1;
+    menu.addAction(lane>=0?"Add audio clip here…":"Add audio clip…",this,[this,first,lane]{
+        importAudio(w,first<0?w.tick():first,{},lane);
+    })->setEnabled(lane>=0 || w.freeTrack()>=0);
     if(t>=0){
         int hit=first<0?-1:slotAt(t,xAt(first));
         int s=hit>=0?hit:w.slot;
-        menu.addAction("Piano roll",this,[this,t,first,s]{
+        if(w.song.tracks[t].sample.region)audioMenu(menu,t,mapFromGlobal(screen));
+        else menu.addAction("Piano roll",this,[this,t,first,s]{
             w.select(t,s);w.changeView(View::Piano,first);
         });
         if(!w.song.tracks[t].clips[s].notes.empty()){
@@ -550,7 +564,7 @@ void Arrangement::trackMenu(int t,int first,QPoint screen){
         // change its original notes. Offer one explicit full-length trigger
         // on an empty part, including tempo changes before and inside it.
         const auto& channel=w.song.tracks[t];
-        if(channel.sample.data && !channel.external.binding && !w.song.rack.instruments[t].enabled &&
+        if(channel.sample.data && !channel.sample.region && !channel.external.binding && !w.song.rack.instruments[t].enabled &&
            channel.clips[s].notes.empty() && channel.visibleStart(s)==channel.start(s)){
             auto* place=menu.addAction(s?"Place WAV at original pitch in B":"Place WAV at original pitch in A",this,[this,t,s]{
                 auto& row=w.song.tracks[t];
@@ -562,7 +576,7 @@ void Arrangement::trackMenu(int t,int first,QPoint screen){
                 const auto time=timeline(w.song,Rate,start+limit);
                 const auto enough=[&](int length){
                     const auto frames=time.frame(start+length)-time.frame(start);
-                    return std::int64_t(frames)*source.rate>=std::int64_t(source.frames())*Rate;
+                    return std::int64_t(frames)*source.rate>=std::int64_t(row.sample.frames())*Rate;
                 };
                 if(!enough(limit)){
                     w.error("This WAV is longer than the current pattern. Choose a shorter take or a longer source.");
@@ -580,7 +594,8 @@ void Arrangement::trackMenu(int t,int first,QPoint screen){
         if(w.song.tracks[t].ay.binding){
             menu.addAction(w.ay->missing(t)?"Relink missing AYPLUG…":"Open instrument…",this,[this,t]{w.ay->open(t);});
         }
-        menu.addAction("Replace instrument…",this,[this,t]{w.picker(false,t);});
+        if(!w.song.tracks[t].sample.region)
+            menu.addAction("Replace instrument…",this,[this,t]{w.picker(false,t);});
         menu.addAction("Rename track…",this,[this,t]{
             bool ok=false;
             auto label=QInputDialog::getText(this,"Rename track","Name",QLineEdit::Normal,w.trackTitle(t),&ok).simplified();
@@ -695,6 +710,7 @@ void Arrangement::beginCurve(const Automation& a,QPoint pos){
 void Arrangement::updateDraft(QPoint pos,Qt::KeyboardModifiers mods){
     pointer=pos;
     const int tick=tickAt(pos.x());
+    if(audioDrag){draftAudio(pos,mods);return;}
     if(range){
         auto& d=*range;
         if(!d.moved && d.anchor==tick)return;
@@ -779,7 +795,7 @@ void Arrangement::updateDraft(QPoint pos,Qt::KeyboardModifiers mods){
 }
 bool Arrangement::event(QEvent* e){
     const auto kind=e->type();
-    const bool captured=range || curve || block;
+    const bool captured=range || curve || block || audioDrag;
     if(panEvent(e,captured || dropRow>=0))return true;
     if(hand)return QWidget::event(e);
     if(kind==QEvent::ToolTip && !captured){
@@ -802,6 +818,19 @@ bool Arrangement::event(QEvent* e){
         }
         if(row>=0 && !rows[row].target && pos.x()>=left()){
             const int track=rows[row].track,slot=slotAt(track,pos.x());
+            if(w.song.tracks[track].sample.region){
+                const auto hit=audioHit(track,pos);
+                if(hit.index>=0){
+                    const auto tip=hit.kind==AudioHit::Length?
+                        "Drag sideways for fade length. Alt: free timing. Alt-click: reset.":
+                        hit.kind==AudioHit::Bend?
+                        "Drag vertically for curve. Ctrl: one side. Shift: both levels. Right-click for shape.":
+                        "Double-click to edit audio or create a sampler. Drag to move. Drop a WAV to layer.";
+                    QToolTip::showText(help->globalPos(),tip,this,
+                        hit.kind==AudioHit::Body?QRect(pos-QPoint(2,2),QSize(5,5)):QRect(hit.center-QPoint(6,6),QSize(13,13)));
+                    return true;
+                }
+            }
             if(slot>=0 && canRepeatVisible(track,slot) &&
                     !w.song.tracks[track].clips[slot].notes.empty() &&
                     cell(track,slot).right()-pos.x()<grip(w)){
@@ -833,7 +862,7 @@ bool Arrangement::event(QEvent* e){
 }
 void Arrangement::mouseMoveEvent(QMouseEvent* e){
     const auto pos=e->position().toPoint();
-    if(range || curve || block){
+    if(range || curve || block || audioDrag){
         updateDraft(pos,e->modifiers());return;
     }
     updatePointer(pos,e->modifiers());
@@ -866,6 +895,13 @@ void Arrangement::updatePointer(QPoint pos,Qt::KeyboardModifiers mods){
         setCursor(Qt::ArrowCursor);return;
     }
     const auto& track=w.song.tracks[line.track];
+    if(track.sample.region){
+        const auto hit=audioHit(line.track,pos);
+        if(hit.kind==AudioHit::Length)setCursor(Qt::SizeHorCursor);
+        else if(hit.kind==AudioHit::Bend)setCursor(Qt::SizeVerCursor);
+        else unsetCursor();
+        return;
+    }
     for(int s=0;s<int(track.clips.size());++s){
         auto r=cell(line.track,s);
         if(!track.clips[s].notes.empty() && r.contains(pos) && r.right()-x<grip(w)){
@@ -954,6 +990,10 @@ void Arrangement::mousePressEvent(QMouseEvent* e){
         w.midiOutPort(t);
         return;
     }
+    if(w.song.tracks[t].sample.region){
+        w.select(t,0);if(x>=left())beginAudio(t,pos);
+        return;
+    }
     const int s=slotAt(t,x);
     w.select(t,s<0?w.slot:s);
     if(s>=0 && !w.song.tracks[t].clips[s].notes.empty()){
@@ -965,7 +1005,11 @@ void Arrangement::mousePressEvent(QMouseEvent* e){
 }
 void Arrangement::mouseReleaseEvent(QMouseEvent* e){
     // A coalesced mouse/touch stream may deliver the final position only on release.
-    if(range || block || curve)updateDraft(e->position().toPoint(),e->modifiers());
+    if(range || block || curve || audioDrag)updateDraft(e->position().toPoint(),e->modifiers());
+    if(audioDrag){
+        finishAudio(e->modifiers());
+        updatePointer(e->position().toPoint(),e->modifiers());return;
+    }
     if(range){
         const auto drag=*range;
         range.reset();unsetCursor();update();
@@ -1011,6 +1055,14 @@ void Arrangement::mouseDoubleClickEvent(QMouseEvent* e){
             if(a.target==*target && ownerRow(a)==t && automationRect(a.id).contains(pos)){
                 w.editAutomation(a.id,hitPoint(a,pos));return;
             }
+        return;
+    }
+    if(w.song.tracks[t].sample.region){
+        if(!muteRect(i).contains(pos)){
+            auto hit=audioHit(t,pos);
+            if(pos.x()<left())editAudioClip(w,t);
+            else if(hit.kind==AudioHit::Body && hit.index>=0)editAudioClip(w,t,hit.index);
+        }
         return;
     }
     if(pos.x()<left()){
@@ -1060,9 +1112,17 @@ void Arrangement::mouseDoubleClickEvent(QMouseEvent* e){
 namespace {
 // A drag may outlive the selected row or a directory scan. Resolve its key
 // just once, then recheck the cached row and the source on move and drop.
+QString droppedWav(const QDropEvent* e){
+    if(e->source() || !e->mimeData()->hasUrls())return {};
+    const auto files=e->mimeData()->urls();
+    if(files.size()!=1 || !files.front().isLocalFile() || !files.front().host().isEmpty())return {};
+    const auto path=files.front().toLocalFile();
+    return path.endsWith(".wav",Qt::CaseInsensitive)?path:QString{};
+}
 bool validSource(const Arrangement& a,const QDropEvent* e){
     const auto& w=a.w;
-    if(!e->source() || !e->possibleActions().testFlag(Qt::CopyAction))return false;
+    if(!e->possibleActions().testFlag(Qt::CopyAction))return false;
+    if(!e->source())return !droppedWav(e).isEmpty();
     if(e->source()==w.browser->view)
         return w.browser->sample &&
             e->mimeData()->data("application/x-ayaori-sample")==QByteArray::number(w.browser->sequence);
@@ -1071,12 +1131,21 @@ bool validSource(const Arrangement& a,const QDropEvent* e){
     return idx.isValid() && idx.flags().testFlag(Qt::ItemIsDragEnabled) &&
            e->mimeData()->data("application/x-ayaori-catalog")==idx.data(Qt::UserRole).toString().toUtf8();
 }
-int destination(const Arrangement& a,QPoint point){
+int destination(const Arrangement& a,const QDropEvent* e){
+    const auto point=e->position().toPoint();
     if(!a.rect().contains(point) || point.x()>=a.left()+a.span() || point.y()<a.head() || point.y()>=a.bottom())return -1;
     const int row=a.rowAt(point.y());
     if(row<0)return a.w.freeTrack()<0?-1:int(a.rows.size());
+    if(a.rows[row].target)return -1;
+    // Body drops append independent placements. Never treat a file-manager
+    // drop onto a header or an instrument as a request to replace it.
+    if(!e->source())return point.x()>=a.left() && a.w.song.tracks[a.rows[row].track].sample.region?row:-1;
+    if(a.w.song.tracks[a.rows[row].track].sample.region && a.dropEntry>=0){
+        const auto* entry=a.w.library->entry(a.dropEntry);
+        if(!entry || entry->device!=Device::Wave)return -1;
+    }
     // An automation lane is not an implicit invitation to replace its synth.
-    return a.rows[row].target?-1:row;
+    return row;
 }
 void acceptCopy(QDropEvent* e){e->setDropAction(Qt::CopyAction);e->accept();}
 }
@@ -1098,11 +1167,11 @@ void Arrangement::dragEnterEvent(QDragEnterEvent* e){
         if(dropRow>=0 || dropEntry>=0){dropRow=dropEntry=-1;update();}
     });
     // Entering over the ruler must still allow movement to a valid lane.
-    dropRow=destination(*this,e->position().toPoint());
+    dropRow=destination(*this,e);
     acceptCopy(e);update();
 }
 void Arrangement::dragMoveEvent(QDragMoveEvent* e){
-    const int next=validSource(*this,e)?destination(*this,e->position().toPoint()):-1;
+    const int next=validSource(*this,e)?destination(*this,e):-1;
     if(next!=dropRow){dropRow=next;update();}
     if(next>=0)acceptCopy(e);else e->ignore();
 }
@@ -1111,30 +1180,44 @@ void Arrangement::dragLeaveEvent(QDragLeaveEvent* e){
     dropRow=dropEntry=-1;update();e->accept();
 }
 void Arrangement::dropEvent(QDropEvent* e){
-    const int row=validSource(*this,e)?destination(*this,e->position().toPoint()):-1;
+    const int row=validSource(*this,e)?destination(*this,e):-1;
     if(dropEntry>=0)w.browser->catalog->previewDrop(false);
     const auto* item=w.library->entry(dropEntry);
     dropRow=dropEntry=-1;update();
     if(row<0){e->ignore();return;}
     const int target=row==int(rows.size())?w.freeTrack():rows[row].track;
+    const int tick=std::min(tickAt(e->position().toPoint().x()),MaxSongTicks-Step);
+    if(!e->source()){
+        importAudio(w,tick,droppedWav(e),target);acceptCopy(e);return;
+    }
     // A rescan during either prompt can invalidate model pointers.
     const std::optional<Entry> entry=item?std::optional<Entry>(*item):std::nullopt;
-    if(channelVisible(w.song,target) && (!entry || entry->device!=Device::Vst3)){
+    const bool append=w.song.tracks[target].sample.region && e->position().toPoint().x()>=left();
+    if(!append && channelVisible(w.song,target) && (!entry || entry->device!=Device::Vst3)){
         const auto before=std::make_unique<Song>(w.song);
         const auto request=w.libraryTicket[target];
         const auto sample=w.browser->sequence;
         QMessageBox confirm(QMessageBox::Question,"Replace instrument",{},QMessageBox::Yes|QMessageBox::Cancel,this);
         confirm.setObjectName("confirmReplacement");
         confirm.setTextFormat(Qt::PlainText);
-        confirm.setText("Replace the instrument on "+w.trackTitle(target)+"?");
-        confirm.setInformativeText("Keep this track’s notes, routing and effects.");
+        const bool clip=bool(w.song.tracks[target].sample.region);
+        confirm.setText((clip?"Replace the WAV on ":"Replace the instrument on ")+w.trackTitle(target)+"?");
+        confirm.setInformativeText(clip?"Reset the trim. Keep placement, timing, routing and effects.":
+                                       "Keep this track’s notes, routing and effects.");
         confirm.setDefaultButton(QMessageBox::Cancel);
         confirm.button(QMessageBox::Yes)->setText("Replace");
         if(confirm.exec()!=QMessageBox::Yes || *before!=w.song || request!=w.libraryTicket[target] ||
            (!entry && sample!=w.browser->sequence)){e->ignore();return;}
     }
-    if(entry)w.install(*entry,target);
-    else w.browser->attach(target);
+    const auto& channel=w.song.tracks[target];
+    const int place=channel.active && !append?-1:tick;
+    if(entry)w.install(*entry,target,0,false,false,place);
+    else if(place>=0 || channel.sample.region){
+        ++w.libraryTicket[target];
+        if(!placeAudio(w,target,w.browser->sample,QFileInfo(w.browser->selection).completeBaseName(),place)){
+            e->ignore();return;
+        }
+    }else w.browser->attach(target);
     acceptCopy(e);
 }
 }

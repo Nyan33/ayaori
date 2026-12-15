@@ -43,6 +43,18 @@ SamplePtr decodeWav(std::span<const uint8_t> bytes){
     auto stride=le(f+12,2),bits=le(f+14,2);
     require(channels==1 || channels==2,"Only mono and stereo WAV are supported");
     require(rate>=8000 && rate<=192000,"WAV sample rate must be 8–192 kHz");
+    if(encoding==0xfffe){ // WAVE_FORMAT_EXTENSIBLE, including WAV exports from FFmpeg
+        require(format.size()>=40 && le(f+16,2)>=22 && 18+le(f+16,2)<=format.size());
+        constexpr uint8_t suffix[]={0,0,0x10,0,0x80,0,0,0xaa,0,0x38,0x9b,0x71};
+        require(std::equal(suffix,suffix+sizeof(suffix),f+28),"Unsupported WAV subtype");
+        encoding=le(f+24,4);
+        const auto validBits=le(f+18,2),mask=le(f+20,4);
+        require(validBits>0 && validBits<=bits && (encoding!=3 || validBits==32));
+        // PCM significant bits are left-aligned. Never reinterpret surround
+        // or LFE data as a stereo pair. Zero means no channel assignment.
+        require(!mask || (channels==1 ? mask==4 || mask==1 : mask==3),
+                "Use mono or front left/right WAV audio");
+    }
     require((encoding==1 && (bits==8 || bits==16 || bits==24 || bits==32)) ||
             (encoding==3 && bits==32),"Use uncompressed PCM or float32 WAV");
     int width=int(bits/8);

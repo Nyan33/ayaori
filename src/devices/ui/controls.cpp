@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "finish_art.hpp"
 #include "controls.hpp"
 #include <QDoubleSpinBox>
 #include <QFocusEvent>
@@ -54,7 +55,9 @@ void well(QPainter& p, QRectF bounds) {
 void focusOutline(QPainter& p, QWidget* widget) {
     if (!widget->hasFocus() || !widget->window()->testAttribute(Qt::WA_KeyboardFocusChange)) return;
     p.setBrush(Qt::NoBrush);
-    p.setPen(QPen(rackAccent(),1,Qt::DashLine));
+    const auto palette=QGuiApplication::palette();
+    p.setPen(QPen(studioLightFinish(palette) && widget->objectName()=="insertList"
+        ? palette.highlight().color():rackAccent(),1,Qt::DashLine));
     p.drawRoundedRect(widget->rect().adjusted(2,2,-3,-3),2,2);
 }
 double db(double amplitude) { return 20*std::log10(std::max(.000001,amplitude)); }
@@ -97,18 +100,25 @@ QSize Button::sizeHint() const {
     return {38,38};
 }
 void Button::paintEvent(QPaintEvent*) {
-    const auto accent=rackAccent();
+    const auto colors=QGuiApplication::palette();
+    const bool light=(style==Tab || style==Available) && studioLightFinish(colors);
+    const auto accent=light?colors.highlight().color():rackAccent();
+    const auto legend=light?colors.color(QPalette::PlaceholderText):muted;
+    const auto edge=light?colors.mid().color():shadow;
     QPainter p(this);
     p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
     if (!isEnabled() && style!=Tab) p.setOpacity(.4);
     if (style == Power || style == Switch) {
         // The socket stays fixed while the rendered membrane or latch travels.
-        p.drawPixmap(rect(), isDown() ? (enabledLight ? onDownArt : offDownArt)
-                                     : (enabledLight ? onArt : offArt));
+        const auto& original=isDown() ? (enabledLight ? onDownArt : offDownArt)
+                                      : (enabledLight ? onArt : offArt);
+        p.drawPixmap(rect(),switchArt(style==Power,enabledLight,isDown(),original));
     } else if (style == Available) {
-        const auto color=isDown() || underMouse() || hasFocus() ? accent : muted;
-        p.fillRect(rect(),isDown()?recess:underMouse()?steel:rackBase());
-        p.fillRect(0,height()-1,width(),1,shadow);
+        const auto color=isDown() || underMouse() || hasFocus() ? accent : legend;
+        p.fillRect(rect(),light ? (isDown()?colors.button().color().darker(108):
+                    underMouse()?colors.button().color():colors.base().color())
+                    : (isDown()?recess:underMouse()?steel:rackBase()));
+        p.fillRect(0,height()-1,width(),1,edge);
         label(p,QRect(20,0,24,height()),text(),color,12,Qt::AlignCenter,QFont::Medium,true);
         const QPoint centre(63,height()/2);
         p.setPen(QPen(color,1.8,Qt::SolidLine,Qt::RoundCap));
@@ -117,7 +127,9 @@ void Button::paintEvent(QPaintEvent*) {
         label(p,QRect(88,0,width()-94,height()),property("mixerTools").toBool()?"Mixer tools…":"Add effect…",color,14,
               Qt::AlignVCenter|Qt::AlignLeft,QFont::DemiBold);
     } else if (style == Tab) {
-        p.fillRect(rect(), selected ? panel : underMouse() ? steel : recess);
+        p.fillRect(rect(),light ? (selected?colors.button().color():underMouse()
+                    ?colors.base().color().darker(104):colors.base().color())
+                    : (selected?panel:underMouse()?steel:recess));
         if (selected) p.fillRect(0,height()-2,width(),2,accent);
         const int px = width() < 83 ? 12 : 13;
         const int extra = type(px).pixelSize();
@@ -125,11 +137,29 @@ void Button::paintEvent(QPaintEvent*) {
         const int dot = isEnabled() && width() >= tw + extra + 8 ? extra : 0;
         if (dot) {
             p.setPen(Qt::NoPen);
-            p.setBrush(enabledLight ? accent : line);
+            p.setBrush(enabledLight ? accent : (light?edge:line));
             p.drawEllipse(QPointF(width()*.5-tw*.5-5,height()*.5),2.6,2.6);
         }
-        label(p,QRectF(rect()).translated(dot*.5,0),text(),selected ? accent : muted,px,Qt::AlignCenter,
+        label(p,QRectF(rect()).translated(dot*.5,0),text(),selected ? accent : legend,px,Qt::AlignCenter,
               selected ? QFont::DemiBold : QFont::Medium);
+    } else if (style==Key && objectName()=="addFx" && studioLightFinish(colors)) {
+        const auto pressed=isDown();
+        const auto name=pressed?"key-down.png":"key-up.png";
+        const auto plate=finishArt(name,QPixmap(":/ayaori/devices/"+QString(name)));
+        const auto bounds=rect().adjusted(0,0,-1,-1);
+        // Keep the bevel fixed as this key stretches to fit the rack header.
+        const int edge=plate.width()/4;
+        const int side=plate.height()?std::min(bounds.width()/2,qRound(double(edge)*bounds.height()/plate.height())):0;
+        auto slice=[&](int at,int width,int source,int span){
+            p.drawPixmap(QRect(bounds.left()+at,bounds.top(),width,bounds.height()),plate,
+                         QRect(source,0,span,plate.height()));
+        };
+        slice(0,side,0,edge);
+        slice(side,bounds.width()-2*side,edge,plate.width()-2*edge);
+        slice(bounds.width()-side,side,plate.width()-edge,edge);
+        label(p,bounds.translated(0,pressed?1:0),text(),
+              underMouse()?colors.highlight().color().darker(125):colors.windowText().color(),
+              13,Qt::AlignCenter,QFont::DemiBold);
     } else {
         const QRectF box = QRectF(rect()).adjusted(1.5,1.5,-1.5,-1.5);
         if (style == Key || underMouse() || isDown()) {
@@ -211,7 +241,7 @@ void Dial::paintEvent(QPaintEvent*) {
         p.drawLine(ringPoint(k,d*.478),ringPoint(k,d*.478 + (i%(ticks/6)==0 ? 4.5 : 2)));
     }
     const QRectF target(center.x()-d*.5,center.y()-d*.5,d,d);
-    p.drawPixmap(target,art,QRectF((frame%8)*128,(frame/8)*128,128,128));
+    p.drawPixmap(target,finishArt("dial.png",art),QRectF((frame%8)*128,(frame/8)*128,128,128));
     const bool hot = dragging || underMouse();
     label(p,{0,center.y()-.5*d-23,double(width()),19},spec.name,hot ? text : muted,
           width() < 99 ? 12 : 13,Qt::AlignCenter,QFont::Medium);

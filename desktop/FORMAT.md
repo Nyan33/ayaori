@@ -18,7 +18,7 @@
 | 14 | Long or dense piano sources and an expanded MIDI register, using the existing rack schema. |
 | 15 | One or more external ABI 2 instruments, alongside the full piano range and existing rack. |
 | 16 | Routing graph, submix chains and independent Master pan; the ayplug array may be empty. |
-| 17 | Wide song layout plus nonempty, ordered extensions. Nondefault note groups, standalone slides and bound automation use this layout. |
+| 17 | Wide song layout plus nonempty, ordered extensions. Nondefault note groups, standalone slides, bound automation and audio clips use this layout. |
 
 A non-default routing graph, including a change to Master pan alone,
 selects rack schema 16. The first 16 chains still belong to track slots;
@@ -91,8 +91,9 @@ Without extension data the writer chooses the same earlier schema and
 bytes as before. A song with only legacy attached slides remains legacy.
 
 Immediately after `playlist`, `extensions` is a nonempty object. Each
-known section appears at most once in the specified order. A reader must
-reject missing required values, unknown sections and unsupported section
+known section appears at most once in this order: `noteGroups`,
+`automationBindings`, `projectInfo`, `nativeMedia`, `nativeFx`,
+`audioClips`, `audioLanes`. A reader must reject missing required values, unknown sections and unsupported section
 versions, not silently rewrite the file without them.
 
 The first section is `"noteGroups":{"version":1,"notes":[[id,group,target],…]}`.
@@ -155,7 +156,7 @@ entirely when there are none. Each row, in order, is:
 ## Native instrument media (v17)
 
 The optional `nativeMedia` section follows `noteGroups` and
-`automationBindings` when present. Its form is
+`automationBindings` and `projectInfo` when present. Its form is
 `{"version":1,"banks":[[track,sha256],…]}`. Require a nonempty array
 in strictly increasing, one-based track order. Each track must be active
 and already have a native instrument binding. Every digest is exactly
@@ -407,3 +408,71 @@ distinct Neptunia slots, not to another effect, and contain no executable
 path or grant. A project without this extension retains the original
 built-in behaviour. Use the supporting Studio build to open a project
 with an external slot; pre-2.2 hosts do not understand this extension.
+
+## Audio clips (v17 extension)
+
+The optional `audioClips` v1 section follows earlier extension sections.
+A non-empty, track-ordered `rows` list contains
+
+- `[track, source, rootKey, first, last]` for a shared or trimmed sampler;
+- that row followed by `tick, mode, cents, fit, amount, repeats` inside
+  the same brackets for a scheduled audio region, not a MIDI pattern.
+
+`source` points directly to a same-or-earlier track's inline PCM entry in
+`samples` (one-based). It is not a path or a reference to a live channel.
+Shared tracks keep independent settings and immutable media after deletion,
+replacement and undo. Cuts use source frames, right edge excluded; 0 as
+the end means EOF. Mode is Stretch (0), Resample (1) or Vocal (2).
+Pitch is ±1200 cents. A Vocal row appends its signed ±1200-cent formant
+offset after repeats. This field is absent in other modes. Fit stores Original (0, amount 0), Source BPM (1, hundredths),
+Beats (2, PPQ ticks) or Seconds (3, milliseconds). Repeats counts complete
+passes, including the first. Unsupported sections, duplicate or forward
+IDs and malformed/out-of-range regions are rejected before replacing
+the open song. Older files without this section retain sampler playback.
+Older readers that do not understand the section reject it; they do not
+silently load an empty clip track.
+
+## Audio lanes and fades (v17 extension)
+
+The optional `audioLanes` section follows `audioClips`. A project with only
+the toggle on can store `{"version":1,"auto":1,"clips":[]}`. Absence means
+off, no additional placements and default edges. No derived crossfade,
+waveform cache, local path or fade-baked PCM is saved.
+
+- Each `clips` row starts with
+  `[track, index, "labelHex", inFrames, inBend, inSmooth, outFrames, outBend, outSmooth`.
+  Track is one-based; index 0 annotates the existing scheduled region on
+  that track. Omit an unchanged primary. Additional placements are numbered
+  1, 2, … without gaps. Rows are ordered by (track, index).
+- Labels use at most 192 UTF-8 bytes encoded as lowercase hex. Edge length
+  is in 48 kHz reference frames regardless of source or output rate:
+  −1 follows project rules, 0 pins a hard cut, 1…393216000 is a manual
+  duration. Bend is −100…100; smooth and auto are integers 0 or 1.
+- For index 0, close the row here. Otherwise append
+  `, rootKey, first, last, tick, mode, cents, fit, amount, repeats, formant, source]`.
+  Same units as above; formant is present and must be 0 outside Vocal.
+  Source is a reference or a new inline `[rate, channels, "PCM16LE-base64"]`.
+  IDs 1…16 refer to existing track samples (including shared samplers),
+  then 17 onward to new entries in first appearance order. Missing and
+  forward references are rejected.
+- At most 256 placements across all tracks, 16 simultaneous regions per
+  track. Deduplicated track PCM is bounded to 16 × 2,880,000 channel
+  samples. Independent vocal transformations and stretch schedules also
+  count towards the existing render budget. The project size cap is unchanged.
+
+## Project Info (v17)
+
+The optional `projectInfo` section follows `automationBindings` when present.
+No Project Info, no change to the older wire. A reader without this section
+**must reject it**, not silently drop it on save.
+
+Version 1 has ordered keys: `version:1`, `card` (0 auto, 1 always when
+populated, 2 hidden), `tags` (title, artist, album, album artist, genre,
+date), `numbers` (track, track total, disc, disc total), `notes` and `png`.
+Text and image bytes use the existing lower-case hex wire. Each tag is
+single-line UTF-8 ≤1024 bytes. Numbers are 0 (absent) or 1–9999, totals
+require and must cover their number. Notes are private to the project,
+up to 32 KiB of UTF-8 including LF and tab. A shared, immutable cover is
+normalized to noninterlaced truecolor 8-bit RGB/RGBA PNG, ≤2048 pixels
+per side and ≤6 MiB, without the source path, EXIF or image text.
+The core checks dimensions, allowed chunks and CRCs; the UI decodes pixels.

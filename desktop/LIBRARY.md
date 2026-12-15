@@ -190,9 +190,13 @@ editor approval. A listed plug-in is not guaranteed to work.
 **Audio** selects the stereo output, requested buffer and note preview.
 The playback engine runs at 48 kHz; the duration shown is a buffer request,
 not measured device latency. **Editing** sets new-project tempo, snap,
-velocity, ghost notes and touch sizing. **Theme** previews Graphite,
-Midnight or Olive with a separate accent. **Cancel** restores the prior
-colors. **Reset page** resets only the page currently open.
+velocity, ghost notes and touch sizing. **Theme** previews the same six finishes as the first-run guide:
+Classic, Midnight Navy and Blackout are dark; Sakura Milk, Silver Desk
+and Warm Ivory are light. Set the accent separately or leave it on
+**Automatic**. **Cancel** restores the previous finish and accent.
+**Reset page** resets only the current page. Existing Graphite and
+Midnight settings keep their saved IDs. A profile still using the older
+Olive finish can keep it; it isn't a seventh first-run choice.
 
 Folders are local preferences, not song data. The scanner follows
 subfolders, skipping linked children, junctions and package contents.

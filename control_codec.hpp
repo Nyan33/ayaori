@@ -34,8 +34,9 @@ inline void scalar(std::ostream& out,double value){
 }
 struct Reader {
     std::string_view text;
-    static void require(bool ok){
-        if(!ok)throw std::runtime_error("Invalid automation binding");
+    const char* message="Invalid automation binding";
+    void require(bool ok) const {
+        if(!ok)throw std::runtime_error(message);
     }
     void token(std::string_view expected){
         require(text.starts_with(expected));

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "automation.hpp"
+#include "audio_clip.hpp"
+#include "project_info.hpp"
 #include "samples.hpp"
 #include "meter.hpp"
 #include "ay_instrument.hpp"
@@ -42,16 +44,6 @@ struct Clip {
     std::vector<Note> notes;
     bool operator==(const Clip&) const = default;
 };
-struct SampleSlot {
-    SamplePtr data;
-    int rootKey=60;
-    bool valid() const {
-        return data ? data->valid() && rootKey>=24 && rootKey<=95 : rootKey==60;
-    }
-    bool operator==(const SampleSlot& other) const {
-        return rootKey==other.rootKey && (data==other.data || (data && other.data && *data==*other.data));
-    }
-};
 struct Placement {
     int source=ClipTicks; // source loop end in clip-local ticks
     int length=ClipTicks; // duration on the arrangement
@@ -83,6 +75,12 @@ struct Track {
                end(0)<=start(1) || end(1)<=start(0);
     }
     SampleSlot sample;
+    // Layer zero uses the original v17 sample/region. Additional clips on
+    // this same strip do not steal a track, a mixer slot or a routing edge.
+    std::vector<SampleSlot> extraAudio;
+    int audioCount() const noexcept {return sample.region?1+int(extraAudio.size()):0;}
+    const SampleSlot& audioAt(int i) const {return i?extraAudio.at(i-1):sample;}
+    SampleSlot& audioAt(int i) {return i?extraAudio.at(i-1):sample;}
     int balance=50; // 0 hard left, 50 unchanged, 100 hard right
     AySource ay;
     ExternalInstrument external;
@@ -106,21 +104,23 @@ struct Cycle {
 // lead. Each of the two clip slots is an independent four-bar placement.
 struct Song {
     int bpm = 120, nextId = 1;
+    ProjectInfo info;
     Meter meter;
     devices::State rack;
     int master=100;
     std::array<Track, devices::Master> tracks;
     int minimumTicks=SongTicks; // 0 follows content; never truncate a placement or automation.
     Cycle cycle;
-    int contentTicks() const noexcept;
-    int endTick() const noexcept;
-    Cycle loopRange() const noexcept { return cycle==Cycle{} ? Cycle{0,endTick()} : cycle; }
+    int contentTicks() const;
+    int endTick() const;
+    Cycle loopRange() const { return cycle==Cycle{} ? Cycle{0,endTick()} : cycle; }
     int scaleRoot=0,scaleMode=0;
     bool scaleSnap=false;
+    bool autoCrossfade=false;
     std::vector<Automation> automation;
     const Automation* find(Target) const;
     const Automation* clipById(int id) const;
-    std::optional<Automation> envelope(Target) const;
+    std::optional<Automation> envelope(Target,int horizon=0) const;
     std::optional<ControlInfo> control(ControlKey) const;
     bool attached(const Automation&) const;
     bool validControl(const Automation&) const;
@@ -291,6 +291,7 @@ struct Plan {
     std::array<GainMap,MaxTracks> gains;
     std::array<KinuControls,MaxTracks> controls;
     std::array<SampleSlot,MaxTracks> samples;
+    std::array<AudioPlaybackPtr,MaxTracks> audio{};
     devices::State rack;
     devices::ExternalEffectFactory externalEffects; // approved binaries, installed by desktop
     std::array<int,MaxTracks> balance{};

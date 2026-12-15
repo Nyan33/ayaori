@@ -56,8 +56,17 @@ bool Sound::audition(const Song& song,int track,int pitch,int velocity){
 bool Sound::previewSample(SamplePtr sample) {
     if(!sample || !sample->valid() || !openOutput())return false;
     previewEpoch.fetch_add(1,std::memory_order_relaxed);
-    previews.publish({std::move(sample),++nextSerial});
-    previewFrame.store(0);previewOn.store(true);
+    if(++nextSerial==0)++nextSerial;
+    previews.publish({std::move(sample),nextSerial});
+    previewFrame.store(0);previewWanted.store(nextSerial);
+    return true;
+}
+bool Sound::previewClip(AudioPlaybackPtr clip,bool repeat){
+    if(!clip || !audioRange(*clip).valid() || !openOutput())return false;
+    previewEpoch.fetch_add(1,std::memory_order_relaxed);
+    if(++nextSerial==0)++nextSerial;
+    previews.publish({{},nextSerial,std::move(clip),repeat});
+    previewFrame.store(0);previewWanted.store(nextSerial);
     return true;
 }
 void Sound::pull(float* out,int frames) noexcept {
@@ -125,17 +134,41 @@ void Sound::pull(float* out,int frames) noexcept {
         age+=std::min(frames,Rate/5-age);
     }
     auto preview=previews.acquire();
-    if(preview && previewOn.load()){
+    if(preview && previewWanted.load()==preview->serial){
+        const auto done=[&]{
+            // The final sample of an old preview must not cancel a newer
+            // request published while this block was being rendered.
+            auto serial=preview->serial;
+            if(previewWanted.compare_exchange_strong(serial,0))
+                previewEpoch.fetch_add(1,std::memory_order_relaxed);
+        };
         processing=true;
         if(currentSerial!=preview->serial){currentSerial=preview->serial;previewAge=0;}
-        auto& sample=*preview->sample;
-        for(int i=0;i<frames;++i){
-            double source=double(previewAge++)*sample.rate/Rate;
-            if(source>=sample.frames()){stopPreview();break;}
-            out[2*i]+=sample.at(source,0)*.62f;
-            out[2*i+1]+=sample.at(source,1)*.62f;
+        if(preview->clip){
+            const auto& clip=*preview->clip;
+            const auto span=audioRange(clip);
+            const int duration=span.end-span.first;
+            std::array<float,256> block;
+            for(int i=0;i<frames;){
+                const int n=std::min({128,frames-i,duration-previewAge});
+                readAudio(clip,span.first+previewAge,n,block.data());
+                for(int j=0;j<2*n;++j)out[2*i+j]+=block[j];
+                i+=n;previewAge+=n;
+                if(previewAge==duration){
+                    if(!preview->repeat){done();break;}
+                    previewAge=0;
+                }
+            }
+        }else{
+            auto& sample=*preview->sample;
+            for(int i=0;i<frames;++i){
+                double source=double(previewAge++)*sample.rate/Rate;
+                if(source>=sample.frames()){done();break;}
+                out[2*i]+=sample.at(source,0)*.62f;
+                out[2*i+1]+=sample.at(source,1)*.62f;
+            }
         }
-        if(previewOn.load())previewFrame.store(previewAge);
+        if(previewWanted.load()==preview->serial)previewFrame.store(previewAge);
     }
     if(liveKeys.mix(out,frames,now?&now->plan:nullptr,now?now->monitorGraph.get():nullptr,pos)>0)processing=true;
     float top=0.f;

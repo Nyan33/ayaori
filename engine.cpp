@@ -19,8 +19,8 @@ Song Song::blank(int tempo) {
     for(auto& channel:empty.tracks)channel.active=false;
     return empty;
 }
-int Song::contentTicks() const noexcept {
-    int last=0;
+int Song::contentTicks() const {
+    int last=std::max(0,audioHorizon(*this));
     for(const auto& track:tracks) if(track.active)
         for(int slot=0;slot<2;++slot)
             if(!track.clips[slot].notes.empty() && track.placements[slot].valid(slot))
@@ -28,7 +28,7 @@ int Song::contentTicks() const noexcept {
     for(const auto& clip:automation)last=std::max(last,clip.end);
     return last;
 }
-int Song::endTick() const noexcept {
+int Song::endTick() const {
     const int end=std::max(minimumTicks,contentTicks());
     return end>0 ? end : SongTicks;
 }
@@ -89,11 +89,12 @@ bool supportsSlides(const Song& s, int track) noexcept {
 
 // Labels cross the Qt/core boundary as UTF-8. Reject broken sequences,
 // surrogates and control bytes rather than changing a name on reopen.
-static bool validLabel(std::string_view text) noexcept {
-    if (text.size()>192) return false;
+static bool validLabel(std::string_view text,size_t limit=192,bool multiline=false) noexcept {
+    if (text.size()>limit) return false;
     while (!text.empty()) {
         const auto first=static_cast<unsigned char>(text.front());
         text.remove_prefix(1);
+        if (multiline && (first=='\n' || first=='\t'))continue;
         if (first<32 || first==127) return false;
         if (first<128) continue;
         if (first<0xc2 || first>0xf4) return false;
@@ -107,6 +108,19 @@ static bool validLabel(std::string_view text) noexcept {
         text.remove_prefix(remaining);
     }
     return true;
+}
+
+bool ProjectInfo::valid() const noexcept {
+    auto number=[](int n,int total){
+        return n>=0 && n<=9999 && total>=0 && total<=9999 && (!total || (n && n<=total));
+    };
+    if(int(card)<0 || card>Card::Never || !number(track,tracks) || !number(disc,discs))return false;
+    for(auto f:fields){
+        const auto& text=this->*f;
+        if(!validLabel(text,MaxField) || (!text.empty() && text.find_first_not_of(' ')==std::string::npos))
+            return false;
+    }
+    return validLabel(notes,MaxNotes,true);
 }
 
 bool ControlInfo::valid() const noexcept {
@@ -278,10 +292,33 @@ int slideSegments(const Note& n,int played,bool tempo) noexcept {
 }
 ScheduleCost estimate(const Song& s) noexcept {
     ScheduleCost cost;
+    // A single short recording can be placed hundreds of times. Its PCM
+    // stays shared, but independent formant edits can each materialize a
+    // full float buffer. Charge unique analyses before attempting to open.
+    std::array<const SampleSlot*,MaxAudioClips> colour{};
+    int colours=0;
     const bool tempo=s.find(Tempo)!=nullptr;
     for(int t=0;t<MaxTracks;++t) {
         const auto& row=s.tracks[t];
         if(!row.active || !row.placements[0].valid(0) || !row.placements[1].valid(1))continue;
+        for(int i=0;i<row.audioCount();++i){
+            const auto& slot=row.audioAt(i);
+            if(!slot.region || !slot.data || !slot.valid())continue;
+            const auto& r=*slot.region;
+            if(r.mode!=AudioMode::Resample && (r.cents || r.fit!=AudioFit::Original))
+                cost.bytes+=32ull*(16384+512*r.repeats);
+            if(r.mode!=AudioMode::Vocal || r.formant==r.cents || slot.frames()<slot.data->rate/100)continue;
+            auto same=[&](const SampleSlot* previous){
+                const auto& p=*previous->region;
+                return previous->data==slot.data && previous->first==slot.first && previous->last==slot.last &&
+                       p.formant-p.cents==r.formant-r.cents;
+            };
+            if(std::none_of(colour.begin(),colour.begin()+colours,same)){
+                if(colours==MaxAudioClips)return {MaxScheduleBytes+1};
+                colour[colours++]=&slot;
+                cost.bytes+=4ull*slot.frames()*slot.data->channels;
+            }
+        }
         const auto& inst=s.rack.instruments[t];
         const auto* preset=inst.enabled && inst.font ? inst.font->find(inst.bank,inst.program) : nullptr;
         const bool scheduled=!row.external.binding && (!row.mute || s.find({Param::Mute,t+1}));
@@ -356,6 +393,7 @@ bool Song::withinRenderBudget() const noexcept {
     return estimate(*this).bytes<=MaxScheduleBytes;
 }
 bool Song::valid() const {
+    if(!info.valid())return false;
     for(auto& g:rack.routing.groups)if(!validLabel(g.name))return false;
     if(scaleRoot<0 || scaleRoot>=12 || scaleMode<0 || scaleMode>15)return false;
     if(minimumTicks<0 || minimumTicks>MaxSongTicks || minimumTicks%Step)return false;
@@ -367,6 +405,9 @@ bool Song::valid() const {
         if (!fresh(clip.id) || !accepts(clip)) return false;
         if (isKinu(clip.target.param)&&!rack.instruments[clip.target.owner-1].kinu)return false;
     }
+    int clips=0;
+    size_t pcm=0;
+    std::set<const Sample*> sources;
     for (int t = 0; t < int(tracks.size()); ++t) {
         const auto& track = tracks[t];
         if(track.generator < -1 || track.generator>2)return false;
@@ -389,6 +430,19 @@ bool Song::valid() const {
         }
         if (!track.sample.valid() || !track.external.valid() || !track.externalFx.valid() || track.balance<0 || track.balance>100 ||
             !track.validPlacements()) return false;
+        if(track.extraAudio.size()>=MaxAudioClips || (!track.extraAudio.empty() && !track.sample.region))return false;
+        clips+=track.audioCount();
+        if(clips>MaxAudioClips)return false;
+        for(int i=0;i<std::max(1,track.audioCount());++i){
+            const auto& clip=track.audioAt(i);
+            if(i && (!clip.region || !clip.valid()))return false;
+            if(clip.region && !validLabel(clip.region->label))return false;
+            if(clip.data && sources.insert(clip.data.get()).second)pcm+=clip.data->pcm.size();
+        }
+        // Keep the original aggregate inline PCM budget for a portable song.
+        if(pcm>size_t(MaxTracks)*MaxPcmSamples)return false;
+        if (track.sample.region && (track.external.binding || rack.instruments[t].enabled ||
+            !track.clips[0].notes.empty() || !track.clips[1].notes.empty()))return false;
         if (const auto& a=track.ay.binding; a && (!a->valid() || track.sample.data ||
             track.external.binding || track.externalFx.source.binding || rack.instruments[t]!=devices::Instrument{}))return false;
         if (rack.instruments[t].midiPort && (track.sample.data || track.external.binding ||
@@ -441,7 +495,7 @@ bool Song::valid() const {
         const auto id=clip.target.key.orphan;
         if(id && ids.contains(id) && !clipById(id))return false;
     }
-    return !noteGroupError(*this) && withinRenderBudget();
+    return audioHorizon(*this)>=0 && !noteGroupError(*this) && withinRenderBudget();
 }
 bool History::commit(const Song& before) {
     if (before == song) return false;
@@ -454,12 +508,19 @@ bool History::commit(const Song& before) {
     // undoable even if its former banks exceed the history budget.
     std::set<const devices::SoundFont*> kept;
     for (auto& i : song.rack.instruments) if (i.font) kept.insert(i.font.get());
-    size_t bytes = 0;
+    // Cover snapshots share immutable PNGs. Charge a previous import
+    // only once even if many subsequent edits retained the same picture.
+    std::set<const char*> artwork;
+    if(song.info.cover)artwork.insert(song.info.cover.png().data());
+    constexpr size_t artBudget=64u*1024*1024;
+    size_t bytes=0,artBytes=0;
     for (size_t j = past.size(); j > 0; --j) {
+        const auto png=past[j-1].info.cover.png();
+        if(!png.empty() && artwork.insert(png.data()).second)artBytes+=png.size();
         for (auto& i : past[j-1].rack.instruments) {
             if (i.font && kept.insert(i.font.get()).second) bytes += i.font->bytes().size();
         }
-        if (bytes > devices::SoundFont::MaxFileBytes && j != past.size()) {
+        if ((bytes>devices::SoundFont::MaxFileBytes || artBytes>artBudget) && j!=past.size()) {
             past.erase(past.begin(),past.begin()+j);
             break;
         }
@@ -666,6 +727,10 @@ Plan compile(const Song& s, int rate, int minimumTicks) {
         if (track.mute && !s.find({Param::Mute,t+1})) continue;
         plan.gains[t] = levels(s,t,plan.clock);
         if(plan.usesVst[t] || plan.usesAy[t])continue;
+        if(track.sample.region){
+            plan.audio[t]=prepareLane(track,plan.clock,s.autoCrossfade);
+            continue;
+        }
         if(const auto& inst=plan.rack.instruments[t];inst.midiPort) {
             if(inst.enabled)forEachPlacedNote(s,t,[&](const Note& n,int tick,int length) {
                 // Keep chronological note markers for offline pre-roll, but
@@ -775,7 +840,7 @@ static void mix(const Tone& n, int generator, int pos, int count, float* out, in
         }
         double x=0;
         if(sample) {
-            if(sampleAge*ratio>=sample->frames())break;
+            if(sampleAge*ratio>=instrument->frames())break;
         } else if (generator == 0) {
             uint32_t r = age * 0x9e3779b9u;
             r = (r ^ (r >> 16)) * 0x85ebca6bu;
@@ -798,8 +863,8 @@ static void mix(const Tone& n, int generator, int pos, int count, float* out, in
         float l,r;
         if(sample){
             float value=scale*float(n.level*std::min(1.,(n.end-i)*inv*200));
-            l=sample->at(sampleAge*ratio,0)*value*float(panL)*left;
-            r=sample->at(sampleAge*ratio,1)*value*float(panR)*right;
+            l=instrument->read(sampleAge*ratio,0)*value*float(panL)*left;
+            r=instrument->read(sampleAge*ratio,1)*value*float(panR)*right;
         }else{
             float value=float(x*envelope*n.level)*scale;
             l=value*float(panL)*left;
@@ -807,6 +872,29 @@ static void mix(const Tone& n, int generator, int pos, int count, float* out, in
         }
         out[2*(i-pos)]+=l;out[2*(i-pos)+1]+=r;
         if(tap){tap[2*(i-pos)]+=l;tap[2*(i-pos)+1]+=r;}
+    }
+}
+// Region timing is independent of instrument note length and gain. Route
+// through the same post-fader tap as a sampler before the track's FX.
+static void mixRegion(const Plan& p,int t,int first,int count,float* out,float* tap) noexcept {
+    const auto& clip=*p.audio[t];
+    const auto span=audioRange(clip);
+    const int end=std::min(first+count,span.end);
+    GainCursor level(p.gains[t],p.clock);
+    devices::PanCursor pan(p,t,p.balance[t]);
+    constexpr int block=128;
+    std::array<float,2*block> pcm;
+    for(int at=std::max(first,span.first);at<end;at+=block){
+        const int n=std::min(end-at,block);
+        readAudio(clip,at,n,pcm.data());
+        for(int i=0;i<n;++i){
+            const float gain=level ? level.at(at+i) : p.gains[t].base*.01f;
+            pan.advance(at+i);
+            const float left=pcm[2*i]*gain*pan.left,right=pcm[2*i+1]*gain*pan.right;
+            const int j=2*(at+i-first);
+            out[j]+=left;out[j+1]+=right;
+            if(tap){tap[j]+=left;tap[j+1]+=right;}
+        }
     }
 }
 // Cached worker output is an absolute timeline, not a pitched sample instrument.
@@ -863,6 +951,7 @@ void renderBuses(const Plan& p,int pos,int frames,float* out,std::array<float*,M
             for(const auto& n:p.voices(t,pos,pos+count))
                 if(n.first<pos+count && n.end>pos)
                     mix(n,p.generator[t],pos,count,out,p.rate,{p.gains[t],p.clock},&p.samples[t],{p,t,p.balance[t]},taps[t]);
+        for(int t=0;t<MaxTracks;++t)if(p.audio[t])mixRegion(p,t,pos,count,out,taps[t]);
         for(int t=0;t<MaxTracks;++t)if(p.usesVst[t] || p.usesAy[t])mixExternal(p,t,pos,count,out,taps[t]);
         devices::finishStrip(p,devices::Master,pos,count,out);
         if (!loop) break;
@@ -875,13 +964,14 @@ void renderTrack(const Plan& p,int track,int pos,int frames,float* out,float* dr
     std::fill_n(out,2*frames,0.f);
     if(track<0 || track>=MaxTracks || !p.active[track] || pos<0 || pos>=p.frames)return;
     int count=std::min(p.frames-pos,frames);
+    if(p.audio[track]){mixRegion(p,track,pos,count,out,drySum);return;}
     if(p.usesVst[track] || p.usesAy[track]){mixExternal(p,track,pos,count,out,drySum);return;}
     for(const auto& n:p.voices(track,pos,pos+count))
         if(n.first<pos+count && n.end>pos)
             mix(n,p.generator[track],pos,count,out,p.rate,{p.gains[track],p.clock},&p.samples[track],{p,track,p.balance[track]},drySum);
 }
 void audition(const Plan& p,int track,int pitch,int vel,int age,int count,float* stereo) noexcept {
-    if(track>=0 && track<MaxTracks && p.active[track] && !p.usesVst[track] && !p.usesAy[track] && !p.rack.instruments[track].midiPort)
+    if(track>=0 && track<MaxTracks && p.active[track] && !p.samples[track].region && !p.usesVst[track] && !p.usesAy[track] && !p.rack.instruments[track].midiPort)
         mix(tone(0,p.rate/5,track,pitch,vel/160.),p.generator[track],age,count,stereo,p.rate,{},&p.samples[track]);
 }
 void audition(int track, int pitch, int vel, int age, int count, float* stereo) noexcept {

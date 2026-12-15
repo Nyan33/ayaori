@@ -5,7 +5,9 @@
 #include <QString>
 
 namespace ui {
-enum class Theme { Graphite, Midnight, Olive };
+// IDs 0–2 are the original v3 preferences values. Keep Olive available
+// for installs that already selected it, but not as a seventh new finish.
+enum class Theme { Graphite, Midnight, Olive, Blackout, SakuraMilk, SilverDesk, WarmIvory };
 enum class Accent { Automatic, Amber, Sky, Mint, Lilac, Rose };
 // This is an editor notation choice, never a project transposition.
 enum class NoteLabels { Automatic, Sharps, Flats };

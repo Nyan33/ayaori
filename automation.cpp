@@ -106,7 +106,7 @@ int Song::baseValue(Target t) const {
 // Render-time control data only, compiled off the audio thread. Adjacent clips
 // can have different values on the same boundary. A pair of equal-time knots
 // preserves both the preceding ramp's limit and the next clip's first sample.
-std::optional<Automation> Song::envelope(Target t) const {
+std::optional<Automation> Song::envelope(Target t,int horizon) const {
     std::vector<const Automation*> parts;
     for(const auto& clip:automation)if(clip.target==t)parts.push_back(&clip);
     if(parts.empty())return std::nullopt;
@@ -118,7 +118,7 @@ std::optional<Automation> Song::envelope(Target t) const {
         if(!keys.empty())keys.back().hold=true;
         keys.insert(keys.end(),clip->keys.begin(),clip->keys.end());
     }
-    result.end=endTick();
+    result.end=horizon?horizon:endTick();
     if(keys.back().tick<result.end){
         keys.back().hold=true;
         keys.push_back({result.end,keys.back().value,true});
@@ -176,9 +176,13 @@ int ClockMap::tick(int pos) const noexcept {
 ClockMap timeline(const Song& s,int rate,int minimumTicks) {
     if(rate<8000 || rate>192000 || minimumTicks<0 || minimumTicks>MaxSongTicks)
         throw std::invalid_argument("Invalid clock horizon or rate");
-    ClockMap result{s.bpm,rate,{}};
-    result.endTick=std::max({s.endTick(),minimumTicks,s.cycle.end});
-    auto a=s.envelope(Tempo);
+    return timelineRange(s,rate,std::max({s.endTick(),minimumTicks,s.cycle.end}));
+}
+ClockMap timelineRange(const Song& s,int rate,int horizon){
+    if(rate<8000 || rate>192000 || horizon<1 || horizon>MaxSongTicks)
+        throw std::invalid_argument("Invalid clock horizon or rate");
+    ClockMap result{s.bpm,rate,{},horizon};
+    auto a=s.envelope(Tempo,horizon);
     if (!a) return result;
     if(a->end<result.endTick) {
         a->keys.back().hold=true;

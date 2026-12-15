@@ -39,7 +39,7 @@ void Arrangement::installViewMenu(){
     viewKey=new ViewKey(this,"arrangementView","Arrangement view · Time zoom and track height");
     auto* panel=viewKey->menu();
     auto zoom=[this](bool in){
-        if(range || curve || block || hand)return;
+        if(range || curve || block || audioDrag || hand)return;
         page.zoom(span()/2,span(),in);syncTimeline();update();
     };
     auto* in=entry(panel,"timeIn","Zoom in time",[zoom]{zoom(true);});
@@ -47,7 +47,7 @@ void Arrangement::installViewMenu(){
     entry(panel,"timeFit","Fit song",[this]{fitSong();});
     panel->addSeparator();
     auto height=[this](int value){
-        if(hand || range || curve || block)return;
+        if(hand || range || curve || block || audioDrag)return;
         // Anchor the first visible track and its fractional row offset.
         const double first=double(scroll->value())/lineHeight();
         rowZoom=std::clamp(value,-2,6);sync();
@@ -56,6 +56,15 @@ void Arrangement::installViewMenu(){
     auto* taller=entry(panel,"rowsTaller","Taller tracks",[this,height]{height(rowZoom+1);});
     auto* shorter=entry(panel,"rowsShorter","Shorter tracks",[this,height]{height(rowZoom-1);});
     entry(panel,"rowsReset","Reset track height",[height]{height(0);});
+    panel->addSeparator();
+    panel->addAction(w.autoCrossfadeAction);
+    auto* fades=panel->addAction("Show fade controls");
+    fades->setObjectName("showFades");fades->setCheckable(true);fades->setChecked(showFades);
+    fades->setShortcut(QKeySequence("Shift+F"));addAction(fades);
+    connect(fades,&QAction::triggered,this,[this](bool value){
+        if(audioDrag)cancel();
+        showFades=value;unsetCursor();update();
+    });
     connect(panel,&QMenu::aboutToShow,this,[=,this]{
         touchMode(panel,w.prefs.touch);
         in->setEnabled(page.length>16*Step);out->setEnabled(page.length<page.limit);

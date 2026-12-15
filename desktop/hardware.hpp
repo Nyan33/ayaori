@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include "studio_finish.hpp"
 #include <QPainter>
 #include <QPixmap>
+#include <QApplication>
+#include <QPalette>
 
 // Qt GUI thread only. The caller owns text, arrow, current-item mark, focus,
 // accessible name and hot/pressed/checked state. No labels baked into art.
@@ -10,7 +13,9 @@ namespace detail {
 inline void plate(QPainter& painter, QRect bounds, const char* file, int left, int top,
                   int right, int bottom, bool hover, bool enabled, bool rtl=false) {
     if (bounds.isEmpty()) return;
-    const QPixmap art(QStringLiteral(":/ayaori/hardware/")+QString::fromLatin1(file));
+    const auto name=QString::fromLatin1(file);
+    const auto path=QStringLiteral(":/ayaori/hardware/")+name;
+    const QPixmap art=finishedHardware(path);
     painter.save();
     painter.setClipRect(bounds, Qt::IntersectClip);
     if (rtl) {
@@ -20,9 +25,9 @@ inline void plate(QPainter& painter, QRect bounds, const char* file, int left, i
     painter.setRenderHint(QPainter::Antialiasing,false);
     painter.setRenderHint(QPainter::SmoothPixmapTransform);
     if (art.isNull()) {
-        // Always maintain white-on-graphite text contrast when a resource
+        // Always maintain palette text contrast when a resource
         // is missing. Fallback does not replace the real enabled/checked state.
-        painter.fillRect(bounds,QColor(43,48,55));
+        painter.fillRect(bounds,QApplication::palette().color(QPalette::Button));
     } else if (bounds.width()<=left+right || bounds.height()<=top+bottom) {
         painter.drawPixmap(bounds,art,art.rect());
     } else {
@@ -41,7 +46,9 @@ inline void plate(QPainter& painter, QRect bounds, const char* file, int left, i
     if (!enabled || hover) {
         painter.setRenderHint(QPainter::Antialiasing);
         painter.setPen(Qt::NoPen);
-        painter.setBrush(enabled?QColor(235,244,255,16):QColor(12,16,21,98));
+        auto muted=QApplication::palette().color(QPalette::Window);
+        muted.setAlpha(96);
+        painter.setBrush(enabled?QColor(235,244,255,16):muted);
         painter.drawRoundedRect(QRectF(bounds).adjusted(1.5,1.5,-1.5,-1.5),3.0,3.0);
     }
     painter.restore();

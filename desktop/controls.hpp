@@ -11,7 +11,7 @@
 namespace ui {
 inline QColor deck("#24282e"), slab("#30343b"), bed("#1f2227"), floorInk("#191c20");
 inline QColor seam("#111419"), grid("#41454d");
-inline const QColor ink("#eef0f3"), dim("#aab1bb"), low("#929aa6");
+inline QColor ink("#eef0f3"), dim("#aab1bb"), low("#929aa6");
 inline QColor amber("#ffb85a");
 inline const QColor blue("#83b9de"), sea("#78cbb6"), violet("#c1a6f1"), red("#f98680");
 inline auto trackColor=[]{

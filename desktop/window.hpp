@@ -97,6 +97,25 @@ struct Arrangement:TimelinePane {
         bool resize,moved=false,allowed=true;
     };
     std::optional<PlacementDrag> block;
+    struct AudioHit {
+        enum Kind {Body,Length,Bend} kind=Body;
+        int index=-1,side=0;
+        QPoint center;
+    };
+    struct AudioDrag {
+        int track,anchor;
+        AudioRegion original,draft;
+        AudioHit hit;
+        QPoint origin;
+        int mate=-1;
+        AudioFade other,paired;
+        bool moved=false,allowed=true;
+    };
+    bool showFades=true;
+    std::optional<AudioDrag> audioDrag;
+    QRect audioRect(int track,int index=0) const;
+    AudioHit audioHit(int track,QPoint) const;
+    QPoint fadeHandle(int track,int index,int side,bool bend) const;
     std::vector<Row> rows;
     QPoint press;
     std::optional<RangeDrag> range;
@@ -151,6 +170,11 @@ struct Arrangement:TimelinePane {
     void mouseMoveEvent(QMouseEvent*) override;
     void mouseReleaseEvent(QMouseEvent*) override;
 private:
+    void drawAudio(QPainter&,int track);
+    void audioMenu(QMenu&,int track,QPoint);
+    void beginAudio(int track,QPoint);
+    void draftAudio(QPoint,Qt::KeyboardModifiers);
+    void finishAudio(Qt::KeyboardModifiers);
     void drawClip(QPainter&,const Track&,int track,int slot);
     void drawAutomation(QPainter&,const Automation&,QRect);
     void drawRuler(QPainter&);
@@ -368,6 +392,7 @@ struct Window final:QWidget {
     QSplitter *split,*body;
     QMenuBar* menus;
     QMenu *fileMenu,*editMenu,*addMenu,*optionsMenu,*projectMenu,*viewMenu;
+    QAction* autoCrossfadeAction=nullptr;
     LoadMeter* audioMeter;
     QHBoxLayout *transport,*tools;
     std::array<QSpacerItem*,4> railGaps{};
@@ -421,7 +446,7 @@ struct Window final:QWidget {
     ExternalAudio vstSnapshot() const;
     void editKinu(int target);
     void syncKinu(bool close=false);
-    void install(const Entry&,int target,int anchor=0,bool replace=false,bool relink=false);
+    void install(const Entry&,int target,int anchor=0,bool replace=false,bool relink=false,int audioTick=-1);
     void picker(bool effects,int target,int anchor=0,bool replace=false,bool vstOnly=false);
     Button *browseButton,*touchMenu;
     bool browserOpen[4]={true,false,false,false};
@@ -472,6 +497,8 @@ struct Window final:QWidget {
     void removeAutomation(int clipId);
     void automationMenu(QWidget*,Target);
     void exportFile();
+    void projectInfo();
+    void showInfoCard();
     void error(const QString&);
     bool save(bool choose=false);
     bool saveAs(const QString&);
@@ -485,6 +512,7 @@ std::filesystem::path pathOf(const QString&);
 void ruler(QPainter&,QRect,int first,int length,const Meter&);
 void cursorLine(QPainter&,QRect,int first,int length,int tick);
 int smoke(const QString& dir);
+int audioClipSmoke(const QString& dir);
 int playlistDropSmoke(const QString& dir);
 int fxSmoke(const QString& dir);
 int fxWindowsSmoke(const QString& dir);

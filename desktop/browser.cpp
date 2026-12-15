@@ -6,6 +6,7 @@
 #include <QStackedWidget>
 #include <QTabBar>
 #include "window.hpp"
+#include <QApplication>
 #include <QFileDialog>
 #include <QEvent>
 #include <QDrag>
@@ -48,7 +49,7 @@ public:
             int h=int(peaks[x]*(mid-2));
             line(p,x,mid-h,x,mid+h,x<played?amber:dim);
         }
-        if(b.w.sound.previewing())line(p,played,0,played,height(),amber);
+        if(b.previewing())line(p,played,0,played,height(),amber);
     }
 };
 class FileFilter final : public QSortFilterProxyModel {
@@ -216,7 +217,7 @@ Browser::Browser(Window& owner,const QString& path):w(owner) {
             [this](const QModelIndex& idx){choose(idx);});
     auto refresh=new QTimer(this);refresh->setInterval(40);
     connect(refresh,&QTimer::timeout,this,[this]{
-        if(audition->isVisible() && (w.sound.previewing()||listen->symbol==G::Stop))syncPreview();
+        if(audition->isVisible() && (previewing()||listen->symbol==G::Stop))syncPreview();
     });
     refresh->start();
     connect(search,&QLineEdit::textChanged,this,[this](const QString& q){
@@ -282,21 +283,25 @@ void Browser::browse(QString path,bool remember) {
     refreshLocations();
 }
 QString Browser::fileAt(const QModelIndex& idx)const{return fs->filePath(filtered->mapToSource(idx));}
-void Browser::hideEvent(QHideEvent*){w.sound.stopPreview();}
+bool Browser::previewing() const{
+    return w.sound.previewing() && w.sound.previewGeneration()==previewEpoch;
+}
+void Browser::hideEvent(QHideEvent*){if(previewing())w.sound.stopPreview();}
 void Browser::syncPreview(){
-    listen->symbol=w.sound.previewing()?G::Stop:G::Play;
+    listen->symbol=previewing()?G::Stop:G::Play;
     listen->update();wave->update();
 }
 void Browser::play(){
-    if(w.sound.previewing())w.sound.stopPreview();
+    if(previewing())w.sound.stopPreview();
     else if(!w.sound.previewSample(sample))
         w.status->setText("No compatible 48 kHz stereo output for preview.");
+    else previewEpoch=w.sound.previewGeneration();
     syncPreview();
 }
 void Browser::choose(const QModelIndex& idx){
     auto path=idx.isValid()?fileAt(idx):QString();
     if(selection==path)return;
-    w.sound.stopPreview();
+    if(previewing())w.sound.stopPreview();
     auto request=++sequence;
     selection=path;sample.reset();
     if(!path.endsWith(".wav",Qt::CaseInsensitive)||QFileInfo(path).isDir()){
@@ -308,7 +313,8 @@ void Browser::choose(const QModelIndex& idx){
     sampleName->setText(QFontMetrics(sampleName->font()).elidedText(name,Qt::ElideMiddle,width()-56));
     sampleName->setToolTip(name.toHtmlEscaped());info->setText("Reading WAV…");
     auto result=new QFutureWatcher<DecodeResult>(this);
-    connect(result,&QFutureWatcher<DecodeResult>::finished,this,[this,result,request]{
+    const auto epoch=w.sound.previewGeneration();
+    connect(result,&QFutureWatcher<DecodeResult>::finished,this,[this,result,request,epoch]{
         result->deleteLater();
         if(request!=sequence)return;
         auto decoded=result->result();
@@ -317,7 +323,9 @@ void Browser::choose(const QModelIndex& idx){
         info->setText(QString("%1 s   %2 kHz").arg(double(sample->frames())/sample->rate,0,'f',2)
                       .arg(sample->rate/1000.,0,'g',4));
         syncPreview();
-        if(view->isVisible() && autoListen->isChecked())play();
+        // An older decode cannot steal the output from a later clip audition.
+        if(view->isVisible() && autoListen->isChecked() && !QApplication::activeModalWidget() &&
+           w.sound.previewGeneration()==epoch)play();
     });
     result->setFuture(QtConcurrent::run([path]{
         try{return DecodeResult{readWav(pathOf(path)),{}};}

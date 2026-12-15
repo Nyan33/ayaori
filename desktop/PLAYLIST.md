@@ -21,6 +21,75 @@ pre-filled session instead, choose **File → Open demo**.
    The transport loop button toggles playback repetition without clearing
    the selection. This is separate from the pattern's own repeat length.
 
+## Edit recorded audio
+
+- Drag a local WAV from **Files**, **Samples** or the system file manager
+  onto empty Arrangement space. **Add → Audio clip…** starts the clip at
+  the cursor instead. Drag its waveform block to move it. Double-click
+  the block to open its settings.
+- Drag the trim markers on the waveform or type **Start** and **End**.
+  **Replace…** swaps the recording and resets the cut without changing the
+  placement, timing settings, routing or effects. **Plays** includes the
+  first pass. **Apply** commits one undoable edit; **Cancel** leaves the
+  arrangement unchanged. The preview buttons audition the draft dry.
+- **Stretch** is the default. **Original** keeps the recorded duration
+  and the original pitch unless you change **Pitch**. **Source BPM** uses a
+  tempo you enter for the cut; there is no automatic tempo detection.
+  **Beats** follows project tempo, including changes. **Seconds** fixes
+  length even if the tempo moves. **Resample** couples speed and pitch:
+  use **Original** to set pitch directly, or a fit to set length.
+- **Vocal** applies independent formant shaping to a monophonic voice.
+  Setting **Formant** to 0 st aims to retain the vowel colour when pitching
+  up or down. This is an envelope estimate, not pitch correction, vocal
+  separation, or a guarantee for a noisy/multivoice recording.
+- **Create sampler → Selection** or **Full WAV** creates a new MIDI
+  instrument track and opens its Piano Roll. It shares the original
+  recording without duplicating PCM. Clip pitch, formant, timing and
+  repeats are not applied to the sampler.
+
+The project embeds WAV audio as PCM16, so it reopens without the imported
+file. One source is limited to 16 MiB of WAV data on disk, 30 seconds and
+2.88 million channel samples, whichever comes first. Supported input is
+mono or stereo uncompressed PCM (8/16/24/32-bit) or float32 at 8–192 kHz.
+An audio track routes all its clips through the same fader and effects.
+Drop another WAV on the **timeline** of that track to add a placement,
+or right-click and choose **Add audio clip here…**. Dropping on a
+header is not an implicit request to overwrite a recording. Use **Replace…**
+to change the selected source. Right-click for **Duplicate audio clip**,
+**Remove audio clip** (when there are several) and **Other audio clips**
+when one hides another.
+
+## Fades and crossfades
+
+1. Drag the **triangles** in a clip title sideways to fade in or out.
+   Timing snaps to the Arrangement grid. Hold **Alt** for free timing.
+   For precise entry, right-click the clip and pick **Fade in** or
+   **Fade out → Set length…**. The orange handles mark manual lengths.
+2. Drag the **circles** vertically to bend a curve. Use **Smooth
+   (S-curve)** for gentler endpoints, or **Linear** for a straight line.
+   Alt-click a circle to reset its bend. The waveform follows the envelope
+   even when controls are hidden.
+3. Enable **Project → Auto crossfade** (also in the Arrangement corner
+   menu). It starts off. Overlap two clips on the same row: the first fades
+   out while the second fades in across their overlap. Drag either to
+   resize the transition. A shorter insert entirely inside a longer
+   recording fades up and back down, revealing the original again.
+   On a matched pair, drag a circle up to move the crossing later, down
+   for earlier. **Shift** changes both levels. **Ctrl** separates the two
+   curves; **Linear** restores a matched pair.
+4. A hand-set edge, even a **Hard cut**, survives moves and toggling the
+   project mode. **Follow project** or Alt-click the triangle to hand it
+   back. Switching Auto crossfade off removes only automatic transitions;
+   one Undo restores them. **Show fade controls** (**Shift+F**) changes
+   the view only. Escape cancels a drag; one Undo reverses a whole gesture.
+
+Fades surround the complete placement including its repeats. Trimming
+or stretching clamps the audible edge to the available audio without
+forgetting the requested time. The clip editor auditions manual fades
+without neighbouring clips. Listen in the Arrangement to hear the blend.
+A project holds up to 256 audio placements and up to 16 sounding at
+once per track, subject to the project media and render budgets.
+
 ## Click and follow
 
 The last two keys in the playback bank are independent. Both start off.

@@ -3,6 +3,8 @@
 #include "engine.hpp"
 #include <atomic>
 #include <filesystem>
+#include <functional>
+#include <span>
 #include <stdexcept>
 
 namespace ayaori {
@@ -32,6 +34,12 @@ struct ExportMonitor {
 // UTF-8. The stem label includes the stable track number, never a path.
 std::string exportTrackName(const Song&,int track);
 std::string stemLabel(const Song&,int track);
+// Worker-thread, single-pass fan-out. The consumer sees each selected bus
+// once per block (at most 2048 frames), in channel-interleaved source order.
+// The span expires on return. No plug-in or render is restarted per format.
+using AudioBlockSink=std::function<void(int bus,std::span<const float>)>;
+void streamExport(const Song&,ExportSpec,const AudioBlockSink&,ExportMonitor* monitor=nullptr,
+                  const ExternalAudio& external={},const ExternalAudio& wet={},const AyAudio& ay={},const devices::ExternalEffectFactory& effects={});
 // Control/worker thread only; no file operations in render() or Device::pull().
 // A stem destination is exclusively a NEW directory, not an existing file.
 void exportSong(const Song&,const std::filesystem::path&,ExportSpec,ExportMonitor* monitor=nullptr,const ExternalAudio& external={},const ExternalAudio& wet={},const AyAudio& ay={},const devices::ExternalEffectFactory& effects={});

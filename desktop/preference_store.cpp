@@ -46,7 +46,7 @@ Preferences readPreferences(const QString& path){
     auto id=o.value("outputId").toString().toLatin1();
     if(id.size()<=2048)p.outputId=QByteArray::fromBase64(id,QByteArray::AbortOnBase64DecodingErrors);
     if(o.value("version").toInt()>=3){
-        p.theme=Theme(bounded("theme",0,int(Theme::Olive),int(defaults.theme)));
+        p.theme=Theme(bounded("theme",0,int(Theme::WarmIvory),int(defaults.theme)));
         p.accent=Accent(bounded("accent",0,int(Accent::Rose),int(defaults.accent)));
         p.folders.systemVst3=o.value("systemVst3").toBool(defaults.folders.systemVst3);
     }

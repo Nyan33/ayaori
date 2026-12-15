@@ -399,9 +399,9 @@ int smoke(const QString& dir) {
     QTimer::singleShot(0,&w,[&]{
         auto d=qobject_cast<QDialog*>(QApplication::activeModalWidget());
         if(!d)return;
-        auto format=d->findChild<QComboBox*>("format");
+        auto format=d->findChild<QComboBox*>("exportType");
         auto source=d->findChild<QComboBox*>("source");
-        source->setCurrentIndex(1);format->setCurrentIndex(3);
+        source->setCurrentIndex(1);format->setCurrentIndex(1);
         d->adjustSize();QApplication::processEvents();
         bool correct=source->currentData().toInt()==-1 && source->findData(int(ayaori::Bus::Stems))<0
             && !d->findChild<QComboBox*>("sampleRate")->isVisible()

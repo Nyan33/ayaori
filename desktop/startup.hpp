@@ -2,6 +2,7 @@
 #pragma once
 #include <QElapsedTimer>
 #include <QPixmap>
+#include <functional>
 #include <QTimer>
 #include <QWidget>
 #include "preferences.hpp"
@@ -12,6 +13,7 @@ class StartupSplash final : public QWidget {
 public:
     explicit StartupSplash(bool reducedMotion);
     void advance(StartupStage next, bool openProject);
+    void intoSetup(const QRect& screen, std::function<void()> finished);
 protected:
     void paintEvent(QPaintEvent*) override;
 private:
@@ -20,7 +22,7 @@ private:
     QPixmap card,base,shuttle,warp,weft,light,darkLight;
     QString manrope,mono,label;
     bool reduced;
-    qreal progress=0;
+    qreal progress=0, expansion=0;
 };
 
 // One presentation sound per Studio launch. Not a song track, audio engine

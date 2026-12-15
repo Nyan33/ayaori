@@ -93,6 +93,8 @@ struct ClockMap {
     int frame(int tick) const noexcept;
     int tick(int frame) const noexcept;
 };
+// Explicit horizon avoids recursively deriving the song end from fixed-time audio.
+ClockMap timelineRange(const Song&,int rate,int horizon);
 ClockMap timeline(const Song&,int rate,int minimumTicks=0);
 // Keep musical control points, never samples or per-tick rows for the gaps.
 // delta is per tick. The cursor converts it to a per-sample slope using the

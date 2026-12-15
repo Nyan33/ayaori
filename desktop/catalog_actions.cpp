@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "catalog_view.hpp"
 #include "window.hpp"
+#include "audio_clip_view.hpp"
 #include "ay_host.hpp"
 #include "channels.hpp"
 #include <QMessageBox>
@@ -61,8 +62,12 @@ void Window::picker(bool effects,int target,int anchor,bool replace,bool vstOnly
     };
     d->resize(388,prefs.touch?514:416);d->open();panel->focusSearch();
 }
-void Window::install(const Entry& entry,int target,int anchor,bool replace,bool relink){
+void Window::install(const Entry& entry,int target,int anchor,bool replace,bool relink,int audioTick){
     if(target<0||target>=int(song.rack.bus.size())||!entry.available())return;
+    if(target<devices::Master && song.tracks[target].sample.region &&
+       entry.device!=Device::Wave && entry.device!=Device::Insert && entry.role!=Role::Effect){
+        status->setText("Audio track: add a new instrument track instead.");return;
+    }
     if(entry.device==Device::Ayplug){
         if(entry.role==Role::Instrument && target<devices::Master)ay->attach(entry,target);
         else if(entry.role==Role::Effect)ay->attachEffect(entry,target,anchor,replace);
@@ -156,13 +161,20 @@ void Window::install(const Entry& entry,int target,int anchor,bool replace,bool 
     }
     // The chosen file may still be decoding after a project switch or
     // another edit. Never let a stale request overwrite a newer source.
-    auto finish=[this,request,target,entry,old=song.rack.instruments[target],sample=song.tracks[target].sample,ext=song.tracks[target].external,nativeSource=song.tracks[target].ay](SoundSource result){
+    auto finish=[this,request,target,entry,audioTick,old=song.rack.instruments[target],sample=song.tracks[target].sample,ext=song.tracks[target].external,nativeSource=song.tracks[target].ay](SoundSource result){
         if(request!=libraryTicket[target])return;
         auto& current=song.rack.instruments[target];
         if(current!=old||song.tracks[target].sample!=sample||song.tracks[target].external!=ext || song.tracks[target].ay!=nativeSource){
             status->setText("The instrument changed while loading. Pick the sound again.");return;
         }
         if(!result.error.isEmpty()){error("Cannot load "+entry.name+": "+result.error);return;}
+        if(result.wave && (audioTick>=0 || sample.region)){
+            if(audioTick>=0 && song.tracks[target].active && !sample.region){
+                status->setText("That track is in use. Drop the WAV on an empty row.");return;
+            }
+            placeAudio(*this,target,result.wave,entry.name,audioTick);
+            return;
+        }
         auto before=song;
         song.orphanSource(target);
         auto& sourceSample=song.tracks[target].sample;

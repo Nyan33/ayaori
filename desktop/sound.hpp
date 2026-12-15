@@ -66,12 +66,17 @@ class Sound final : public QIODevice {
     Mailbox<Hit> hits;
     unsigned nextHit{};
     std::atomic<unsigned> wantedHit{};
-    struct Preview {ayaori::SamplePtr sample; unsigned serial;};
+    struct Preview {
+        ayaori::SamplePtr sample;
+        unsigned serial;
+        ayaori::AudioPlaybackPtr clip{};
+        bool repeat=false;
+    };
     Mailbox<Preview> previews;
     unsigned nextSerial=0,currentSerial=0;
     int previewAge=0;
     std::atomic<int> previewFrame{-1};
-    std::atomic<bool> previewOn{};
+    std::atomic<unsigned> previewWanted{};
     std::atomic<unsigned> previewEpoch{};
     std::unique_ptr<QAudioSink> sink;
     bool testing=false, floating=false;
@@ -111,10 +116,11 @@ public:
     int getPeak(){return peak.exchange(0);}
     bool start();
     bool previewSample(ayaori::SamplePtr sample);
+    bool previewClip(ayaori::AudioPlaybackPtr clip,bool repeat);
     unsigned previewGeneration() const{return previewEpoch.load(std::memory_order_relaxed);}
-    void stopPreview(){previewEpoch.fetch_add(1,std::memory_order_relaxed);previewOn.store(false);previewFrame.store(-1);}
-    bool previewing() const{return previewOn.load();}
-    int previewPosition() const{return previewFrame.load();}
+    void stopPreview(){previewEpoch.fetch_add(1,std::memory_order_relaxed);previewWanted.store(0);previewFrame.store(-1);}
+    bool previewing() const{return previewWanted.load()!=0;}
+    int previewPosition() const{return previewing()?previewFrame.load():-1;}
     void pause(){running.store(false);}
     void stopAudition(){wantedHit.store(0);}
     void stop(){liveKeys.stop();pause();stopPreview();seek(0);stopAudition();}

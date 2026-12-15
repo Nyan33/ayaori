@@ -120,9 +120,13 @@ void Roll::paintLiveKey(QPainter& p,QRect key,int pitch,bool black) {
     const bool pressed=keys.owners[pitch]!=0;
     if(pressed)p.fillRect(key,amber);
     const int i=pitch-keys.base;
-    if(i>=0 && i<13 && key.height()>=9)
-        text(p,key.adjusted(7,0,0,0),typingLayout.mid(i,1),black&&!pressed?ink:seam,
+    if(i>=0 && i<13 && key.height()>=9){
+        const auto guide=scale();
+        const auto legend=pressed || (guide.mode && guide.tonic(pitch))
+            ?palette().highlightedText().color():black?QColor("#f8f9fa"):QColor("#111419");
+        text(p,key.adjusted(7,0,0,0),typingLayout.mid(i,1),legend,
              std::min(12,key.height()),true,Qt::AlignVCenter|Qt::AlignLeft,true);
+    }
 }
 
 // A held typing key and a pointer/preview may claim the same pitch. Releasing

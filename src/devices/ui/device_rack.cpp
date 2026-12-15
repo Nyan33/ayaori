@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "device_rack.hpp"
+#include "finish_art.hpp"
 #include "graphs.hpp"
 #include "insert_list.hpp"
 #include <QDoubleSpinBox>
@@ -187,7 +188,14 @@ struct DeviceRack::Private {
         menu->setObjectName(name);
         menu->setFont(type(13,QFont::Medium));
         menu->setAttribute(Qt::WA_DeleteOnClose);
-        menu->setStyleSheet("QMenu{background:#24282e;border:1px solid #49515c;color:#eef0f3;padding:6px;}"
+        const auto colors=QGuiApplication::palette();
+        const auto material=studioLightFinish(colors);
+        menu->setStyleSheet(material
+            ? "QMenu{background:palette(base);border:1px solid palette(mid);color:palette(window-text);padding:6px;}"
+              "QMenu::item{padding:7px 25px 7px 10px;min-width:170px;border-radius:3px;}"
+              "QMenu::item:selected{background:palette(button);color:palette(highlight);}"
+              "QMenu::separator{height:1px;background:palette(mid);margin:4px;}"
+            : "QMenu{background:#24282e;border:1px solid #49515c;color:#eef0f3;padding:6px;}"
             "QMenu::item{padding:7px 25px 7px 10px;min-width:170px;border-radius:3px;}"
             "QMenu::item:disabled{color:#8e99a5;}"
             "QMenu::item:selected{background:#494034;color:#ffca81;}"

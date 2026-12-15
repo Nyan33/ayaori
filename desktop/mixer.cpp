@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "selector.hpp"
 #include "window.hpp"
+#include "audio_editor.hpp"
 #include "ay_host.hpp"
 #include "channels.hpp"
 #include "control_lane.hpp"
@@ -19,6 +20,8 @@
 #include "console.hpp"
 #include "analyzer.hpp"
 #include "src/devices/ui/device_rack.hpp"
+#include "src/devices/ui/finish_art.hpp"
+#include "studio_finish.hpp"
 #include <QCheckBox>
 #include <QPushButton>
 #include <QResizeEvent>
@@ -36,6 +39,13 @@ QString sourceLabel(const Song& song,int index){
     if(tr.external.binding)return "VST3";
     if(inst.enabled && inst.kinu)return "Kinu";
     if(inst.enabled && inst.font)return QString::fromStdString(inst.font->name());
+    if(tr.sample.region){
+        switch(tr.sample.region->mode){
+        case AudioMode::Stretch:return "Audio · Stretch";
+        case AudioMode::Resample:return "Audio · Resample";
+        case AudioMode::Vocal:return "Audio · Vocal";
+        }
+    }
     if(tr.sample.data)return QString("WAV · Root %1").arg(noteName(tr.sample.rootKey));
     switch(tr.source(index)){
     case 0:return "Drum kit";
@@ -59,12 +69,15 @@ public:
         p.setPen(QColor("#464c55"));p.setBrush(QColor("#111417"));
         p.drawRoundedRect(left-3,top-4,27,h+5,3,3);
         auto led=[&](float v){return int(n*std::clamp((20*std::log10(std::max(.00001f,v))+60.)/60.,0.,1.));};
+        // The level scale is always under smoked glass.
+        const auto warning=deck.lightness()>127?QColor("#ffb85a"):amber;
+        const auto marker=deck.lightness()>127?QColor("#eef0f3"):ink;
         for(int c=0;c<2;++c){
             int count=led(now[c]),maximum=led(peak[c]);
             for(int i=0;i<n;++i){
                 bool hot=i>=n-1,warm=i>=n*9/10;
-                QColor color=hot?red:warm?amber:sea;
-                if(i==maximum-1)color=peak[c]>=1.f?red:ink;
+                QColor color=hot?red:warm?warning:sea;
+                if(i==maximum-1)color=peak[c]>=1.f?red:marker;
                 else if(i>=count)color=QColor("#232a2e");
                 p.fillRect(left+c*12,top+(n-1-i)*4,9,3,color);
             }
@@ -115,7 +128,8 @@ public:
             p.fillRect(r,cap);
             if(r.height()>6)p.fillRect(r.adjusted(0,0,0,1-r.height()),QColor(255,255,255,27));
             if(i%7==0 && r.height()>=10)text(p,r.adjusted(0,0,-4,0),"C"+QString::number(i/7+LowestKey/12-1),
-                active[key]?seam:ink,std::min(11,r.height()),true,Qt::AlignVCenter|Qt::AlignRight);
+                active[key]?palette().color(QPalette::HighlightedText):QColor("#ffffff"),
+                std::min(11,r.height()),true,Qt::AlignVCenter|Qt::AlignRight);
         }
         for(int i=0;i<whites;++i){
             if(i%7==2 || i%7==6)continue;
@@ -140,7 +154,7 @@ class MixerKey final:public QPushButton{
 public:
     QColor hue;
     std::function<void()> open;
-    explicit MixerKey(QString title={},QColor color=ink):QPushButton(title),hue(color) {
+    explicit MixerKey(QString title={},QColor color={}):QPushButton(title),hue(color) {
         setMinimumWidth(0);setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
         setFont(type(13,true));setFixedHeight(34);
     }
@@ -155,7 +169,12 @@ public:
         const int offset=isDown()||isChecked()?1:0;
         const auto bounds=rect().adjusted(7,offset,-7,offset);
         const auto display=fontMetrics().elidedText(text().replace("&&","&"),Qt::ElideRight,bounds.width());
-        ui::text(p,bounds,display,isEnabled()?(isChecked()?amber:hue):low,13,true,Qt::AlignCenter);
+        // Resolve ink at paint time: the widget outlives a live theme preview.
+        // Track colours belong to the clips, not pale lettering on pale caps.
+        QColor legend=isChecked()?amber:hue.isValid()?hue:ink;
+        if(deck.lightness()>127 && legend!=ink)
+            legend=legend.darker(legend==amber?130:285);
+        ui::text(p,bounds,display,isEnabled()?legend:low,13,true,Qt::AlignCenter);
     }
 };
 class Jack final:public QAbstractButton{
@@ -183,11 +202,17 @@ public:
     void paintEvent(QPaintEvent*)override{
         QPainter p(this);p.setRenderHint(QPainter::Antialiasing);p.setRenderHint(QPainter::SmoothPixmapTransform);
         const auto c=QPoint(width()/2,height()/2);
-        const auto& art=faces[isDown()?3:source?2:linked?1:0];
+        const int state=isDown()?3:source?2:linked?1:0;
+        const auto palette=QGuiApplication::palette();
+        const bool light=devices::studioLightFinish(palette);
+        const char* names[]={"free","linked","source","down"};
+        const auto art=light?finishedHardware(":/ayaori/mixer/jack-"+QString::fromLatin1(names[state])+".png")
+                            : faces[state];
         if(!isEnabled() && !source)p.setOpacity(.43);
         if(art.isNull()){
-            p.setBrush(floorInk);p.setPen(QPen(source?amber:linked?sea:dim,2));p.drawEllipse(c,9,9);
-            p.setBrush(source?amber:linked?sea:seam);p.setPen(Qt::NoPen);p.drawEllipse(c,4,4);
+            const auto status=source?amber:linked?(light?amber.lighter(128):sea):dim;
+            p.setBrush(floorInk);p.setPen(QPen(status,2));p.drawEllipse(c,9,9);
+            p.setBrush(source || linked?status:seam);p.setPen(Qt::NoPen);p.drawEllipse(c,4,4);
         }else p.drawPixmap(QRect(c-QPoint(12,12),QSize(24,24)),art);
         if(keyboard.visible(this) || (isEnabled() && underMouse())){
             p.setPen(QPen(ink,1.3));p.setBrush(Qt::NoBrush);p.drawEllipse(c,14,14);
@@ -211,13 +236,15 @@ public:
         auto* from=static_cast<Jack*>(nullptr);
         for(auto* jack:jacks)if(jack->source)from=jack;
         if(!from)return;
+        const bool light=devices::studioLightFinish(QGuiApplication::palette());
         int n=0;
         for(auto* jack:jacks)if(jack->linked){
             auto a=point(from),b=point(jack);
             if((a.x()<0 && b.x()<0) || (a.x()>width() && b.x()>width()))continue;
             const auto depth=height()+2.-n++*6.;
             QPainterPath lead(a);lead.cubicTo(a.x(),depth,b.x(),depth,b.x(),b.y());
-            QLinearGradient flow(a,b);flow.setColorAt(0,amber);flow.setColorAt(.74,sea);
+            QLinearGradient flow(a,b);flow.setColorAt(0,amber);
+            flow.setColorAt(.74,light?amber.lighter(128):sea);
             p.setPen(QPen(QColor(0,0,0,170),5,Qt::SolidLine,Qt::RoundCap));
             p.drawPath(lead.translated(0,1.8));
             p.setPen(QPen(flow,3.8,Qt::SolidLine,Qt::RoundCap));p.drawPath(lead);
@@ -296,6 +323,7 @@ public:
         if(bus!=devices::Master)bottom->setAccessibleName("Mute "+name);
     }
     void sync(bool selected){
+        if(bus==devices::Master)header->hue=amber;
         header->setChecked(selected);
         const int capHeight=w.prefs.touch?44:34;
         if(header->height()!=capHeight){header->setFixedHeight(capHeight);bottom->setFixedHeight(capHeight);}
@@ -567,9 +595,10 @@ struct Mixer::Surface final:QWidget{
         if(!channelVisible(w.song,t) || t==Master)return;
         auto* m=menu("mixerChannelMenu");
         if(t<Master){
-            m->addAction("Open instrument…",[this,t]{w.mixer->openSource(t);})
+            const bool clip=bool(w.song.tracks[t].sample.region);
+            m->addAction(clip?"Edit audio clip…":"Open instrument…",[this,t]{w.mixer->openSource(t);})
                 ->setObjectName("mixerOpenInstrument"+QString::number(t));
-            m->addAction("Replace instrument…",[this,t]{w.picker(false,t);})
+            if(!clip)m->addAction("Replace instrument…",[this,t]{w.picker(false,t);})
                 ->setObjectName("mixerReplaceInstrument"+QString::number(t));
             if(w.song.tracks[t].external.binding)m->addAction("Relink instrument…",[this,t]{w.chooseVst(t);});
         }else{
@@ -728,7 +757,7 @@ struct Mixer::Surface final:QWidget{
         route->setText(QString(text).replace("&","&&"));
         route->setAccessibleName(name+": "+text);
         route->setToolTip(Qt::convertFromPlainText(name+": "+text+(audio?"\nSelect an output or click a socket.":"")));
-        route->hue=audio && dest.isEmpty()?red:ink;
+        route->hue=audio && dest.isEmpty()?red:QColor{};
         patchCables();
     }
     void updateChannels(){
@@ -863,6 +892,7 @@ void Mixer::openSource(int t){
     if(t<0 || t>=devices::Master || !channelVisible(w.song,t))return;
     const auto& tr=w.song.tracks[t];
     const auto& inst=w.song.rack.instruments[t];
+    if(tr.sample.region){editAudioClip(w,t);return;}
     if(inst.midiPort){w.midiOutPort(t);return;}
     if(tr.ay.binding){w.ay->open(t);return;}
     if(tr.external.binding){w.editVst(t);return;}
