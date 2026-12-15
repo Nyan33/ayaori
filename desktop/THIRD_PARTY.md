@@ -5,9 +5,11 @@ folder and start AyaoriStudio.exe. Requires x64 Windows and the [Microsoft
 Visual C++ x64 Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe).
 No install of a DAW, Wine, Blender, instrument or plug-in is required.
 
-Ayaori Studio and demo: GPL-3.0-only. See LICENSE and Ayaori-source.zip
-(the matching source and build scripts). Third-party components and optional
-decorations have separate terms.
+Ayaori Studio and demo: GPL-3.0-only. See LICENSE. **SOURCE.txt** next to
+the EXE links to the exact project archive, build instructions and external
+sources for this commit. The same links are available from the workflow run.
+You do not need any source download to run Studio. Third-party components
+and optional decorations have separate terms.
 
 The desktop host includes GPL-3.0-only headers and reference code from
 the Ayaori plug-in SDK; see `third_party/ayplug/SOURCE.md` in the source
@@ -46,7 +48,7 @@ The separate `ayaori-vst3-worker.exe` is built with the MIT-licensed
 [Steinberg VST 3 SDK](https://github.com/steinbergmedia/vst3sdk/tree/3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96)
 and its pinned base, cmake, pluginterfaces and public.sdk submodules.
 See `LICENSES/VST3-SDK-MIT.txt`. The source checkout and rebuild commands
-are in `docs/LINUX.md` inside Ayaori-source.zip; Windows uses the matching
+are in `docs/LINUX.md` in the project archive; Windows uses the matching
 MSVC build in `.github/workflows/studio-smoke.yml`. VST is a trademark of
 Steinberg Media Technologies GmbH. Dexed is a test dependency only; no
 third-party instrument or compatibility runtime is packaged.
@@ -67,19 +69,20 @@ attributions see `LICENSES/codecs/` alongside the EXE.
 - [LAME](https://lame.sourceforge.io/) MP3 encoding library 4.1 and
   [mpg123](https://www.mpg123.de/) 1.34.1 (LGPL; see `lame-usage.txt`,
   `lame.txt` and `mpg123.txt`). The MP3 encoder is provided by the LAME
-  project; source code is available in this package and from LAME.
+  project; SOURCE.txt links to the matching package source and recipe.
 - [libFLAC](https://xiph.org/flac/) 1.5.0, libogg 1.3.6,
   [libopusenc](https://opus-codec.org/) 0.3 and Opus 1.6.1 (BSD-style;
   see the respective Xiph notices), plus MinGW-w64 libwinpthread (see
   `libwinpthread.txt`).
 
-In `codec-sources/`, the corresponding source archives for LAME,
-mpg123 and libopusenc include the original source, MSYS2 package recipes
-and patches. Extract with `tar --zstd -xf <archive>`, review the PKGBUILD,
+The separate dependency-sources artifact contains the matching archives
+for LAME, mpg123 and libopusenc, including MSYS2 package recipes and
+patches. SOURCE.txt also lists direct HTTPS links and SHA-256 digests.
+Extract with `tar --zstd -xf <archive>`, review the PKGBUILD,
 then build in the matching MSYS2 UCRT64 environment with
 `MINGW_ARCH=ucrt64 makepkg-mingw -s` from that directory. The pinned
 package names, SHA-256 digests and file mapping are in
-`.github/scripts/windows_codecs.py` in Ayaori-source.zip. The entry points
+`.github/scripts/windows_codecs.py` in the project archive. The entry points
 `libmp3lame-0.dll` and `libopusenc-0.dll` are named `libmp3lame.dll`
 and `libopusenc.dll` respectively in this distribution. You may swap
 these shared libraries for ABI-compatible modified versions and debug

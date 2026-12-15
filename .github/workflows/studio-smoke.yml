@@ -90,7 +90,6 @@ jobs:
           # The host contains the voice DSP and panel, not the SDK module.
           # The optional skin is a set of replaceable files with its own notice.
           Copy-Item desktop/NEPTUNIA.md,desktop/AYPLUG.md,desktop/UPDATES.md $dest
-          Copy-Item third_party/puff/puff.h "$dest/LICENSES/puff.txt"
           Copy-Item third_party/neptunia/LICENSE "$dest/LICENSES/Neptunia-AGPL-3.0-only.txt"
           Copy-Item third_party/neptunia/NOTICE "$dest/LICENSES/Neptunia-NOTICE.txt"
           $startup = (New-Item -ItemType Directory -Force "$dest/resources/startup").FullName
@@ -120,10 +119,6 @@ jobs:
             target = 'windows-x86_64'
             sha256 = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
           } | ConvertTo-Json -Compress | Set-Content "$dest/release.json" -Encoding ascii
-          # Editable artwork stays in the source repository, not in the portable
-          # distribution (including its nested code archive). Keep runtime art.
-          git archive --format=zip --output="$dest/Ayaori-source.zip" HEAD -- . ':(exclude,glob,icase)**/*.blend*'
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Exercise packaged EXE without SDK paths or a physical audio device
         shell: pwsh
         run: |
@@ -289,15 +284,10 @@ jobs:
             ($_.PSIsContainer -and $_.Name -in @('Examples','Presets'))
           }
           if ($unexpected) { throw "Unexpected file in Studio package: $($unexpected.FullName -join ', ')" }
-          $source = [IO.Compression.ZipFile]::OpenRead((Resolve-Path 'AyaoriStudio/Ayaori-source.zip').Path)
-          try {
-            if (!$source.GetEntry('desktop/main.cpp')) { throw 'Studio source code missing' }
-            if ($source.Entries | Where-Object { $_.FullName -match '(?i)\.blend[^/]*$' }) {
-              throw 'Editable artwork found in packaged source'
-            }
-          } finally {
-            $source.Dispose()
-          }
+          # Bind the binary to the exact checkout; no source archive travels
+          # inside the application. This step does not fetch or publish releases.
+          python -I -B .github/scripts/windows_sources.py AyaoriStudio DependencySources "$env:RUNNER_TEMP/ayaori-codecs" upstream
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Keep Kinu media and FX proof separately
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
@@ -331,6 +321,25 @@ jobs:
             build/desktop/proof-slides/
           if-no-files-found: warn
           retention-days: 7
+      - name: Keep matching dependency sources separately
+        id: dependency_sources
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: AyaoriStudio-dependency-sources-${{ github.sha }}
+          path: DependencySources/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Put source links beside the Windows download
+        shell: pwsh
+        env:
+          DEPENDENCY_URL: ${{ steps.dependency_sources.outputs['artifact-url'] }}
+        run: |
+          if (!$env:DEPENDENCY_URL) { throw 'Matching sources artifact not found' }
+          @(
+            "### Ayaori Studio Windows x64"
+            "[Project source ($env:GITHUB_SHA)](https://github.com/$env:GITHUB_REPOSITORY/archive/$env:GITHUB_SHA.zip) · [Dependency sources and exact build links]($env:DEPENDENCY_URL)"
+            "The Windows ZIP contains the runtime, notices and SOURCE.txt. There is no need to download the sources to run Studio."
+          ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
       - name: Keep the verified test folder
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

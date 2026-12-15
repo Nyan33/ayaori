@@ -87,12 +87,18 @@ def member(bundle: tarfile.TarFile, name: str) -> bytes:
     return bundle.extractfile(info).read()
 
 
+def source_url(name: str) -> str:
+    version = PACKAGES[name][0]
+    return f"https://repo.msys2.org/mingw/sources/mingw-w64-{name}-{version}.src.tar.zst"
+
+
 def stage(dest: Path, cache: Path, offline: bool) -> None:
+    if cache.resolve().is_relative_to(dest.resolve()):
+        raise ValueError("The package cache must be outside the application")
     base = "https://repo.msys2.org/mingw"
     codecs = dest / "codecs"
     notices = dest / "LICENSES" / "codecs"
-    sources = dest / "codec-sources"
-    for folder in (codecs, notices, sources):
+    for folder in (codecs, notices):
         folder.mkdir(parents=True, exist_ok=False)
     for name, (version, sha, dll, notice) in PACKAGES.items():
         url = f"{base}/ucrt64/mingw-w64-ucrt-x86_64-{name}-{version}-any.pkg.tar.zst"
@@ -106,9 +112,9 @@ def stage(dest: Path, cache: Path, offline: bool) -> None:
             print(name, version, target, hashlib.sha256(module).hexdigest())
     for name, sha in SOURCES.items():
         version = PACKAGES[name][0]
-        url = f"{base}/sources/mingw-w64-{name}-{version}.src.tar.zst"
-        src = pinned(cache, url, sha, offline)
-        shutil.copyfile(src, sources / src.name)
+        # Keep the verified archives in the build cache. The separate
+        # source step rechecks them before staging its companion artifact.
+        src = pinned(cache, source_url(name), sha, offline)
         if name != "mpg123":
             prefix = f"{name}-{version.rsplit('-', 1)[0]}"
             with archive(src) as bundle:
