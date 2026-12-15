@@ -19,11 +19,20 @@ QByteArray read(const QString& path){
     QFile file(path);CHECK(file.open(QIODevice::ReadOnly));return file.readAll();
 }
 void rejects(auto f,QString expected){
-    try{f();}catch(const std::exception& e){CHECK(QString::fromUtf8(e.what()).contains(expected));return;}
+    try{f();}catch(const std::exception& e){
+        // bounce::fail shows a native path; Qt file APIs use forward slashes.
+        // Match the exact reported file, not just its name or a directory.
+        const auto actual=QString::fromUtf8(e.what());
+        const bool matches=QDir::isAbsolutePath(expected)
+            ? actual.startsWith(QDir::toNativeSeparators(expected)+": ")
+            : actual.contains(expected);
+        if(!matches)throw std::runtime_error(("Expected "+expected+", got "+actual).toStdString());
+        return;
+    }
     throw std::runtime_error("Expected export failure");
 }
 }
-int main(int argc,char** argv){
+int main(int argc,char** argv)try{
     QCoreApplication app(argc,argv);
     QTemporaryDir tmp;CHECK(tmp.isValid());
     CHECK(outputPath("Night.v2.WAV",".flac")=="Night.v2.flac");
@@ -99,4 +108,8 @@ int main(int argc,char** argv){
     auto midi=prepare(song,wav,spec,f);render(midi,song,&progress);CHECK(read(base+".mid").startsWith("MThd"));
     CHECK(QDir(tmp.path()).entryList({".ayaori-export-*"},QDir::Dirs|QDir::Hidden).isEmpty());
     std::cout<<"Export transactions, tagged/unlabeled WAV, MIDI, stems, all available format sets; mask "<<present<<"\n";
+    return 0;
+}catch(const std::exception& e){
+    std::cerr<<"Export matrix: "<<e.what()<<'\n';
+    return 1;
 }

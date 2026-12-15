@@ -18,6 +18,7 @@
 #include <QTemporaryDir>
 #include <QThread>
 #include <algorithm>
+#include <memory>
 #include <tuple>
 #include <utility>
 
@@ -85,10 +86,14 @@ struct Probe {
 
 struct Run {
     StartupSplash splash;
-    Window studio;
+    // Keep the large Studio/monitor fixture off the test thread's stack.
+    // Several scenarios here can get separate slots in a single frame.
+    std::unique_ptr<Window> window;
+    Window& studio;
     int enters=0;
     Run(const QString& path,Probe& probe,bool reduced=true)
-        :splash(reduced),studio(true,path,QFileInfo(path).absolutePath()){
+        :splash(reduced),window(std::make_unique<Window>(true,path,QFileInfo(path).absolutePath())),
+         studio(*window){
         splash.show();splash.advance(StartupStage::Preferences,false);
         splash.advance(StartupStage::Workspace,false);
         studio.resize(1024,640);
@@ -100,6 +105,7 @@ struct Run {
 }
 
 int smoke(const QString& dir){
+    std::fprintf(stderr,"first-run smoke: Qt %s, %s\n",qVersion(),qPrintable(QApplication::platformName()));
     CHECK(!dir.isEmpty()&&QDir().mkpath(dir));
     QTemporaryDir profile;
     CHECK(profile.isValid());
