@@ -81,7 +81,11 @@ void readPackage(Entry& e,const QFileInfo& bundle){
     if(found.status!=ayaori::sdk::Status::ok){
         e.reason=QString::fromStdString(std::string(ayaori::sdk::reason(found.status)));return;
     }
-    if(!instrument || !found.meta.midi){e.reason="Only ABI2 MIDI instruments are supported";return;}
+    const bool neptunia=!instrument && found.meta.id=="org.ayaori.neptunia" &&
+                         found.meta.version=="1.0.0";
+    if(!found.meta.midi || (!instrument && !neptunia)){
+        e.reason="Unsupported AyPlug processor profile";return;
+    }
     e.ayId=QString::fromStdString(found.meta.id);
     e.ayPin=QString::fromStdString(found.meta.sha256);
     e.device=Device::Ayplug;

@@ -34,5 +34,5 @@ std::string exportTrackName(const Song&,int track);
 std::string stemLabel(const Song&,int track);
 // Control/worker thread only; no file operations in render() or Device::pull().
 // A stem destination is exclusively a NEW directory, not an existing file.
-void exportSong(const Song&,const std::filesystem::path&,ExportSpec,ExportMonitor* monitor=nullptr,const ExternalAudio& external={},const ExternalAudio& wet={},const AyAudio& ay={});
+void exportSong(const Song&,const std::filesystem::path&,ExportSpec,ExportMonitor* monitor=nullptr,const ExternalAudio& external={},const ExternalAudio& wet={},const AyAudio& ay={},const devices::ExternalEffectFactory& effects={});
 }

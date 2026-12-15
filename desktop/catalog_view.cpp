@@ -373,10 +373,11 @@ void CatalogView::sync(){
     else if(!e->available())issue=e->reason;
     else if(target<0 || target>=int(w.song.rack.bus.size()))issue="Choose a track first.";
     else if(!effect&&target>=devices::Master)issue="Choose a track to add an instrument.";
+    else if(effect && e->device==Device::Ayplug && e->ayId!="org.ayaori.neptunia")issue="Unsupported external effect profile.";
     else if(effect&&!channelVisible(w.song,target))issue="Add an instrument track first.";
-    else if(effect && target>=devices::Master)issue="External inserts are available on instrument tracks only.";
-    else if(effect && w.song.rack.instruments[target].midiPort)issue="MIDI Out sends notes only.";
-    else if(effect && w.song.tracks[target].ay.binding)issue="Use Mixer tools on AyPlug instrument tracks.";
+    else if(effect && target>=devices::Master && e->device!=Device::Ayplug && e->device!=Device::Insert)issue="External inserts are available on instrument tracks only.";
+    else if(effect && target<devices::Master && w.song.rack.instruments[target].midiPort)issue="MIDI Out sends notes only.";
+    else if(effect && e->device==Device::Vst3 && w.song.tracks[target].ay.binding)issue="Use Mixer tools on AyPlug instrument tracks.";
     action->setToolTip(issue.toHtmlEscaped());action->setAccessibleDescription(issue);
     action->setEnabled(issue.isEmpty());
     const bool fresh=!effect&&!channelVisible(w.song,target);

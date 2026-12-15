@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "../engine.hpp"
-#include "../third_party/ayplug/host.hpp"
+#include "../third_party/ayplug/media.hpp"
 #include <QByteArray>
 #include <QString>
 #include <atomic>
@@ -21,7 +21,9 @@ struct Program {
     std::shared_ptr<const sdk::Module> module;
     Package pkg;
     explicit Program(const Package& approved);
-    AyBinding binding(const sdk::State& state) const;
+    bool acceptsMedia() const noexcept;
+    AyBinding binding(const sdk::State&,const std::string& bankKey={}) const;
+    void restore(sdk::Instance&,const AyBinding&,const sdk::BankPtr& bank={}) const;
     void checkInstallation() const;
     void verify(const AyBinding& binding) const;
 };
@@ -40,7 +42,8 @@ using Events=std::vector<AyEvent>;
 std::optional<ControlInfo> parameterInfo(const AyParam&,const AyBinding&,float value);
 Events sequence(const Song&,int track,const ClockMap&);
 Result synthesize(const Program&,const AyBinding&,int rate,int frames,Events events,
-                  bool meters=true,const Stop& stop={});
+                  bool meters=true,const Stop& stop={},const sdk::BankPtr& bank={},
+                  uint32_t programParameter=0,int programValue=0);
 Result render(const Program&,const Song&,int track,int rate,int minimumTicks=0,
-              bool meters=true,const Stop& stop={});
+              bool meters=true,const Stop& stop={},const sdk::BankPtr& bank={});
 } // namespace ui::native

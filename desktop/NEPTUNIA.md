@@ -1,10 +1,30 @@
 # Neptunia + MIDI Out
 
-This guide covers existing Studio projects with a Neptunia insert. The
-clean Studio package does not install Neptunia, and Studio’s external
-AyPlug host does not yet load effects. For a working project, download
-the separate **AyaoriStudio-FX-proof** artifact from a successful Windows
-Studio run and open the `proof-neptunia/` folder.
+Studio does not install Neptunia. This build supports the separately
+released **Neptunia 1.0.0 ABI 2** as an explicit external effect on a track
+or mixer bus. Add its downloaded `.ayplug` directory to a configured
+plugin folder, rescan, and choose **Neptunia** from the mixer's effects
+picker. Compare the package fingerprint to a trusted distribution before
+authorizing its processor. It must not appear in the instrument picker.
+
+The stable slot keeps Mix, power, ordering, eight pitch/formant settings,
+MIDI In port and the exact binary hash in the project. The installed
+binary and the local trust grant do not travel with the project. Missing
+or unapproved processors play the dry signal; an audio export refuses
+to silently omit one. Reinstall that exact binary and choose **Replace**
+on the same slot to approve and relink it without discarding parameters.
+The name in the list has an `AyPlug` suffix for the external variant.
+
+The 1.0.0 release has no independent editor binary. Clicking the external
+slot opens Studio's modeless pitch/formant window for that slot. It
+provides the same controls without launching a separate Qt install,
+viewer or plugin host. The plug-in's own telemetry is not exposed by
+the published release. The original built-in slot remains available
+when reopening legacy projects; it is never used as a fallback for
+a missing external plug-in.
+
+To try an existing built-in project instead, download the **AyaoriStudio-FX-proof**
+artifact from a successful Windows Studio run and open `proof-neptunia/`.
 
 Use a **single, dry, pitched voice** as the sound source; draw the melody
 on a separate, silent track. Neptunia follows one target note at a time.

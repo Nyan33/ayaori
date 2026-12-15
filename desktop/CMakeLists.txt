@@ -22,11 +22,35 @@ add_test(NAME catalog_vst3 COMMAND catalog_test vst3)
 add_test(NAME catalog_async COMMAND catalog_test async)
 add_test(NAME catalog_registry COMMAND catalog_test registry)
 
-add_library(studio_native STATIC ay_runtime.cpp ../third_party/ayplug/host.cpp)
+add_library(studio_native STATIC ay_runtime.cpp ay_media.cpp ../third_party/ayplug/host.cpp ../third_party/ayplug/media.cpp)
 target_link_libraries(studio_native PUBLIC studio_library ayaori_core PRIVATE ${CMAKE_DL_LIBS})
 target_compile_definitions(studio_native PRIVATE NOMINMAX)
 add_executable(ay_runtime_test ay_runtime_test.cpp)
 target_link_libraries(ay_runtime_test PRIVATE studio_native)
+set(AYAORI_TEST_EFFECT_PACKAGE "" CACHE PATH "Optional independently built SDK PulseGate fixture")
+set(AYAORI_TEST_EFFECT_PIN "" CACHE STRING "Independently verified SHA-256 for the fixture DSP")
+if(AYAORI_TEST_EFFECT_PACKAGE AND AYAORI_TEST_EFFECT_PIN)
+    add_executable(ay_effect_smoke ay_effect_smoke.cpp)
+    target_link_libraries(ay_effect_smoke PRIVATE studio_native)
+    add_test(NAME ay_effect_adapter COMMAND ay_effect_smoke
+        "${AYAORI_TEST_EFFECT_PACKAGE}" "${AYAORI_TEST_EFFECT_PIN}")
+endif()
+
+set(AYAORI_TEST_NEPTUNIA_EFFECT "" CACHE PATH "Optional independently installed Neptunia 1.0 package")
+set(AYAORI_TEST_NEPTUNIA_PIN "" CACHE STRING "Independently verified Neptunia DSP SHA-256")
+if(AYAORI_TEST_NEPTUNIA_EFFECT AND AYAORI_TEST_NEPTUNIA_PIN)
+    add_executable(ay_neptunia_chain ay_neptunia_chain.cpp)
+    target_link_libraries(ay_neptunia_chain PRIVATE studio_native)
+    add_test(NAME ay_neptunia_chain COMMAND ay_neptunia_chain
+        "${AYAORI_TEST_NEPTUNIA_EFFECT}" "${AYAORI_TEST_NEPTUNIA_PIN}")
+endif()
+set(AYAORI_TEST_IVORY_PACKAGE "" CACHE PATH "Optional locally built Ivory Cart ABI2 package fixture")
+if(AYAORI_TEST_IVORY_PACKAGE)
+    add_executable(ay_media_test ay_media_test.cpp)
+    target_link_libraries(ay_media_test PRIVATE studio_native Qt6::Widgets)
+    add_test(NAME ay_media_bank COMMAND ay_media_test "${AYAORI_TEST_IVORY_PACKAGE}")
+endif()
+
 
 add_library(studio_sound STATIC sound.cpp live_monitor.cpp)
 target_include_directories(studio_sound PUBLIC ..)
@@ -45,6 +69,13 @@ add_executable(AyaoriStudio WIN32
 target_sources(AyaoriStudio PRIVATE neptunia_editor.cpp neptunia_smoke.cpp effect_editor.cpp fx_windows_smoke.cpp)
 add_test(NAME desktop_neptunia COMMAND AyaoriStudio --smoke-neptunia "${CMAKE_CURRENT_BINARY_DIR}/proof-neptunia")
 set_tests_properties(desktop_neptunia PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 150)
+if(AYAORI_TEST_NEPTUNIA_EFFECT AND AYAORI_TEST_NEPTUNIA_PIN)
+    add_test(NAME desktop_neptunia_ayplug COMMAND AyaoriStudio --smoke-neptunia
+        "${CMAKE_CURRENT_BINARY_DIR}/proof-neptunia-ayplug"
+        "${AYAORI_TEST_NEPTUNIA_EFFECT}" "${AYAORI_TEST_NEPTUNIA_PIN}")
+    set_tests_properties(desktop_neptunia_ayplug PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 150)
+endif()
+
 target_include_directories(AyaoriStudio PRIVATE .. ../branding)
 # The live diagnostic uses the engine's __FILE__-based assertions. Keep
 # build-machine paths out of the shipped application and error messages.
@@ -176,7 +207,7 @@ add_test(NAME desktop_scale_workflow COMMAND AyaoriStudio --smoke-scale "${CMAKE
 set_tests_properties(desktop_scale_workflow PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
 
 target_sources(AyaoriStudio PRIVATE playlist_smoke.cpp timeline.cpp timeline_smoke.cpp)
-target_sources(AyaoriStudio PRIVATE ay_host.cpp ay_editor.cpp ay_smoke.cpp)
+target_sources(AyaoriStudio PRIVATE ay_host.cpp ay_host_effect.cpp ay_host_media.cpp ay_editor.cpp ay_smoke.cpp)
 add_executable(studio_playlist_test playlist_test.cpp)
 target_link_libraries(studio_playlist_test PRIVATE studio_sound)
 add_test(NAME desktop_playlist_audio COMMAND studio_playlist_test)
@@ -236,3 +267,5 @@ if(WIN32 OR (CMAKE_SYSTEM_NAME STREQUAL "Linux"))
         set_tests_properties(desktop_playlist_drop PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=minimal:enable_fonts" TIMEOUT 60)
     endif()
 endif()
+
+include(tests/ay_banks.cmake)

@@ -111,9 +111,12 @@ link alone does **not** mean its download works in this version of Studio.
    runs **inside Studio**. Its optional editor needs separate consent.
    [Installation, trust and recovery](desktop/AYPLUG.md).
 
-Studio currently loads **AyPlug ABI 2 MIDI instruments** with stereo
-output and no external media bank. AyPlug effects, ABI 1 devices and
-media-bank instruments are not supported by this host. Existing songs
+This **Studio development build** hosts **AyPlug ABI 2 MIDI instruments**.
+External banks, the shared `.aypreset` format and optional SDK 2.2 editor
+services require this host (project v17 with `nativeMedia`), not an older
+Studio release or just the SDK. Verified in Linux x64 Studio with Qt 6.8.2
+offscreen; native Windows verification is pending. These changes do not
+update previously published Studio or plug-in ZIPs. Existing songs
 with Kinu, Neptunia or older generators retain their sound and editors;
 these are not plug-ins supplied to a new project. **Add → MIDI Out** is
 silent routing, and **Mixer tools** contains Studio’s own processors.
@@ -146,15 +149,16 @@ No third-party instrument is distributed with the app.
 ## Related projects
 
 - [Ayaori Plugin SDK](https://github.com/Nyan33/ayaori-plugin-sdk) — native AyPlug SDK, examples and reference host.
-- [Kinu](https://github.com/Nyan33/ayaori-kinu) — the separate module needs a media-bank host. [Open an existing Kinu song](desktop/LIBRARY.md#existing-kinu-projects) to edit its embedded synth.
+- [Kinu](https://github.com/Nyan33/ayaori-kinu) — the external instrument loads Kinu banks and compatible factory presets. [Open an existing Kinu song](desktop/LIBRARY.md#existing-kinu-projects) to edit its embedded synth.
 - [Noire 六](https://github.com/Nyan33/ayaori-noire-roku) — external six-string guitar with an optional interactive editor.
 - [Nessie](https://github.com/Nyan33/ayaori-nessie) — NES-style APU instrument.
 - [Ginny](https://github.com/Nyan33/ayaori-ginny) — Mega Drive FM and PSG instrument.
-- [Neptunia](https://github.com/Nyan33/ayaori-neptunia) — vocal pitch and formants. The external effect requires a compatible FX host. [Existing Studio vocal projects](desktop/NEPTUNIA.md) keep their processor.
+- [Neptunia](https://github.com/Nyan33/ayaori-neptunia) — vocal pitch and formants. Add the external ABI 2 effect from the Mixer effects picker; the compatible build opens in a separate window. [Existing Studio vocal projects](desktop/NEPTUNIA.md) keep their processor.
+- [Ivory Cart](https://github.com/Nyan33/ayaori-ivory-cart) — open a local SoundFont 2 bank from the cartridge.
 - [NoRef](https://github.com/Nyan33/ayaori-noref) — vocal chromatic generator and slice editor.
 
-Use the [separate chip host](native/README.md) to play Nessie and Ginny.
-Studio's native host supports compatible ABI 2 instruments, not all packages.
+Nessie and Ginny **ABI 2** candidates open in Studio. Older **ABI 1**
+packages still need the [separate chip host](native/README.md).
 AyPlug and VST3 are different formats.
 
 [Architecture](ARCHITECTURE.md) · [Roadmap and evidence](ROADMAP.md) · [Contributing](AGENTS.md) · [Studio license](LICENSE) · [Component notices](desktop/THIRD_PARTY.md)

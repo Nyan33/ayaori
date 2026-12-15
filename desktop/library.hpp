@@ -33,7 +33,7 @@ Scan discover(const Folders&,const StopFlag&,ScanConfig={});
 // masquerade as an instrument *and* an effect in the two pickers.
 inline bool pluginEntry(const Entry& e){
     if(!e.available())return false;
-    if(e.device==Device::Ayplug)return e.role==Role::Instrument;
+    if(e.device==Device::Ayplug)return e.role==Role::Instrument || (e.role==Role::Effect && e.ayId=="org.ayaori.neptunia");
     return e.device==Device::Vst3 && (e.role==Role::Instrument || e.role==Role::Effect);
 }
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "ay_runtime.hpp"
+#include "ay_media.hpp"
 #include "../export.hpp"
 #include <QMap>
 #include <QObject>
@@ -15,9 +16,10 @@ struct Panel {
     virtual void present()=0;
 };
 using Code=std::shared_ptr<const Program>;
-std::unique_ptr<Panel> createPanel(Host&,int,Code,const AyBinding&);
+std::shared_ptr<Panel> createPanel(Host&,int,Code,const AyBinding&);
 struct Printer {
     std::array<Code,MaxTracks> modules;
+    std::array<sdk::BankPtr,MaxTracks> media;
     AyAudio run(const Song&,ExportSpec,ExportMonitor*) const;
 };
 struct Host final:QObject {
@@ -29,9 +31,12 @@ struct Host final:QObject {
     void menu(QMenu* project);
     void attach(const Entry&,int target,bool relink=false);
     void relink(int target);
+    void attachEffect(const Entry&,int bus,int anchor,bool replace);
+    bool effectReady(const std::string& pin) const;
+    devices::ExternalEffectFactory effects(const Song&,bool strict=false) const;
     void open(int target);
     void savePreset(int target);
-    void loadPreset(int target,QString file={});
+    void loadPreset(int target,QString file={},bool factory=false);
     void forget(int target);
     bool apply(int target,const sdk::State&);
     bool waiting() const;
@@ -42,7 +47,12 @@ struct Host final:QObject {
     AyAudio snapshot(const Song&) const;
     Printer printer() const;
     uint32_t meters(int t,uint8_t*,uint32_t) const noexcept;
-    bool preview(int t,uint32_t id,int midi,float velocity);
+    bool preview(int t,uint32_t id,int midi,float velocity,uint32_t parameter=0,int program=0);
+    Media bank(int t) const;
+    int chooseBank(int t,bool relink,QWidget* dialogOwner=nullptr,
+                   sdk::BankPtr generated={},std::function<bool()> stillCurrent={});
+    bool saveBanks(const QString& path);
+    bool mediaReady(int t) const;
     void endPreview(int t,uint32_t id=0);
 private:
     struct Grant { Package pkg;bool remember=false;Code code;QString error{}; };
@@ -51,12 +61,22 @@ private:
         std::shared_ptr<const Song> input;
         std::shared_ptr<const Result> audio;
         Stop pending;
-        std::unique_ptr<Panel> panel;
+        std::shared_ptr<Panel> panel;
+        Media bank;
+        Stop mediaJob;
+        std::string checkedBank;
         int command=-1;
         QString error;
         void clear();
     };
-    QMap<QString,Grant> grants;
+    mutable QMap<QString,Grant> grants; // preparation/UI thread only
+    QMap<std::string,Media> banks;
+    bool choosing=false;
+    enum class Source { NewBank, OriginalBank, Preset, FactoryPreset };
+    int prepare(int target,Source,QWidget*,sdk::BankPtr,
+                std::function<bool()> stillCurrent,QString file);
+    bool cacheMedia(const Media&);
+    void findBank(int target);
     std::array<Lane,MaxTracks> lanes;
     int previewTrack=-1;
     uint32_t previewId=0;

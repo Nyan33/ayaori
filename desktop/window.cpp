@@ -833,7 +833,7 @@ bool Window::save(bool choose) {
     return saveAs(out);
 }
 bool Window::saveAs(const QString& path) {
-    try{saveSong(song,pathOf(path));}
+    try{if(!ay->saveBanks(path))return false;saveSong(song,pathOf(path));}
     catch(const std::exception& e){error(QString::fromUtf8(e.what()));return false;}
     file=path;saved=song;sync();status->setText("Saved "+QFileInfo(file).fileName());return true;
 }

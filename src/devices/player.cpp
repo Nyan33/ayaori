@@ -145,7 +145,7 @@ Player::Player(const Plan& plan,bool inputOnly):gates(plan.midi),rate(plan.rate)
     for(int t=0;t<BusCount;++t) {
         if(!source(t))continue;
         const auto& bus=plan.rack.bus[t];
-        chain[t].prepare(bus,plan.rate,plan.motion[t]);
+        chain[t].prepare(bus,plan.rate,plan.motion[t],plan.externalEffects,t);
         for(int i=0;i<bus.count;++i) {
             const auto& slot=bus.entries[i];
             if(slot.enabled() && slot.type()==Fx::Neptunia) {

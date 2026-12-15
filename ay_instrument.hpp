@@ -12,12 +12,15 @@ struct AyBinding {
     std::vector<uint8_t> state;
     bool glide=false;
     int firstKey=-1,lastKey=-1;
+    // Optional immutable AY media, separate from the opaque processor state.
+    // Only the digest belongs in a project, never the selected file's path.
+    std::string bankSha;
     bool command(int pitch) const noexcept {
         return firstKey>=0 && pitch>=firstKey && pitch<=lastKey;
     }
     bool valid() const noexcept {
         if(id.empty() || id.size()>127 || !VstBinding::hex(binarySha,64) ||
-           state.empty() || state.size()>MaxState ||
+           state.empty() || state.size()>MaxState || (!bankSha.empty() && !VstBinding::hex(bankSha,64)) ||
            !((firstKey==-1 && lastKey==-1) || (firstKey>=0 && firstKey<=lastKey && lastKey<=127)))return false;
         int dots=0;char prev='.';
         for(char c:id){

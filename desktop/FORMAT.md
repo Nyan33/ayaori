@@ -152,6 +152,24 @@ entirely when there are none. Each row, in order, is:
   Undo restores the original binding. An unchanged plug-in temporarily
   unavailable on disk keeps its binding and may be relinked.
 
+## Native instrument media (v17)
+
+The optional `nativeMedia` section follows `noteGroups` and
+`automationBindings` when present. Its form is
+`{"version":1,"banks":[[track,sha256],…]}`. Require a nonempty array
+in strictly increasing, one-based track order. Each track must be active
+and already have a native instrument binding. Every digest is exactly
+64 lowercase hexadecimal characters. There is at most one bank per track;
+different tracks can share a bank. Omit the section when unused.
+
+The digest identifies the exact bank bytes, not a path or approval. For
+a document `Song.ayaori`, Studio derives the local store name
+`Song.ayaori.media/media/<sha256>.bin`. Save As copies available validated
+objects without replacing mismatched ones. Opening the document alone
+cannot execute an instrument; the installed processor still needs approval.
+A compatible processor binds the exact media **before** restoring its
+opaque state. A missing or incorrect bank does not become a fresh patch.
+
 ## Downloaded instruments (v15)
 
 Only songs with a native binding use v15. Between `vst3fx` and `playlist`
@@ -372,3 +390,20 @@ one 16-knob row and one layers entry. It never references file paths.
 A missing or invalid recording rejects that patch, not just that layer.
 `kinu-v7.ayaori` was produced by the unmodified d062941 writer. The
 migration test opens it, verifies PCM, adds layers and checks v8 recall.
+
+### Optional external Neptunia pin
+
+A project with an external Neptunia slot includes a version 1 `nativeFx`
+extension in the v17 extension object:
+
+```json
+{"nativeFx":{"version":1,"effects":[[0,1,"<64 lower-case hex characters>"]]}}
+```
+
+Each row identifies one physical mixer bus index and its existing positive
+slot ID, followed by the exact DSP SHA-256. The base rack retains the same
+Neptunia slot kind and parameter/port/mix/bypass values. Rows must refer to
+distinct Neptunia slots, not to another effect, and contain no executable
+path or grant. A project without this extension retains the original
+built-in behaviour. Use the supporting Studio build to open a project
+with an external slot; pre-2.2 hosts do not understand this extension.

@@ -117,6 +117,7 @@ ExternalAudio Window::vstSnapshot() const {
 Plan Window::compileLive(const Song& source) const {
     auto plan=compile(source);
     plan.ayAudio=ay->snapshot(source);
+    plan.externalEffects=ay->effects(source);
     for(int t=0;t<devices::Master;++t){
         const auto& synth=vstSlots[t];
         const auto& fx=vstFxSlots[t];

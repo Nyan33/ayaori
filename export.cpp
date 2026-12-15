@@ -156,7 +156,7 @@ void writeWav(const Plan& plan,const fs::path& path) {
         wave(std::span(&file,1),plan,{Encoding::Pcm16,Bus::Mix,plan.rate,2},nullptr);
     });
 }
-void exportSong(const Song& song,const fs::path& path,ExportSpec opts,ExportMonitor* monitor,const ExternalAudio& external,const ExternalAudio& wet,const AyAudio& ay){
+void exportSong(const Song& song,const fs::path& path,ExportSpec opts,ExportMonitor* monitor,const ExternalAudio& external,const ExternalAudio& wet,const AyAudio& ay,const devices::ExternalEffectFactory& effects){
     if(!opts.end)opts.end=song.endTick();
     const int bus=int(opts.source);
     if(path.filename().empty() || path.filename()=="." || path.filename()==".." ||
@@ -178,7 +178,13 @@ void exportSong(const Song& song,const fs::path& path,ExportSpec opts,ExportMoni
         if(monitor)monitor->permille.store(1000);
         return;
     }
+    if(!effects)for(const auto& chain:song.rack.bus)
+        for(int i=0;i<chain.count;++i)
+            if(const auto* voice=std::get_if<devices::Neptunia>(&chain.entries[i].settings);
+               voice && voice->enabled && !voice->binarySha.empty())
+                throw std::runtime_error("Relink the approved external effect before exporting audio.");
     auto plan=compile(song,opts.rate,opts.end);
+    plan.externalEffects=effects;
     for(int t=0;t<MaxTracks;++t) {
         if(plan.usesAy[t]){
             if((bus<0 || opts.source==Bus::Stems || bus==t) &&

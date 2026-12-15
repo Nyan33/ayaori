@@ -73,7 +73,14 @@ std::string encode(const Song& s) {
     for(const auto& track:s.tracks)for(const auto& clip:track.clips)
         for(const auto& n:clip.notes)noteGroups|=n.colorGroup || n.slideNote;
     const bool automationBindings=hasControlBindings(s);
-    const bool extensions=noteGroups || automationBindings;
+    const bool nativeMedia=std::any_of(s.tracks.begin(),s.tracks.end(),[](const auto& t){
+        return t.ay.binding && !t.ay.binding->bankSha.empty();
+    });
+    bool nativeFx=false;
+    for(const auto& bus:s.rack.bus)for(int j=0;j<bus.count;++j)
+        if(const auto* fx=std::get_if<devices::Neptunia>(&bus.entries[j].settings);fx && !fx->binarySha.empty())
+            nativeFx=true;
+    const bool extensions=noteGroups || automationBindings || nativeMedia || nativeFx;
     const bool wide=extensions || routing || native || piano || routed || s.minimumTicks!=SongTicks || s.cycle.end>SongTicks ||
         s.cycle==Cycle{0,SongTicks} || s.endTick()>SongTicks ||
         s.meter.points.back().tick>=SongTicks ||
@@ -268,6 +275,31 @@ std::string encode(const Song& s) {
             o << "]}";
         });
         if(automationBindings)section("automationBindings",[&]{writeControlBindings(o,s);});
+        if(nativeMedia)section("nativeMedia",[&]{
+            o << "{\"version\":1,\"banks\":[";
+            bool comma=false;
+            for(int t=0;t<MaxTracks;++t)
+                if(const auto& b=s.tracks[t].ay.binding;b && !b->bankSha.empty()){
+                    if(comma)o << ',';
+                    comma=true;
+                    o << '[' << t+1 << ",\"" << b->bankSha << "\"]";
+                }
+            o << "]}";
+        });
+        if(nativeFx)section("nativeFx",[&]{
+            o << "{\"version\":1,\"effects\":[";
+            bool comma=false;
+            for(int t=0;t<devices::BusCount;++t){
+                const auto& bus=s.rack.bus[t];
+                for(int j=0;j<bus.count;++j)
+                    if(const auto* fx=std::get_if<devices::Neptunia>(&bus.entries[j].settings);fx && !fx->binarySha.empty()){
+                        if(comma)o << ',';
+                        comma=true;
+                        o << '[' << t << ',' << bus.entries[j].id << ",\"" << fx->binarySha << "\"]";
+                    }
+            }
+            o << "]}";
+        });
         o << '}';
     }
     o << "}\n";
@@ -584,6 +616,43 @@ static Song parseSong(std::string_view in, int* schema, const fs::path* path) {
             space();readControlBindings(in,s);bindingsRead=true;
         });
         check(bindingsRead==hasControlBindings(s));
+        section("\"nativeMedia\":",[&]{
+            token("{\"version\":");check(number()==1);token(",\"banks\":[");
+            int last=0;
+            do{
+                if(last)token(",");
+                token("[");const int lane=number();
+                check(lane>last && lane<=MaxTracks && s.tracks[lane-1].active);
+                last=lane;token(",\"");
+                check(in.size()>=65 && in[64]=='"');
+                const auto digest=in.substr(0,64);
+                in.remove_prefix(65);
+                auto& source=s.tracks[lane-1].ay.binding;
+                check(source && VstBinding::hex(digest,64));
+                auto b=std::make_shared<AyBinding>(*source);
+                b->bankSha=digest;source=std::move(b);
+                token("]");space();
+            }while(in.starts_with(','));
+            token("]");token("}");
+        });
+        section("\"nativeFx\":",[&]{
+            token("{\"version\":");check(number()==1);token(",\"effects\":[");
+            for(;;){
+                token("[");const int bus=number();token(",");const int id=number();
+                check(bus>=0 && bus<devices::BusCount);
+                auto* item=s.rack.bus[bus].find(id);check(item);
+                auto* effect=std::get_if<devices::Neptunia>(&item->settings);
+                check(effect && effect->binarySha.empty());token(",\"");
+                check(in.size()>=65 && in[64]=='\"');
+                const auto digest=in.substr(0,64);check(VstBinding::hex(digest,64));
+                effect->binarySha=digest;
+                in.remove_prefix(65);
+                token("]");space();
+                if(!in.starts_with(','))break;
+                token(",");
+            }
+            token("]");token("}");
+        });
         check(seen);token("}");
     }
     token("}"); space(); check(in.empty() && s.valid());

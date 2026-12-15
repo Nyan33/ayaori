@@ -11,7 +11,7 @@
 
 Q_LOGGING_CATEGORY(launchLog,"ayaori.startup",QtWarningMsg)
 
-namespace ui { int selectorSmoke(const QString& dir); int aySmoke(const QStringList& args); int voiceSmoke(const QString& dir); int scaleSmoke(const QString& dir); int sessionSmoke(const QString& dir); int phraseSmoke(const QString& dir); int timelineSmoke(const QString& dir); int iconSmoke(const QString& dir); int startupSmoke(const QStringList& args); }
+namespace ui { int selectorSmoke(const QString& dir); int aySmoke(const QStringList& args); int ivorySmoke(const QStringList& args); int bankSmoke(const QStringList& args); int voiceSmoke(const QString& dir,const QString& pkg={},const QString& pin={}); int scaleSmoke(const QString& dir); int sessionSmoke(const QString& dir); int phraseSmoke(const QString& dir); int timelineSmoke(const QString& dir); int iconSmoke(const QString& dir); int startupSmoke(const QStringList& args); }
 namespace ui { int controlSmoke(const QString& dir); }
 namespace ui { int mixerSmoke(const QString& dir); }
 namespace ui { int transportSmoke(const QString& dir); }
@@ -29,6 +29,8 @@ int main(int argc,char** argv){
     auto args=app.arguments();
     if(args.value(1)=="--smoke-startup")return ui::startupSmoke(args);
     if(args.value(1)=="--smoke-ayplug")return ui::aySmoke(args);
+    if(args.value(1)=="--smoke-bank")return ui::bankSmoke(args);
+    if(args.value(1)=="--smoke-ivory")return ui::ivorySmoke(args);
 #ifdef AYAORI_HAS_NOTE_SLIDES
     if(args.value(1)=="--smoke-slides")return ui::slidesSmoke(args.value(2));
 #endif
@@ -37,7 +39,7 @@ int main(int argc,char** argv){
     if(args.value(1)=="--smoke-timeline")return ui::timelineSmoke(args.value(2));
     if(args.value(1)=="--smoke-piano-range")return ui::pianoRangeSmoke(args.value(2));
     if(args.value(1)=="--smoke-phrase")return ui::phraseSmoke(args.value(2));
-    if(args.value(1)=="--smoke-neptunia")return ui::voiceSmoke(args.value(2));
+    if(args.value(1)=="--smoke-neptunia")return ui::voiceSmoke(args.value(2),args.value(3),args.value(4));
     if(args.value(1)=="--smoke-session")return ui::sessionSmoke(args.value(2));
     if(args.value(1)=="--smoke-scale")return ui::scaleSmoke(args.value(2));
     if(args.value(1)=="--smoke-vst")return ui::vstSmoke(args.value(2),args.value(3),args.value(4));

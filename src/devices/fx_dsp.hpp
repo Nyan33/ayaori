@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "neptunia_bridge.hpp"
+#include "external_effect.hpp"
 
 namespace ayaori::devices {
 
@@ -25,7 +26,8 @@ struct BusMeter {
 // streams or channels. Processing always divides requests into fixed blocks.
 class FxChain {
 public:
-    void prepare(const FxBus&,int rate,const ControlBank& bank={});
+    void prepare(const FxBus&,int rate,const ControlBank& bank={},
+                 const ExternalEffectFactory& external={},int busId=-1);
     void reset() noexcept;
     void continueFrom(FxChain& old) noexcept;
     void process(const ClockMap&, int first, int frames, float* stereo, BusMeter&,
@@ -40,10 +42,14 @@ private:
         bool enabled{};
         std::variant<Trim,Eq,Echo,Room,Comp,Guard,VoiceInsert> dsp;
         Parameters settings;
+        std::unique_ptr<ExternalEffect> external;
+        std::vector<float> externalDry;
+        size_t externalCursor{};
+        uint64_t externalPosition{};
         bool bypassed=false;
         struct Change {const NativeField* field;PreparedControl lane;};
         std::vector<Change> motion;
-        void prepare(Slot,int rate,const ControlBank&);
+        void prepare(Slot,int rate,const ControlBank&,const ExternalEffectFactory&,int busId);
         void retune(int rate) noexcept;
         float automate(const ClockMap&,int first,int frames,float*,float*,SlotMeter&,
                        const MidiBlock*,int upstream,int blockOffset) noexcept;

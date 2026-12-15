@@ -5,7 +5,6 @@
 #include "library.hpp"
 #include "../portable/dialog.hpp"
 #include <QCheckBox>
-#include <QCryptographicHash>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -40,10 +39,12 @@ Host::~Host(){reset();}
 void Host::Lane::clear(){
     if(pending)pending->store(true,std::memory_order_relaxed);
     pending.reset();panel.reset();code.reset();input.reset();audio.reset();error.clear();command=-1;
+    bank.reset();mediaJob.reset();checkedBank.clear();
 }
 void Host::reset(){
     stop();endPreview(previewTrack);
     for(auto& lane:lanes)lane.clear();
+    banks.clear();
     // Reopening, even in this process, must revalidate the installed files.
     for(auto& grant:grants){grant.code.reset();grant.error.clear();}
 }
@@ -119,14 +120,14 @@ void Host::consent(int t,const Package& pkg,bool keep){
     warning->setWordWrap(true);layout->addWidget(warning);
     auto* detail=new QPlainTextEdit(d);detail->setReadOnly(true);detail->setObjectName("ayPins");
     auto info=QDir::toNativeSeparators(pkg.path)+"\n\nProcessor  ·  "+pkg.module+"\nSHA-256  "+pkg.pin;
-    if(!pkg.editor.isEmpty())info+="\n\nEditor  ·  "+pkg.editor+"\nSHA-256  "+pkg.editorPin+
-                                      "\nAsset  ·  "+pkg.asset+"\nSHA-256  "+pkg.assetPin;
+    if(!pkg.editor.isEmpty())info+="\n\nEditor  ·  "+pkg.editor+"\nSHA-256  "+pkg.editorPin;
+    if(!pkg.asset.isEmpty())info+="\nAsset  ·  "+pkg.asset+"\nSHA-256  "+pkg.assetPin;
     if(keep){
         const auto old=QString::fromStdString(w.song.tracks[t].ay.binding->binarySha);
         if(old!=pkg.pin)info+="\n\nDifferent build. Only compatible stored state can be migrated.\nPrevious SHA-256  "+old;
     }
     detail->setPlainText(info);layout->addWidget(detail,1);
-    auto* ui=new QCheckBox("Also allow this editor and its artwork",d);
+    auto* ui=new QCheckBox(pkg.asset.isEmpty()?"Also allow this editor":"Also allow this editor and its artwork",d);
     ui->setObjectName("allowAyEditor");ui->setVisible(!pkg.editor.isEmpty());layout->addWidget(ui);
     auto* save=new QCheckBox("Remember this exact installation for future projects on this computer",d);
     save->setObjectName("rememberAyBuild");save->setEnabled(!w.settingsPath.isEmpty());layout->addWidget(save);
@@ -158,9 +159,22 @@ void Host::accept(int t,Package pkg,bool persist,bool keep)try{
         code=prior.code;
     }else code=std::make_shared<Program>(pkg);
     sdk::Instance control(*code->module,Rate);
-    if(keep && !control.load(w.song.tracks[t].ay.binding->state))
+    const auto pin=keep?w.song.tracks[t].ay.binding->bankSha:std::string{};
+    if(!pin.empty() && !code->acceptsMedia())
+        throw std::runtime_error("The replacement cannot use this track's saved media bank.");
+    auto currentBank=banks.value(pin);
+    const bool sameBinary=keep && w.song.tracks[t].ay.binding->binarySha==code->module->metadata().sha256;
+    if(keep && !pin.empty() && !currentBank && !sameBinary){
+        // A new binary may only migrate after proving it can restore this
+        // exact media+patch pair. A same-binary relink can leave it missing.
+        currentBank=recallMedia(w.file,pin,code->module->metadata().id==IvoryId);
+    }
+    const bool deferred=keep && !pin.empty() && !currentBank;
+    if(keep && !deferred && ((currentBank && !control.bind(currentBank->bytes)) ||
+                             !control.load(w.song.tracks[t].ay.binding->state)))
         throw std::runtime_error("The new build rejected this preset. The original project is unchanged.");
-    auto source=std::make_shared<AyBinding>(code->binding(control.save()));
+    auto source=std::make_shared<AyBinding>(code->binding(
+        deferred?w.song.tracks[t].ay.binding->state:control.save(),pin));
     // Roll back before altering the UI if a callback or capability fails.
     auto test=std::make_unique<Song>(w.song);
     if(!test->activate(t))throw std::runtime_error("Cannot activate this track");
@@ -170,7 +184,9 @@ void Host::accept(int t,Package pkg,bool persist,bool keep)try{
     auto& tentative=test->tracks[t];tentative.ay.binding=source;tentative.generator=-1;
     tentative.sample={};tentative.external={};test->rack.instruments[t]={};
     if(!test->valid())throw std::runtime_error("This instrument cannot preserve the existing slides or expression. Use a new track.");
-    (void)synthesize(*code,*source,Rate,256,{},false);
+    if(pin.empty() || currentBank)
+        (void)synthesize(*code,*source,Rate,256,{},false,{},currentBank?currentBank->bytes:sdk::BankPtr{});
+    if(currentBank && !cacheMedia(currentBank))throw std::runtime_error("Media limit reached.");
     auto before=std::make_unique<Song>(w.song);
     if(w.roll->armed())w.stopKeys();
     if(!preserve)w.song.orphanSource(t);
@@ -212,9 +228,16 @@ void Host::refresh(){
                 if(previewTrack==t)endPreview(t);
                 lane.clear();lane.code=grant->code;
             }
-            if(lane.input && sameInput(*lane.input,w.song,t))continue;
             lane.code->verify(*binding);
+            findBank(t);
             if(lane.panel)lane.panel->sync(*binding);
+            if(!mediaReady(t)){
+                if(lane.pending)lane.pending->store(true,std::memory_order_relaxed);
+                lane.pending.reset();lane.input.reset();lane.audio.reset();
+                if(!lane.mediaJob && lane.error.isEmpty())lane.error="Media bank missing. Relink the original file.";
+                continue;
+            }
+            if(lane.input && sameInput(*lane.input,w.song,t))continue;
             schedule(t);
         }catch(const std::exception& e){
             lane.clear();lane.error=text(e);
@@ -242,10 +265,11 @@ void Host::schedule(int t){
             if(!w.sound.playing() && current.error.isEmpty())w.togglePlay();
         }
     });
-    job->setFuture(QtConcurrent::run([song=lane.input,code=lane.code,t,cancel=lane.pending]()->Reply{
+    job->setFuture(QtConcurrent::run([song=lane.input,code=lane.code,t,cancel=lane.pending,
+                                    media=lane.bank?lane.bank->bytes:sdk::BankPtr{}]()->Reply{
         try{
             if(cancel->load(std::memory_order_relaxed))return {};
-            return {std::make_shared<Result>(render(*code,*song,t,Rate,0,true,cancel)),{}};
+            return {std::make_shared<Result>(render(*code,*song,t,Rate,0,true,cancel,media)),{}};
         }catch(const std::exception& e){return {{},text(e)};}
     }));
 }
@@ -256,7 +280,7 @@ bool Host::missing(int t) const{
     return t>=0 && t<MaxTracks && w.song.tracks[t].ay.binding && (!lanes[t].code || !lanes[t].error.isEmpty());
 }
 bool Host::waiting() const{
-    return std::any_of(lanes.begin(),lanes.end(),[](const auto& lane){return bool(lane.pending);});
+    return std::any_of(lanes.begin(),lanes.end(),[](const auto& lane){return bool(lane.pending || lane.mediaJob);});
 }
 bool Host::queuePlay(){
     if(!waiting())return false;
@@ -274,7 +298,10 @@ AyAudio Host::snapshot(const Song& source) const{
 }
 Printer Host::printer() const{
     Printer print;
-    for(int t=0;t<MaxTracks;++t)print.modules[t]=lanes[t].code;
+    for(int t=0;t<MaxTracks;++t){
+        print.modules[t]=lanes[t].code;
+        if(const auto b=bank(t))print.media[t]=b->bytes;
+    }
     return print;
 }
 AyAudio Printer::run(const Song& song,ExportSpec opts,ExportMonitor* monitor) const{
@@ -286,7 +313,7 @@ AyAudio Printer::run(const Song& song,ExportSpec opts,ExportMonitor* monitor) co
     for(int t=0;t<MaxTracks;++t){
         if(!song.tracks[t].ay.binding || (bus>=0 && opts.source!=Bus::Stems && bus!=t))continue;
         if(!modules[t])throw std::runtime_error("Missing AYPLUG instrument. Relink it before exporting audio.");
-        try{audio[t]=render(*modules[t],song,t,opts.rate,opts.end,false,cancel).stem;}
+        try{audio[t]=render(*modules[t],song,t,opts.rate,opts.end,false,cancel,media[t]).stem;}
         catch(...){if(monitor)monitor->report(0);throw;}
     }
     return audio;
@@ -300,11 +327,13 @@ void Host::endPreview(int t,uint32_t id){
     ++previewTicket;previewTrack=-1;previewId=0;
     if(w.sound.previewGeneration()==previewGeneration)w.sound.stopPreview();
 }
-bool Host::preview(int t,uint32_t id,int midi,float velocity){
+bool Host::preview(int t,uint32_t id,int midi,float velocity,uint32_t parameter,int program){
     if(t<0 || t>=MaxTracks || midi<0 || midi>127 || !std::isfinite(velocity) || velocity<0 || velocity>1)return false;
     if(velocity==0){endPreview(t,id);return true;}
     auto& lane=lanes[t];const auto b=w.song.tracks[t].ay.binding;
     if(!lane.code || !b){w.status->setText("Relink the missing AYPLUG instrument first.");return false;}
+    const auto input=bank(t);
+    if(!b->bankSha.empty() && !input){w.status->setText("Relink the missing media bank first.");return false;}
     if(b->command(midi)){lane.command=midi;return true;}
     endPreview(previewTrack);w.sound.stopAudition();w.sound.stopPreview();
     previewGeneration=w.sound.previewGeneration();
@@ -318,13 +347,14 @@ bool Host::preview(int t,uint32_t id,int midi,float velocity){
             w.status->setText(reply.error.isEmpty()?"Audio preview unavailable":reply.error);
         else previewGeneration=w.sound.previewGeneration();
     });
-    job->setFuture(QtConcurrent::run([code=lane.code,b,cmd=lane.command,midi,velocity]()->Preview{
+    job->setFuture(QtConcurrent::run([code=lane.code,b,cmd=lane.command,midi,velocity,parameter,program,
+                                     media=input?input->bytes:sdk::BankPtr{}]()->Preview{
         try{
             Events events;
             if(cmd>=0)events.push_back({0,AY_ON,0,1,0,float(cmd),1,0});
             events.push_back({0,AY_ON,0,2,0,float(midi),velocity,0});
             events.push_back({Rate*2/5,AY_OFF,0,2,0,float(midi),0,0});
-            const auto result=synthesize(*code,*b,Rate,Rate*3/5,std::move(events),false);
+            const auto result=synthesize(*code,*b,Rate,Rate*3/5,std::move(events),false,{},media,parameter,program);
             auto sample=std::make_shared<Sample>();sample->channels=2;sample->rate=Rate;
             sample->pcm.resize(2*result.stem->frames);
             for(const auto& block:result.stem->chunks){
@@ -348,8 +378,8 @@ void Host::open(int t){
     }catch(const std::exception& ex){w.error(text(ex));}
 }
 bool Host::apply(int t,const sdk::State& bytes){
-    if(t<0 || t>=MaxTracks || !lanes[t].code || !w.song.tracks[t].ay.binding)return false;
-    auto value=lanes[t].code->binding(bytes);
+    if(!mediaReady(t))return false;
+    auto value=lanes[t].code->binding(bytes,w.song.tracks[t].ay.binding->bankSha);
     if(value==*w.song.tracks[t].ay.binding)return true;
     auto before=std::make_unique<Song>(w.song);
     w.song.tracks[t].ay.binding=std::make_shared<const AyBinding>(std::move(value));
@@ -363,51 +393,30 @@ void Host::menu(QMenu* project){
     auto* menu=project->addMenu("AYPLUG");menu->setObjectName("ayMenu");
     auto* edit=menu->addAction("Open instrument…",this,[this]{open(w.track);});
     auto* rebind=menu->addAction("Relink / review trust…",this,[this]{relink(w.track);});
+    auto* media=menu->addAction("Open media bank…",this,[this]{chooseBank(w.track,false);});
+    auto* original=menu->addAction("Relink original bank…",this,[this]{chooseBank(w.track,true);});
+    media->setObjectName("ayOpenBank");original->setObjectName("ayRelinkBank");
     auto* save=menu->addAction("Save new preset…",this,[this]{savePreset(w.track);});
     auto* load=menu->addAction("Load preset…",this,[this]{loadPreset(w.track);});
+    auto* factory=menu->addAction("Load factory preset…",this,[this]{loadPreset(w.track,{},true);});
+    factory->setObjectName("ayFactoryPreset");
     menu->addSeparator();
     auto* revoke=menu->addAction("Forget approval",this,[this]{forget(w.track);});
-    connect(menu,&QMenu::aboutToShow,this,[this,edit,rebind,save,load,revoke]{
+    connect(menu,&QMenu::aboutToShow,this,[this,edit,rebind,save,load,revoke,media,original,factory]{
         const auto& b=w.song.tracks[w.track].ay.binding;
         edit->setEnabled(bool(b));rebind->setEnabled(bool(b));
-        load->setEnabled(b && bool(lanes[w.track].code));save->setEnabled(load->isEnabled());
+        const auto& code=lanes[w.track].code;
+        media->setVisible(code && code->acceptsMedia());
+        if(media->isVisible()){
+            const auto title=bankTitle(code->module->metadata().id);
+            media->setText("Open "+title+"…");
+            original->setText("Relink original "+title+"…");
+        }
+        original->setVisible(media->isVisible() && b && !b->bankSha.empty());
+        load->setEnabled(b && mediaReady(w.track));save->setEnabled(load->isEnabled());
+        factory->setVisible(code && !factoryFolder(code->pkg.path).isEmpty());
+        factory->setEnabled(load->isEnabled());
         revoke->setEnabled(b && grants.contains(key(*b)));
     });
 }
-namespace {
-QByteArray preset(const AyBinding& b){
-    auto bytes=QByteArray("AYP1\n")+QByteArray::fromStdString(b.id)+'\n';
-    bytes.append(reinterpret_cast<const char*>(b.state.data()),qsizetype(b.state.size()));
-    bytes+=QCryptographicHash::hash(bytes,QCryptographicHash::Sha256);
-    return bytes;
-}
-}
-void Host::savePreset(int t)try{
-    if(t<0 || t>=MaxTracks || !lanes[t].code || !w.song.tracks[t].ay.binding)return;
-    const auto& pkg=lanes[t].code->pkg;
-    auto home=portable::Location::external(portable::filePath(pkg.path),pkg.id.toStdString());
-    const auto bytes=preset(*w.song.tracks[t].ay.binding);
-    const auto result=portable::saveDialog(&w,home,"Save instrument preset","aypreset",
-            {reinterpret_cast<const unsigned char*>(bytes.constData()),size_t(bytes.size())});
-    if(!result.isEmpty())w.status->setText("Saved "+QFileInfo(result).fileName());
-}catch(const std::exception& e){w.error(text(e));}
-void Host::loadPreset(int t,QString file)try{
-    if(t<0 || t>=MaxTracks || !lanes[t].code || !w.song.tracks[t].ay.binding)return;
-    auto code=lanes[t].code;
-    auto home=portable::Location::external(portable::filePath(code->pkg.path),code->pkg.id.toStdString());
-    if(file.isEmpty())file=QFileDialog::getOpenFileName(&w,"Load instrument preset",
-            portable::initialFolder(home),"AYPLUG preset (*.aypreset)");
-    if(file.isEmpty() || lanes[t].code!=code)return;
-    QFile f(file);const auto prefix=QByteArray("AYP1\n")+code->pkg.id.toUtf8()+'\n';
-    if(!f.open(QIODevice::ReadOnly))throw std::runtime_error("Cannot read preset");
-    const auto limit=qsizetype(AY_MAX_STATE)+prefix.size()+32;
-    auto data=f.read(limit+1);
-    if(data.size()<=prefix.size()+32 || data.size()>limit || !data.startsWith(prefix) ||
-       QCryptographicHash::hash(data.first(data.size()-32),QCryptographicHash::Sha256)!=data.last(32))
-        throw std::runtime_error("Wrong instrument or damaged preset");
-    sdk::Instance verify(*code->module,Rate);
-    auto bytes=reinterpret_cast<const uint8_t*>(data.constData()+prefix.size());
-    if(!verify.load({bytes,size_t(data.size()-prefix.size()-32)}) || !apply(t,verify.save()))
-        throw std::runtime_error("Instrument rejected this preset");
-}catch(const std::exception& e){w.error(text(e));}
 } // namespace ui::native

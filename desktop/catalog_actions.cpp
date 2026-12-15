@@ -63,8 +63,12 @@ void Window::picker(bool effects,int target,int anchor,bool replace,bool vstOnly
 }
 void Window::install(const Entry& entry,int target,int anchor,bool replace,bool relink){
     if(target<0||target>=int(song.rack.bus.size())||!entry.available())return;
+    if(entry.device==Device::Ayplug){
+        if(entry.role==Role::Instrument && target<devices::Master)ay->attach(entry,target);
+        else if(entry.role==Role::Effect)ay->attachEffect(entry,target,anchor,replace);
+        return;
+    }
     if(target>=devices::Master && entry.device!=Device::Insert)return;
-    if(entry.device==Device::Ayplug){if(entry.role==Role::Instrument)ay->attach(entry,target);return;}
     if(entry.device==Device::Vst3){
         if(anchor || replace || !pluginEntry(entry))return;
         const bool effect=entry.role==Role::Effect;

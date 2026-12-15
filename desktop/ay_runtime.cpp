@@ -56,16 +56,18 @@ QByteArray read(const QString& path,int limit){
 void companion(Package& p){
     const QDir root(p.path);
     auto src=read(root.filePath("editor.json"),4096);
-    auto obj=QJsonDocument::fromJson(src).object();
+    const auto obj=QJsonDocument::fromJson(src).object();
     const QString file=obj["module"].toString(),art=obj["asset"].toString();
     const QString pin=obj["sha256"].toString(),artPin=obj["assetSha256"].toString();
     static const QRegularExpression module(R"(^[A-Za-z0-9_-]+\.(dll|so)\z)");
     static const QRegularExpression asset(R"(^resources/([A-Za-z0-9_-]+/){0,5}[A-Za-z0-9_-]+\.glb\z)");
-    require(obj.size()==9 && obj["format"]=="ayeditor" && obj["abi"].toInt()==1 &&
+    const bool artwork=obj.contains("asset") || obj.contains("assetSha256");
+    require(obj.size()==(artwork?9:7) && obj["format"]=="ayeditor" && obj["abi"].toInt()==1 &&
             obj["id"]==p.id && obj["backend"]=="qt6-widgets" && obj["processorSha256"]==p.pin &&
             file!=p.module && module.match(file).hasMatch() && file.endsWith(".dll")==p.module.endsWith(".dll") &&
-            asset.match(art).hasMatch(),"Unsupported editor metadata");
-    verifiedFile(root.filePath(file),pin);verifiedFile(root.filePath(art),artPin);
+            (!artwork || asset.match(art).hasMatch()),"Unsupported editor metadata");
+    verifiedFile(root.filePath(file),pin);
+    if(artwork)verifiedFile(root.filePath(art),artPin);
     p.editor=file;p.editorPin=pin;p.asset=art;p.assetPin=artPin;
 }
 } // namespace
@@ -78,7 +80,8 @@ QByteArray verifiedFile(const QString& name,const QString& pin){
 Package inspect(const QString& path,const QString& id,const QString& expected){
     exactPath(path,true);
     auto result=sdk::inspect(filePath(path));const auto& m=result.meta;
-    require(result.status==sdk::Status::ok && m.role=="instrument" && m.midi,
+    const bool effect=id=="org.ayaori.neptunia";
+    require(result.status==sdk::Status::ok && m.role==(effect?"effect":"instrument") && m.midi,
             "Missing or incompatible ABI2 MIDI instrument");
     require(m.id==id.toStdString() && m.sha256==expected.toStdString(),"AYPLUG identity changed; rescan first");
     Package p;p.path=path;p.id=id;p.pin=expected;p.module=QString::fromStdString(m.module);
@@ -131,17 +134,31 @@ Program::Program(const Package& approved):pkg(approved){
     image=std::make_shared<Image>(pkg);
     module=std::make_shared<sdk::Module>(sdk::TrustedBuild{filePath(image->package),pkg.pin.toStdString()});
     const auto& api=module->api();
-    require(module->metadata().id==pkg.id.toStdString() && api.role==AY_INSTRUMENT_V2 &&
-            (api.flags&AY_MIDI_V2) && !(api.flags&AY_MEDIA_V2),"Unsupported AYPLUG instrument or media bank");
+    require(module->metadata().id==pkg.id.toStdString() &&
+            api.role==(pkg.id=="org.ayaori.neptunia"?AY_EFFECT_V2:AY_INSTRUMENT_V2) &&
+            (api.flags&AY_MIDI_V2),"Unsupported AYPLUG instrument");
 }
-AyBinding Program::binding(const sdk::State& state) const{
+bool Program::acceptsMedia() const noexcept {return module->api().flags&AY_MEDIA_V2;}
+AyBinding Program::binding(const sdk::State& state,const std::string& bankKey) const{
+    require(bankKey.empty() || acceptsMedia(),"This instrument does not have a media input");
     AyBinding b;b.id=module->metadata().id;b.binarySha=module->metadata().sha256;b.state=state;
+    b.bankSha=bankKey;
     b.glide=(module->api().flags&AY_GLIDE_V2)!=0;
     if(const auto* k=module->keys()){b.firstKey=int(k->first);b.lastKey=int(k->last);}
     require(b.valid(),"Invalid AYPLUG instrument state");return b;
 }
 void Program::verify(const AyBinding& b) const{
-    require(binding(b.state)==b,"AYPLUG identity or note capabilities do not match this track");
+    require(binding(b.state,b.bankSha)==b,"AYPLUG identity or note capabilities do not match this track");
+}
+void Program::restore(sdk::Instance& instance,const AyBinding& binding,const sdk::BankPtr& bank) const{
+    verify(binding);
+    require(bank ? binding.bankSha==bank->key() : binding.bankSha.empty(),
+            "Media bank missing or different. Relink the original bank.");
+    // Bank-first is essential: Kinu and NoRef validate the digest in load,
+    // and binding a new Kinu patch resets its controls. An empty media slot
+    // is valid (Kinu has a factory patch; Ivory/NoRef begin silent).
+    if(bank)require(instance.bind(bank),"AYPLUG rejected the media bank");
+    require(instance.load(binding.state),"AYPLUG rejected saved state");
 }
 uint32_t Result::read(int frame,uint8_t* out,uint32_t cap) const noexcept{
     auto it=std::upper_bound(meters.begin(),meters.end(),frame,
@@ -240,10 +257,12 @@ Events sequence(const Song& song,int track,const ClockMap& clock){
     return events;
 }
 Result synthesize(const Program& program,const AyBinding& binding,int rate,int frames,Events events,
-                  bool meters,const Stop& stop){
-    program.verify(binding);
+                  bool meters,const Stop& stop,const sdk::BankPtr& bank,
+                  uint32_t programParameter,int programValue){
     sdk::Instance synth(*program.module,uint32_t(rate));
-    require(synth.load(binding.state),"AYPLUG rejected saved state");synth.reset();
+    program.restore(synth,binding,bank);
+    if(programParameter)require(synth.set(programParameter,float(programValue)),"Program unavailable in this bank");
+    synth.reset();
     Result result;auto stem=std::make_shared<AyStem>();stem->rate=rate;stem->frames=frames;
     static_assert(AY_MAX_BLOCK==AyStem::Block);
     size_t cursor=0;
@@ -287,7 +306,7 @@ Result synthesize(const Program& program,const AyBinding& binding,int rate,int f
     }
     result.stem=std::move(stem);return result;
 }
-Result render(const Program& program,const Song& song,int track,int rate,int minimumTicks,bool meters,const Stop& stop){
+Result render(const Program& program,const Song& song,int track,int rate,int minimumTicks,bool meters,const Stop& stop,const sdk::BankPtr& bank){
     require(track>=0 && track<MaxTracks && song.tracks[track].ay.binding && song.valid() &&
             rate>=8000 && rate<=192000 && minimumTicks>=0 && minimumTicks<=MaxSongTicks,"Invalid AYPLUG render request");
     const auto& b=*song.tracks[track].ay.binding;
@@ -307,6 +326,6 @@ Result render(const Program& program,const Song& song,int track,int rate,int min
     }
     const int end=std::max(minimumTicks,song.endTick());
     const auto clock=timeline(song,rate,end);
-    return synthesize(program,*song.tracks[track].ay.binding,rate,clock.frame(end),sequence(song,track,clock),meters,stop);
+    return synthesize(program,*song.tracks[track].ay.binding,rate,clock.frame(end),sequence(song,track,clock),meters,stop,bank);
 }
 } // namespace ui::native

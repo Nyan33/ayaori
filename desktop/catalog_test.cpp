@@ -131,7 +131,7 @@ int discoveryTest(){
         if(e.name=="Lost")REQUIRE(e.reason.contains("Missing"));
         if(e.name=="Echo"){
             REQUIRE(e.role==Role::Effect && !pluginEntry(e));
-            if(ayaori::sdk::platform()=="linux-x86_64")REQUIRE(e.reason.contains("Only ABI2 MIDI"));
+            if(ayaori::sdk::platform()=="linux-x86_64")REQUIRE(e.reason.contains("Unsupported AyPlug processor profile"));
         }
         if(e.role==Role::Instrument)voices++;
         if(e.role==Role::Sample)samples++;

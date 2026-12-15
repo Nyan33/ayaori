@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "window.hpp"
 #include "browser.hpp"
+#include "ay_host.hpp"
+#include "library.hpp"
+#include <QMessageBox>
+#include <QCheckBox>
+#include <QLineEdit>
+#include <QPointer>
+#include <QListView>
 #include "export.hpp"
 #include "smoke_input.hpp"
 #include "fx_workflow.hpp"
@@ -215,7 +222,7 @@ int keyedVoiceSmoke(Window& w,const QString& dir){
     return 0;
 }
 }
-int voiceSmoke(const QString& dir){
+int voiceSmoke(const QString& dir,const QString& pkg,const QString& pin){
     using namespace workflow;
     using devices::Neptunia;
     QTemporaryDir root;
@@ -252,7 +259,7 @@ int voiceSmoke(const QString& dir){
     auto render=[&](const QString& name,Bus bus=Bus::Mix){
         const auto output=pathOf(dir+"/"+name+".wav");
         ExportSpec spec;spec.encoding=Encoding::Pcm16;spec.end=4*PPQ;spec.source=bus;
-        exportSong(w.song,output,spec);
+        exportSong(w.song,output,spec,nullptr,{},{},{},w.ay->effects(w.song,true));
         return readWav(output);
     };
     const auto dry=render("Original");
@@ -304,7 +311,51 @@ int voiceSmoke(const QString& dir){
     auto* route=w.findChild<QPushButton*>("midiChannelPort1");
     auto* keys=w.findChild<QWidget*>("midiKeys1");
     CHECK(route && route->isVisible() && route->text()=="Port 17" && keys && keys->isVisible());
-    w.edit([&]{w.song.rack.bus[0].insert(0,devices::Fx::Neptunia);});
+    auto chooseEffect=[&](bool effect){
+        w.picker(effect,0);pump();
+        auto* picker=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if(!picker)return false;
+        auto* query=picker->findChild<QLineEdit*>("catalogSearch");
+        auto* results=picker->findChild<QListView*>("catalogResults");
+        if(!query || !results)return false;
+        query->setText("Neptunia");pump();
+        const int rows=results->model()->rowCount();
+        if(!effect){picker->reject();pump();return rows==0;}
+        if(rows!=1)return false;
+        results->setCurrentIndex(results->model()->index(0,0));pump();
+        return true;
+    };
+    auto effect=[&](bool approve){
+        if(!chooseEffect(true))return false;
+        auto* picker=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        auto* apply=picker?picker->findChild<QPushButton*>("catalogApply"):nullptr;
+        if(!apply || !apply->isEnabled())return false;
+        if(!w.song.rack.bus[0].count)QTimer::singleShot(0,&w,[approve]{
+            if(auto* box=qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+               box && box->objectName()=="ayEffectTrust"){
+                if(approve)box->checkBox()->setChecked(true);
+                box->button(approve?QMessageBox::Yes:QMessageBox::Cancel)->click();
+            }
+        });
+        apply->click();pump();return true;
+    };
+    if(pkg.isEmpty())w.edit([&]{w.song.rack.bus[0].insert(0,devices::Fx::Neptunia);});
+    else{
+        Folders folders;
+        folders.systemVst3=false;
+        CHECK(folders.add(Source::Plugins,pkg)==FolderResult::Added);
+        const auto scan=discover(folders,std::make_shared<std::atomic_bool>(false),{});
+        CHECK(std::any_of(scan.entries.begin(),scan.entries.end(),[&](const auto& e){
+            return e.location==pkg && e.ayId=="org.ayaori.neptunia" && e.ayPin==pin &&
+                e.role==Role::Effect && pluginEntry(e);}));
+        w.library->scan(folders);
+        QElapsedTimer scanner;scanner.start();
+        while(w.library->scanning() && scanner.elapsed()<5000)QApplication::processEvents(QEventLoop::AllEvents,20);
+        CHECK(!w.library->scanning() && chooseEffect(false));
+        CHECK(effect(false));CHECK(w.song.rack.bus[0].count==0);
+        CHECK(effect(true));CHECK(w.song.rack.bus[0].count==1 &&
+            w.song.rack.bus[0].get<devices::Neptunia>(1).binarySha==pin.toStdString());
+    }
     w.mixer->inspect(0,1);w.editEffect(0,1);pump();
     auto* dialog=w.findChild<QDialog*>("neptuniaDialog");
     auto* panel=dynamic_cast<::neptunia::Editor*>(w.findChild<QWidget*>("neptuniaEditor"));
@@ -336,6 +387,50 @@ int voiceSmoke(const QString& dir){
     formant->setValue(350);pump();CHECK(voice().formantCents==350);
     const auto raised=render("Formant+3.5");
     CHECK(raised && raised->pcm!=pitched->pcm && std::abs(fundamental(*raised,0)-329.63)<1.);
+    if(!pkg.isEmpty()){
+        CHECK(voice().binarySha==pin.toStdString() && !dialog->isModal());
+        QPointer<QDialog> previous(dialog);
+        dialog->close();pump();CHECK(!previous || !previous->isVisible());
+        w.editEffect(0,1);pump();
+        auto* reopened=effectDialog(w,0,1);CHECK(reopened && reopened->isVisible() && !reopened->isModal());
+        in=reopened->findChild<QSpinBox*>("neptuniaPort");CHECK(in);
+        in->setValue(18);pump();
+        const auto across=render("Different-Port");
+        CHECK(across && std::abs(fundamental(*across,0)-220.)<1.);
+        in->setValue(17);pump();reopened->close();pump();
+        CHECK(effect(true));CHECK(w.song.rack.bus[0].count==2);
+        w.edit([&]{w.song.rack.bus[0].entries[1].mix=0;});
+        const auto stacked=render("Stacked");
+        CHECK(stacked && stacked->pcm==raised->pcm);
+        w.edit([&]{w.song.rack.bus[0].entries[1].power(false);});
+        const auto bypass=render("Bypass-second");
+        CHECK(bypass && bypass->pcm==raised->pcm);
+        const auto save=dir+"/External-Neptunia.ayaori";
+        CHECK(w.saveAs(save));
+        auto reload=std::make_unique<Song>(readSong(pathOf(save)));
+        CHECK(reload->rack.bus[0]==w.song.rack.bus[0]);
+        w.openFile(save);pump();
+        const auto replay=render("Reopened");
+        CHECK(replay && replay->pcm==raised->pcm);
+        // A fresh user profile is not authorized by the saved project.
+        auto cleanOwner=std::make_unique<Window>(true,root.filePath("no-grants.json"),folder);
+        auto& clean=*cleanOwner;clean.resize(1440,900);clean.show();pump();
+        clean.openFile(save);pump();
+        CHECK(clean.song.rack.bus[0]==w.song.rack.bus[0] && !clean.ay->effectReady(pin.toStdString()));
+        const auto rejected=pathOf(dir+"/Unapproved.wav");
+        ExportSpec exact;exact.end=4*PPQ;exact.encoding=Encoding::Pcm16;exact.source=Bus::Mix;
+        bool refused=false;
+        try{exportSong(clean.song,rejected,exact,nullptr,{},{},{},clean.ay->effects(clean.song,true));}
+        catch(const std::runtime_error&){refused=true;}
+        CHECK(refused && !std::filesystem::exists(rejected));
+        // Reinstalling the same trusted binary can relink without rebuilding
+        // either slot, changing musical settings, or detaching the source.
+        auto noGrant=std::unique_ptr<Plan>(new Plan(clean.compileLive(clean.song)));
+        auto inactive=std::make_unique<devices::Player>(*noGrant);
+        CHECK(inactive->latencyFrames()==0);
+        std::puts("External Neptunia: exact WAV after reopen; unapproved project dry, export refused.");
+        return 0;
+    }
     // Compare the actual live sink with the matching boundary conditions.
     // The end of a one-shot has silence ahead. A wrapping loop has a
     // different next input during pitch analysis, before the clock wraps.

@@ -3,6 +3,8 @@
 // Never select the first library on a machine. Each test uses only an exact
 // build and a disposable copy in a dedicated per-run directory.
 #include "ay_host.hpp"
+#include "aypreset.hpp"
+#include "../src/devices/factory_bank.hpp"
 #include "window.hpp"
 #include "selector.hpp"
 #include <QMenu>
@@ -17,6 +19,7 @@
 #include <QDoubleSpinBox>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileDialog>
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -107,7 +110,20 @@ void stage(const native::Package& from,const QString& path,bool allowEditor){
         verify(QFile::copy(QDir(from.path).filePath(file),dest));
     };
     copy("manifest.json");copy(from.module);
-    if(allowEditor){copy("editor.json");copy(from.editor);copy(from.asset);}
+    if(allowEditor){copy("editor.json");copy(from.editor);if(!from.asset.isEmpty())copy(from.asset);}
+}
+void choose(QString path,QAbstractButton* action,QString filter={}){
+    bool acted=false;QObject lifetime;
+    QTimer::singleShot(0,&lifetime,[&]{
+        auto* dialog=qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
+        if(!dialog)return;
+        acted=filter.isEmpty() || dialog->nameFilters().contains(filter);
+        if(path.isEmpty()){dialog->reject();return;}
+        dialog->selectFile(path);static_cast<QDialog*>(dialog)->accept();
+        if(dialog->isVisible())dialog->reject();
+    });
+    button(action);
+    verify(acted);
 }
 int freshProcess(QDir root,const QString& id,const QString& pin,const QString& expected){
     // No implicit CLI execution grant. Require a caller-provided digest and
@@ -240,7 +256,7 @@ int aySmoke(const QStringList& args)try{
     });
     w.ay->savePreset(0);
     const auto patch=installed.path+".data/"+installed.id+"/Presets/First.aypreset";
-    verify(saved && QFileInfo(patch).isFile());
+    verify(saved && QFileInfo(patch).isFile() && readFile(patch).startsWith("AYP3"));
     w.undo(false);ready(w);verify(w.song.tracks[0].ay==initial);
     w.ay->loadPreset(0,patch);ready(w);verify(w.song.tracks[0].ay==edited);
     auto damaged=readFile(patch);damaged.back()^=1;
@@ -509,6 +525,509 @@ int aySmoke(const QStringList& args)try{
     }(),0);
     allow(installed,false,false);ready(w);
     verify(w.clip().notes.empty() && w.saveAs(out.filePath("Instrument-template.ayaori")));
+    return 0;
+}catch(const std::exception& e){std::fprintf(stderr,"%s\n",e.what());return 1;}
+
+// These are external instruments from a disposable folder. The built-in
+// Kinu code is never used to inspect, load or synthesize the supplied patch.
+int hostedNoRefSmoke(const QStringList& args)try{
+    verify(args.size()==8 && !args[2].isEmpty() && args[4]=="org.ayaori.noref");
+    const auto source=native::inspect(args[3],args[4],args[5]);
+    verify(!source.editorPin.isEmpty() && source.editorPin==args[7] && source.asset.isEmpty());
+    verify(QDir().mkpath(args[2]));QDir out(args[2]);
+    QTemporaryDir draft(out.absoluteFilePath("private-XXXXXX"));verify(draft.isValid());
+    QDir root(draft.path());auto local=source;
+    local.path=root.filePath("Devices/NoRef.ayplug");stage(source,local.path,true);
+    const auto meta=QDir(local.path).filePath("editor.json");
+    const auto descriptor=readFile(meta);
+    auto rewrite=[&](const QByteArray& data){
+        QFile f(meta);verify(f.open(QIODevice::WriteOnly) && f.write(data)==data.size());f.close();
+    };
+    for(const auto& tag:{"asset","assetSha256","extra"}){
+        auto bad=QJsonDocument::fromJson(descriptor).object();bad[tag]=QStringLiteral("");
+        rewrite(QJsonDocument(bad).toJson());
+        verify(native::inspect(local.path,local.id,local.pin).editor.isEmpty());
+    }
+    rewrite(descriptor);
+    auto studio=std::make_unique<Window>(true,root.filePath("options.json"),root.path());
+    auto& w=*studio;
+    w.resize(1240,820);w.show();w.activateWindow();pump();
+    auto prefs=w.prefs;prefs.folders.add(Source::Plugins,root.filePath("Devices"));w.applyPreferences(prefs);
+    waitFor([&]{return !w.library->scanning();});
+    auto window=[]()->QWidget*{
+        for(auto* it:QApplication::topLevelWidgets())
+            if(it->objectName()=="noRefStudio" && it->isVisible())return it;
+        return nullptr;
+    };
+    pick(w,local,out);
+    verify(!window() && modal("ayTrust") && !w.song.tracks[0].ay.binding);
+    allow(local,true,true);ready(w);
+    waitFor([&]{return !!window();});
+    auto* editor=window();editor->resize(1180,772);editor->activateWindow();pump();
+    verify(editor->isWindow() && editor->grab().save(out.filePath("noref-start.png")));
+    auto control=[&](const char* name){
+        auto* b=editor->findChild<QAbstractButton*>(name);
+        if(!b)throw std::runtime_error(std::string("Missing NoRef control: ")+name);
+        return b;
+    };
+    auto* apply=control("bankApply");
+    const auto& binding=w.song.tracks[0].ay.binding;
+    verify(binding && binding->bankSha.empty() && !apply->isEnabled());
+    auto f=root.filePath("Edited.nrb");verify(QFile::copy(args[6],f));
+    const auto original=readFile(f);
+    verify(original.startsWith("NRB1") && original.size()>48);
+    auto* chooser=control("bankChoose");
+    choose({},chooser);verify(binding->bankSha.empty());
+    choose(f,chooser,native::bankFilter(binding->id));ready(w);
+    verify(binding->bankSha==QCryptographicHash::hash(original,QCryptographicHash::Sha256).toHex().toStdString());
+    auto before=std::make_unique<Song>(w.song);
+    button(control("bankEdit"));
+    waitFor([&]{return apply->isVisible() && apply->isEnabled() && apply->text().startsWith("Apply ");});
+    verify(w.song==*before);
+    button(control("playback"));pump();
+    auto* level=editor->findChild<QDoubleSpinBox*>("host7101");verify(level && level->isVisible());
+    level->setValue(.45);level->editingFinished();ready(w);
+    verify(w.song!=*before && binding->bankSha==before->tracks[0].ay.binding->bankSha);
+    auto playback=std::make_unique<Song>(w.song);
+    button(control("next"));button(control("remove"));pump();
+    verify(w.song==*playback && editor->grab().save(out.filePath("noref-cut.png")));
+    button(apply);
+    waitFor([&]{return w.song!=*playback && apply->isEnabled();});ready(w);
+    const auto changed=std::make_unique<Song>(w.song);
+    auto bank=w.ay->bank(0);verify(bank && bank->bytes->bytes().size()+12==size_t(original.size()));
+    const auto code=w.ay->printer().modules[0];native::sdk::Instance check(*code->module,Rate);
+    code->restore(check,*binding,bank->bytes);verify(std::abs(check.get(7101)-.45f)<.001f);
+    w.undo();ready(w);verify(w.song==*playback);
+    waitFor([&]{return !apply->isEnabled();});
+    button(control("bankRefresh"));waitFor([&]{return apply->isEnabled();});
+    w.undo(true);ready(w);verify(w.song==*changed);
+    waitFor([&]{return !apply->isEnabled();});button(control("bankRefresh"));
+    waitFor([&]{return apply->isEnabled();});
+    editor->close();pump();verify(!window());w.ay->open(0);pump();
+    verify(window()==editor && apply->isEnabled());editor->close();pump();
+    const int pitch=original.at(12)?36:uint8_t(original.at(32));
+    w.activateWindow();w.changeView(View::Piano);pump();
+    w.roll->changeTool(Roll::Draw);w.roll->bases[0]=pitch-8;w.sync();pump();
+    tap(w.roll,w.roll->noteRect({0,0,Step,pitch,96}).center());ready(w);
+    verify(!w.clip().notes.empty() && w.clip().notes.front().pitch==pitch);
+    const auto audio=play(w,Rate);
+    verify(std::any_of(audio.begin(),audio.end(),[](float v){return std::abs(v)>.0001f;}));
+    const auto session=root.filePath("NoRef.ayaori");
+    verify(w.saveAs(session) && QFile::remove(f));
+    const auto pin=binding->bankSha;
+    w.openFile(session);ready(w);verify(binding->bankSha==pin && play(w,Rate)==audio);
+    w.ay->open(0);pump();editor=window();verify(editor);
+    auto* label=editor->findChild<QLabel*>("trackBank");
+    verify(label && label->text().contains(QString::fromStdString(pin.substr(0,8))));
+    editor->close();pump();
+    std::printf("Studio NoRef editor: native approval, draft, one cut, Apply, stale Undo guard, reopen, MIDI %d PCM %s\n",
+                pitch,qPrintable(fingerprint(audio)));
+    return 0;
+}catch(const std::exception& e){std::fprintf(stderr,"%s\n",e.what());return 1;}
+
+namespace {
+#ifndef Q_OS_WIN
+// Never assume the runner's default Windows drive is suitable for user data.
+QString saveBankPreset(Window& w,const native::Package& local,QString name,bool withMedia){
+    const auto& binding=*w.song.tracks[0].ay.binding;
+    const auto data=local.path+".data/"+local.id;
+    const auto file=data+"/Presets/"+name+".aypreset";
+    bool ok=false;
+    QObject guard;
+    QTimer::singleShot(0,&guard,[&]{
+        auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if(!dialog)return;
+        auto* copy=dialog->findChild<QCheckBox*>("presetWithMedia");
+        auto* input=dialog->findChild<QLineEdit*>("presetName");
+        auto* buttons=dialog->findChild<QDialogButtonBox*>();
+        const bool available=binding.id==native::KinuId || binding.id==native::NoRefId;
+        if(!input || !buttons || bool(copy)!=available || (copy && copy->isChecked()) ||
+           (!copy && withMedia)){dialog->reject();return;}
+        if(withMedia)copy->click();
+        input->setText(name);
+        buttons->button(QDialogButtonBox::Save)->click();
+        ok=dialog->result()==QDialog::Accepted;
+        if(!ok)dialog->reject();
+    });
+    w.ay->savePreset(0);
+    verify(ok && QFileInfo(file).isFile());
+    const auto saved=readFile(file);
+    verify(saved.startsWith("AYP3") && !saved.contains(local.path.toUtf8()));
+    const auto kind=binding.id==native::IvoryId?"sf2":binding.id==native::KinuId?"kinu":"nrb";
+    const auto patch=preset::decode({reinterpret_cast<const uint8_t*>(saved.constData()),size_t(saved.size())},
+                                    binding.id,{kind,binding.bankSha});
+    verify(patch.state==binding.state && !binding.bankSha.empty());
+    const auto side=data+"/media/"+QString::fromStdString(binding.bankSha)+".bin";
+    verify(QFileInfo::exists(side)==withMedia);
+    if(withMedia)verify(QCryptographicHash::hash(readFile(side),QCryptographicHash::Sha256)
+                        .toHex().toStdString()==binding.bankSha);
+    return file;
+}
+#endif
+QStringList stageFactory(const native::Package& source,const native::Package& local){
+    const QDir origin(source.path+"/Presets");
+    const auto names=origin.entryList({"*.aypreset"},QDir::Files|QDir::NoSymLinks,QDir::Name);
+    verify(names.size()==8 && names.contains("Crosswind.aypreset"));
+    verify(QDir().mkpath(local.path+"/Presets") && QDir().mkpath(local.path+"/media"));
+    for(const auto& item:names){
+        const auto src=origin.filePath(item);
+        verify(QFileInfo(src).size()<=qint64(preset::max_bytes));
+        const auto raw=readFile(src);
+        const auto need=preset::required_media({reinterpret_cast<const uint8_t*>(raw.constData()),size_t(raw.size())},
+                                               source.id.toStdString());
+        verify(need.kind=="kinu");
+        const auto medium="/media/"+QString::fromStdString(need.sha256)+".bin";
+        verify(QFile::copy(src,local.path+"/Presets/"+item));
+        if(!QFileInfo::exists(local.path+medium))verify(QFile::copy(source.path+medium,local.path+medium));
+    }
+    return names;
+}
+void factorySmoke(Window& w,const native::Package& local,const QStringList& names,QDir out,QDir root){
+    const auto& binding=w.song.tracks[0].ay.binding;
+    const auto initial=std::make_unique<Song>(w.song);
+    const auto code=w.ay->printer().modules[0];
+    const auto dir=local.path+"/Presets/";
+    auto* button=w.findChild<QPushButton*>("ayFactoryPreset");
+    verify(button && button->isVisible());
+    auto selected=dir+"Crosswind.aypreset";
+    const auto raw=readFile(selected);
+    const auto need=preset::required_media({reinterpret_cast<const uint8_t*>(raw.constData()),size_t(raw.size())},
+                                           binding->id);
+    const auto path="/media/"+QString::fromStdString(need.sha256)+".bin";
+    const auto bank=local.path+path;
+    const auto spare=root.filePath("authentic.bin");
+    auto untouched=[&]{
+        verify(w.song==*initial && w.ay->ready(0) && !w.ay->bank(0) && binding->bankSha.empty());
+    };
+    choose({},button,"AYPLUG preset (*.aypreset)");untouched();
+    verify(QFile::rename(bank,spare));
+    w.ay->loadPreset(0,selected,true);untouched();
+    auto write=[](QString file,const auto& bytes){
+        QFile f(file);verify(f.open(QIODevice::NewOnly|QIODevice::WriteOnly));
+        verify(f.write(reinterpret_cast<const char*>(bytes.data()),qsizetype(bytes.size()))==qsizetype(bytes.size()));
+    };
+    auto damaged=readFile(spare);damaged.back()^=1;write(bank,damaged);
+    w.ay->loadPreset(0,selected,true);untouched();
+    verify(QFile::remove(bank));
+#ifndef Q_OS_WIN
+    verify(QFile::link(spare,bank) && QFileInfo(bank).isSymbolicLink());
+    w.ay->loadPreset(0,selected,true);untouched();verify(QFile::remove(bank));
+#endif
+    // A user-selected file with a valid signature outside the package must
+    // not redirect the host to an arbitrary sibling media folder.
+    const auto moved=root.filePath("other/Presets/Test.aypreset");
+    verify(QDir().mkpath(root.filePath("other/Presets")) && QDir().mkpath(root.filePath("other/media")));
+    verify(QFile::copy(selected,moved) && QFile::copy(spare,root.filePath("other")+path));
+    w.ay->loadPreset(0,moved);untouched();
+    verify(QFile::rename(spare,bank));
+    const auto reject=[&](auto bytes){
+        auto bad=dir+"Broken.aypreset";write(bad,bytes);
+        w.ay->loadPreset(0,bad,true);untouched();verify(QFile::remove(bad));
+    };
+    auto corrupt=raw;corrupt.back()^=1;reject(corrupt);
+    corrupt=raw;corrupt[5]=2;reject(corrupt);
+    reject(raw+"trailer");reject(QByteArray(qsizetype(preset::max_bytes)+1,'x'));
+    reject(preset::encode(native::NoRefId,binding->state,need));
+    reject(preset::encode(native::KinuId,binding->state,{"nrb",need.sha256}));
+    reject(preset::encode(native::KinuId,native::sdk::State{1,2,3},need));
+    choose(selected,button,"AYPLUG preset (*.aypreset)");ready(w);
+    verify(binding->bankSha==need.sha256 && w.ay->bank(0));
+    const auto first=std::make_unique<Song>(w.song);
+    w.undo();ready(w);untouched();w.undo(true);ready(w);verify(w.song==*first);
+#ifndef Q_OS_WIN
+    // Save settings only. After Undo no media is bound; the exact file in
+    // the factory media folder restores this patch without copying audio.
+    const auto user=saveBankPreset(w,local,"Crosswind-settings",false);
+    w.undo();ready(w);untouched();
+    const auto data=local.path+".data/"+local.id;
+    verify(!QFileInfo::exists(data+"/media"));
+    w.ay->loadPreset(0,user);ready(w);verify(w.song==*first && !QFileInfo::exists(data+"/media"));
+    w.undo();ready(w);untouched();
+    verify(QDir().mkpath(data+"/media"));
+    write(data+path,damaged);
+    w.ay->loadPreset(0,user);untouched();verify(QFile::remove(data+path));
+    verify(QFile::link(bank,data+path));w.ay->loadPreset(0,user);untouched();
+    verify(QFile::remove(data+path));
+    w.ay->loadPreset(0,user);ready(w);verify(w.song==*first);
+#endif
+    verify(button->window()->grab().save(out.filePath("factory.png")));
+    for(const auto& name:names){
+        const auto item=dir+name;
+        const auto bytes=readFile(item);
+        const std::span<const uint8_t> view{reinterpret_cast<const uint8_t*>(bytes.constData()),size_t(bytes.size())};
+        const auto media=preset::required_media(view,binding->id);
+        w.ay->loadPreset(0,item,true);ready(w);
+        verify(binding->bankSha==media.sha256 && w.ay->bank(0));
+        native::sdk::Instance proof(*code->module,Rate);
+        verify(proof.bind(w.ay->bank(0)->bytes) && proof.load(preset::decode(view,binding->id,media).state));
+        verify(proof.save()==binding->state);
+    }
+    w.ay->loadPreset(0,selected,true);ready(w);verify(w.song==*first);
+    // Cold restore uses only project media after the read-only library moves.
+    const auto project=root.filePath("Factory.ayaori");
+    auto* panel=button->window();panel->close();pump();
+    w.activateWindow();w.changeView(View::Piano);pump();
+    w.roll->changeTool(Roll::Draw);w.roll->bases[0]=48;w.sync();pump();
+    tap(w.roll,w.roll->noteRect({0,0,Step,60,96}).center());ready(w);
+    const auto audio=play(w,Rate);
+    verify(std::any_of(audio.begin(),audio.end(),[](float v){return std::abs(v)>.0001f;}));
+    verify(w.saveAs(project) && !readFile(project).contains(root.path().toUtf8()));
+    verify(QFile::rename(bank,spare));w.openFile(project);ready(w);
+    verify(binding->bankSha==need.sha256 && play(w,Rate)==audio);
+    std::printf("Studio Kinu: %d explicit AYP3 factory presets, missing, corrupt, untrusted path, wrong id/schema/bank/DSP, Undo and standalone project PCM %s\n",
+                int(names.size()),qPrintable(fingerprint(audio)));
+}
+} // namespace
+
+int bankSmoke(const QStringList& args)try{
+    if(args.size()==8)return hostedNoRefSmoke(args);
+    verify(args.size()==7 && !args[2].isEmpty());
+    auto source=native::inspect(args[3],args[4],args[5]);
+    const bool kinu=source.id=="org.ayaori.kinu";
+    verify(kinu || source.id=="org.ayaori.noref");
+    verify(QDir().mkpath(args[2]));QDir out(args[2]);
+    QTemporaryDir draft(out.absoluteFilePath("private-XXXXXX"));verify(draft.isValid());
+    QDir root(draft.path());auto local=source;
+    local.path=root.filePath("Devices/"+QFileInfo(source.path).fileName());
+    stage(source,local.path,false);
+    const auto factories=kinu && args[6]=="--factory"?stageFactory(source,local):QStringList{};
+    auto studio=std::make_unique<Window>(true,root.filePath("options.json"),root.path());
+    auto& w=*studio;
+    w.resize(1240,820);w.show();w.activateWindow();pump();
+    auto prefs=w.prefs;prefs.folders.add(Source::Plugins,root.filePath("Devices"));w.applyPreferences(prefs);
+    waitFor([&]{return !w.library->scanning();});
+    pick(w,local,out);
+    verify(modal("ayTrust") && !w.song.tracks[0].ay.binding);
+    allow(local,false,true);ready(w);
+    const auto& binding=w.song.tracks[0].ay.binding;
+    verify(binding && binding->id==source.id.toStdString() && binding->bankSha.empty());
+    if(!factories.isEmpty()){factorySmoke(w,local,factories,out,root);return 0;}
+    auto locate=[&]{
+        auto* panel=w.findChild<QDialog*>("ayParameters");
+        verify(panel && panel->isVisible() && panel->isWindow() && panel->windowFlags().testFlag(Qt::WindowCloseButtonHint));
+        return panel;
+    };
+    auto buttonFor=[&]{
+        auto* opener=locate()->findChild<QPushButton*>("ayChooseBank");
+        verify(opener && opener->isVisible());
+        return opener;
+    };
+    auto adjust=[&]{
+        auto* value=locate()->findChild<QDoubleSpinBox*>(kinu?"ayParam103":"ayParam7101");
+        verify(value);return value;
+    };
+    auto* opener=buttonFor();
+    const auto suffix=kinu?".kinu":".nrb";
+    const QString file=root.filePath(QString("Test")+suffix);
+    const QString broken=root.filePath(QString("Broken")+suffix);
+    verify(QFile::copy(args[6],file));
+    QFile junk(broken);verify(junk.open(QIODevice::WriteOnly) && junk.write("corrupt")==7);junk.close();
+    const auto filter=native::bankFilter(binding->id);
+    const auto base=std::make_unique<Song>(w.song);
+    choose({},opener,filter);verify(w.song==*base && !w.ay->bank(0));
+    choose(broken,opener,filter);verify(w.song==*base && !w.ay->bank(0));
+    choose(file,opener,filter);ready(w);
+    const auto media=w.ay->bank(0);verify(media && !binding->bankSha.empty());
+    const auto pin=binding->bankSha;
+    verify(pin==QCryptographicHash::hash(readFile(file),QCryptographicHash::Sha256).toHex().toStdString());
+    const auto code=w.ay->printer().modules[0];
+    native::sdk::Instance expected(*code->module,Rate);
+    verify(expected.bind(media->bytes) && expected.save()==binding->state);
+    verify(locate()->grab().save(out.filePath("external-bank.png")));
+    auto loaded=std::make_unique<Song>(w.song);
+    w.undo();ready(w);verify(w.song==*base && !w.ay->bank(0));
+    w.undo(true);ready(w);verify(w.song==*loaded && w.ay->bank(0));
+    auto* spin=adjust();verify(spin->isEnabled());
+    spin->setValue(kinu?21.5:.85);spin->editingFinished();ready(w);
+    verify(w.song!=*loaded && binding->bankSha==pin && expected.load(binding->state));
+    const auto edit=std::make_unique<Song>(w.song);
+#ifndef Q_OS_WIN
+    const auto saved=saveBankPreset(w,local,"Patch",false);
+    w.undo();ready(w);verify(w.song==*loaded);
+    w.ay->loadPreset(0,saved);ready(w);verify(w.song==*edit);
+    const auto complete=saveBankPreset(w,local,"With bank",true);
+    w.undo();ready(w);w.undo();ready(w);verify(w.song==*base && !w.ay->bank(0));
+    w.ay->loadPreset(0,complete);ready(w);verify(w.song==*edit && w.ay->bank(0));
+    w.undo();ready(w);verify(w.song==*base);
+    choose(file,opener,filter);ready(w);verify(w.song==*loaded);
+    w.ay->loadPreset(0,saved);ready(w);verify(w.song==*edit);
+#endif
+    choose(file,opener,filter);ready(w);verify(w.song==*edit);
+    w.undo();ready(w);verify(w.song==*loaded);w.undo(true);ready(w);verify(w.song==*edit);
+    locate()->close();pump();
+    w.activateWindow();w.changeView(View::Piano);pump();
+    w.roll->changeTool(Roll::Draw);w.roll->bases[0]=48;w.sync();pump();
+    tap(w.roll,w.roll->noteRect({0,0,Step,60,96}).center());ready(w);
+    verify(w.clip().notes.size()==1 && w.clip().notes.front().pitch==60);
+    const auto audio=play(w,Rate);
+    verify(std::any_of(audio.begin(),audio.end(),[](float v){return std::abs(v)>.0001f;}));
+    const auto song=std::make_unique<Song>(w.song);
+    const auto session=root.filePath("Song.ayaori");
+    verify(w.saveAs(session));
+    const auto raw=readFile(session);
+    verify(raw.contains(QByteArray::fromStdString(pin)) && !raw.contains(root.path().toUtf8()) && !raw.contains("Test."));
+    const auto side=session+".media/media/"+QString::fromStdString(pin)+".bin";
+    verify(QFileInfo::exists(side) && readFile(side)==readFile(file));
+    verify(QFile::remove(side));w.openFile(session);
+    waitFor([&]{return !w.ay->waiting();});
+    verify(w.song==*song && w.ay->missing(0) && !w.ay->ready(0));
+    w.ay->open(0);pump();
+    opener=buttonFor();verify(opener->text().contains("Relink") && !adjust()->isEnabled());
+    choose(broken,opener,filter);verify(w.song==*song && w.ay->missing(0));
+    choose(file,opener,filter);ready(w);
+    verify(w.song==*song && play(w,Rate)==audio && adjust()->isEnabled());
+    locate()->close();pump();verify(w.saveAs(session) && QFile::remove(file));
+    w.openFile(session);ready(w);verify(w.song==*song && play(w,Rate)==audio);
+    w.ay->forget(0);verify(w.ay->missing(0));
+    w.ay->relink(0);allow(local,false,true);ready(w);verify(w.song==*song && play(w,Rate)==audio);
+    for(int rate:{44100,48000}){
+        ExportSpec spec{Encoding::Pcm16,Bus::Mix,rate};
+        auto print=w.ay->printer().run(w.song,spec,nullptr);
+        verify(print[0] && !print[0]->chunks.empty());
+        auto plan=compile(w.song,rate);plan.ayAudio=print;
+        const auto wav=root.filePath(QString("Render-%1.wav").arg(rate));writeWav(plan,pathOf(wav));
+        auto parsed=readWav(pathOf(wav));
+        verify(parsed->rate==rate && std::any_of(parsed->pcm.begin(),parsed->pcm.end(),[](int16_t v){return v!=0;}));
+    }
+    std::printf("Studio %s: %zu bank bytes, native patch, parameter, Undo, relink, recall, WAV 44.1/48; PCM %s\n",
+                qPrintable(local.name),media->bytes->bytes().size(),qPrintable(fingerprint(audio)));
+    return 0;
+}catch(const std::exception& e){std::fprintf(stderr,"%s\n",e.what());return 1;}
+
+int ivorySmoke(const QStringList& args)try{
+    verify(args.size()==6 && !args[2].isEmpty());
+    auto source=native::inspect(args[3],"org.ayaori.ivory-cart",args[4]);
+    verify(!source.editorPin.isEmpty() && source.editorPin==args[5]);
+    verify(QDir().mkpath(args[2]));QDir out(args[2]);
+    QTemporaryDir draft(out.absoluteFilePath("private-XXXXXX"));verify(draft.isValid());
+    QDir root(draft.path());
+    auto local=source;local.path=root.filePath("Devices/IvoryCart.ayplug");
+    stage(source,local.path,true);
+    auto studio=std::make_unique<Window>(true,root.filePath("options.json"),root.path());
+    auto& w=*studio;
+    w.resize(1240,820);w.show();w.activateWindow();pump();
+    auto prefs=w.prefs;prefs.folders.add(Source::Plugins,root.filePath("Devices"));w.applyPreferences(prefs);
+    waitFor([&]{return !w.library->scanning();});
+    auto* noTrust=w.findChild<QDialog*>("ayParameters");
+    verify(!noTrust && w.song.trackCount()==0 && !QFileInfo::exists(w.settingsPath+".abi2.json"));
+    pick(w,local,out);
+    verify(modal("ayTrust")!=nullptr && !w.song.tracks[0].ay.binding);
+    allow(local,true,true);ready(w);
+    auto& binding=w.song.tracks[0].ay.binding;
+    verify(binding && binding->bankSha.empty());
+    auto window=[&]() -> QWidget* {
+        for(auto* it:QApplication::topLevelWidgets())
+            if(it->objectName()=="ivoryEditor" && it->isVisible())return it;
+        return nullptr;
+    };
+    waitFor([&]{return !!window();});
+    auto* editor=window();editor->resize(960,600);editor->activateWindow();pump();
+    verify(editor->isWindow() && editor->grab().save(out.filePath("empty.png")));
+    auto* programs=editor->findChild<QListView*>("programs");
+    auto* search=editor->findChild<QLineEdit*>("search");
+    auto* opener=editor->findChild<QPushButton*>("open");
+    verify(programs && search && opener);
+    auto sf=devices::factoryBank();
+    auto makeBank=[&](QString filename,const auto& bytes){
+        auto path=root.filePath(filename);QFile f(path);
+        verify(f.open(QIODevice::WriteOnly) &&
+            f.write(reinterpret_cast<const char*>(bytes.data()),qsizetype(bytes.size()))==qsizetype(bytes.size()));
+        f.close();return path;
+    };
+    const auto good=makeBank("Original.sf2",sf);
+    auto changed=sf;const std::string_view name="Thread Studies";
+    auto nameAt=std::search(changed.begin(),changed.end(),name.begin(),name.end());
+    verify(nameAt!=changed.end());*nameAt='B';
+    const auto other=makeBank("Different.sf2",changed);
+    const auto broken=makeBank("Broken.sf2",QByteArray("this is not a bank"));
+    tap(editor,{453,188});waitFor([&]{return opener->isVisible();});
+    verify(programs->model()->rowCount()==0);
+    const auto empty=std::make_unique<Song>(w.song);
+    choose({},opener);verify(w.song==*empty && !w.ay->bank(0));
+    choose(broken,opener);verify(w.song==*empty && !w.ay->bank(0));
+    choose(good,opener);ready(w);
+    verify(w.ay->bank(0) && !binding->bankSha.empty());
+    waitFor([&]{return programs->model()->rowCount()==2;});
+    auto bound=std::make_unique<Song>(w.song);
+    verify(editor->grab().save(out.filePath("studio-cartridge.png")));
+    const auto originalPin=binding->bankSha;
+    search->setText("001:007");pump();
+    verify(programs->model()->rowCount()==1);
+    auto r=programs->visualRect(programs->model()->index(0,0));
+    const auto playhead=w.sound.position();
+    tap(programs->viewport(),{r.right()-20,r.center().y()});
+    waitFor([&]{return w.sound.previewing();});
+    std::vector<float> preview(19200);
+    w.sound.pull(preview.data(),9600);
+    verify(!std::all_of(preview.begin(),preview.end(),[](float v){return v==0;}));
+    verify(w.song==*bound && w.sound.position()==playhead);
+    tap(programs->viewport(),r.center());
+    waitFor([&]{return !programs->isVisible();});
+    ready(w);verify(w.song!=*bound && !w.sound.previewing());
+    auto glass=std::make_unique<Song>(w.song);
+#ifndef Q_OS_WIN
+    const auto sky=saveBankPreset(w,local,"Glass",false);
+    w.undo();ready(w);verify(w.song==*bound);
+    w.ay->loadPreset(0,sky);ready(w);verify(w.song==*glass && window()==editor);
+#endif
+    w.undo();ready(w);verify(w.song==*bound);
+    w.undo(true);ready(w);verify(w.song==*glass && window()==editor);
+    verify(editor->grab().save(out.filePath("studio-ivory.png")));
+    editor->close();pump();
+
+    w.activateWindow();w.changeView(View::Piano);pump();
+    w.roll->changeTool(Roll::Draw);w.roll->bases[0]=48;w.sync();pump();
+    tap(w.roll,w.roll->noteRect({0,0,Step,60,96}).center());
+    verify(w.clip().notes.size()==1 && w.clip().notes.front().pitch==60);ready(w);
+    const auto audio=play(w,Rate);
+    verify(std::any_of(audio.begin(),audio.end(),[](float v){return std::abs(v)>.005f;}));
+    const auto session=root.filePath("Song.ayaori");
+    verify(w.saveAs(session));
+    const auto expected=std::make_unique<Song>(w.song);
+    const auto stash=session+".media/media/"+QString::fromStdString(originalPin)+".bin";
+    verify(QFileInfo::exists(stash));
+    const auto raw=readFile(session);
+    verify(raw.contains(QByteArray::fromStdString(originalPin)) && !raw.contains("Original.sf2") &&
+           !raw.contains(root.path().toUtf8()));
+    const auto copy=root.filePath("Copy.ayaori");
+    verify(w.saveAs(copy));
+    const auto copied=copy+".media/media/"+QString::fromStdString(originalPin)+".bin";
+    verify(QFileInfo::exists(copied) && readFile(copied)==readFile(stash));
+    verify(QFile::remove(copied));
+    w.openFile(copy);
+    waitFor([&]{return !w.ay->waiting();});
+    verify(w.song==*expected && w.ay->missing(0) && !w.ay->ready(0));
+    try{
+        (void)w.ay->printer().run(w.song,{},nullptr);
+        verify(false);
+    }catch(const std::runtime_error& e){
+        verify(QString::fromUtf8(e.what()).contains("bank",Qt::CaseInsensitive));
+    }
+    w.ay->open(0);waitFor([&]{return !!window();});
+    editor=window();editor->resize(960,600);pump();
+    opener=editor->findChild<QPushButton*>("open");
+    waitFor([&]{return opener->text().contains("Relink");});
+    tap(editor,{453,188});waitFor([&]{return opener->isVisible();});
+    choose(other,opener);verify(w.song==*expected && w.ay->missing(0));
+    choose(good,opener);ready(w);verify(w.song==*expected && play(w,Rate)==audio);
+    editor->close();pump();
+    verify(w.saveAs(copy) && QFile::exists(copied) && QFile::remove(good));
+    w.openFile(copy);ready(w);verify(w.song==*expected && play(w,Rate)==audio);
+
+    // Export with the normal Studio snapshot and mix path, not the editor's
+    // audition. Both rate conversions must actually produce stored audio.
+    for(int rate:{44100,48000}){
+        ExportSpec spec{Encoding::Pcm16,Bus::Mix,rate};
+        auto prints=w.ay->printer().run(w.song,spec,nullptr);
+        verify(prints[0] && !prints[0]->chunks.empty());
+        auto exportPlan=compile(w.song,rate);
+        exportPlan.ayAudio=prints;
+        const auto path=root.filePath(QString("Rendered-%1.wav").arg(rate));
+        writeWav(exportPlan,pathOf(path));
+        const auto wav=readWav(pathOf(path));
+        verify(wav->rate==rate && std::any_of(wav->pcm.begin(),wav->pcm.end(),[](int16_t v){return v!=0;}));
+    }
+    std::puts("Actual Studio Ivory Cart: trust, import, preview, selection/Undo, Piano Roll, Save As, exact relink, reopen and WAV");
     return 0;
 }catch(const std::exception& e){std::fprintf(stderr,"%s\n",e.what());return 1;}
 } // namespace ui

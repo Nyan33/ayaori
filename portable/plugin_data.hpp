@@ -30,7 +30,7 @@
 
 namespace ayaori::portable {
 namespace fs = std::filesystem;
-enum class Kind { Presets, Files };
+enum class Kind { Presets, Files, Media };
 
 namespace detail {
 inline constexpr auto badName = "Choose a simple file name without path characters or a reserved device name.";
@@ -254,7 +254,9 @@ public:
 class Location {
     fs::path base, layout;
     Location(fs::path parent, fs::path tree) : base(std::move(parent)), layout(std::move(tree)) {}
-    fs::path relative(Kind k) const { return layout / (k == Kind::Presets ? "Presets" : "Files"); }
+    fs::path relative(Kind k) const {
+        return layout / (k == Kind::Presets ? "Presets" : k == Kind::Media ? "media" : "Files");
+    }
 public:
     // Pass verified host metadata, not an arbitrary path supplied by a preset.
     static Location external(const fs::path& package, const std::string& id) {
@@ -277,11 +279,25 @@ public:
         catch (...) { return false; }
     }
     void checkBase() const { detail::Directory check(base, {}, false); }
+    // Call only for an explicitly requested, validated portable media export.
+    // The returned root is for MediaStore::persist, not a path from a preset.
+    fs::path prepareMediaRoot() const {
+        detail::Directory checked(base, relative(Kind::Media), true);
+        return directory(Kind::Media).parent_path();
+    }
     fs::path file(Kind k, const fs::path& name) const {
         detail::require(name == name.filename() && detail::safeName(detail::utf8(name)), detail::badName);
+        if (k == Kind::Media) {
+            const auto leaf = detail::utf8(name);
+            detail::require(leaf.size() == 68 && leaf.ends_with(".bin") &&
+                std::all_of(leaf.begin(), leaf.begin() + 64, [](char c){
+                    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+                }), detail::badName);
+        }
         return directory(k) / name;
     }
     fs::path saveNew(Kind k, const fs::path& name, std::span<const unsigned char> data) const {
+        detail::require(k != Kind::Media, "Publish validated media through the host media store.");
         auto final = file(k, name);
         detail::require(!data.empty() && data.size() <= 512u * 1024u * 1024u, "Invalid preset or auxiliary file size.");
         detail::Directory folder(base, relative(k), true);

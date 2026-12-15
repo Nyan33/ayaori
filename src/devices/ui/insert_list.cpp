@@ -116,6 +116,7 @@ void InsertList::paintEvent(QPaintEvent*) {
         int matches=0;
         for(int j=0;j<bus->count;++j) if(bus->entries[j].type()==s.type()) ++matches;
         if (name.width()<166) title=QStringList{"","Utility","EQ","Delay","Room","Comp","Limiter","Neptunia"}.at(int(s.type()));
+        if(const auto* voice=std::get_if<devices::Neptunia>(&s.settings);voice && !voice->binarySha.empty())title+=" · AyPlug";
         if (matches>1) title+="  #"+QString::number(s.id);
         const auto font=type(14,QFont::DemiBold);
         const auto shown=QFontMetrics(font).elidedText(title,Qt::ElideRight,name.width()-10);

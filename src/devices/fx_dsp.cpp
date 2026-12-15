@@ -62,7 +62,8 @@ void VoiceInsert::process(float* audio,int count,float* dry,::neptunia::Telemetr
     display=engine.telemetry();
 }
 
-void FxChain::Unit::prepare(Slot slot,int rate,const ControlBank& bank) {
+void FxChain::Unit::prepare(Slot slot,int rate,const ControlBank& bank,
+                            const ExternalEffectFactory& factory,int busId) {
     // Independent copies live in the prepared graph, never in the editor.
     // Power automation may enable a bypassed processor mid-block, so all
     // its memory must exist before publishing the plan to the device.
@@ -100,6 +101,16 @@ void FxChain::Unit::prepare(Slot slot,int rate,const ControlBank& bank) {
         throw std::invalid_argument("Unverified effect latency");
     delay=enabled && type==Fx::Neptunia ? neptuniaLatency(rate) : 0;
     if (!enabled) return;
+    if(type==Fx::Neptunia && !std::get<Neptunia>(slot.settings).binarySha.empty()){
+        if(factory)external=factory(busId,slot,rate);
+        if(!external){enabled=false;delay=0;return;}
+        {
+            if(external->latencyFrames()!=delay)
+                throw std::invalid_argument("External Neptunia latency mismatch");
+            externalDry.assign(size_t(2*delay),0.f);
+            return;
+        }
+    }
     switch (type) {
     case Fx::Utility: dsp.emplace<Trim>().prepare(std::get<Utility>(slot.settings)); break;
     case Fx::Eq: dsp.emplace<Eq>().prepare(std::get<Equalizer>(slot.settings),rate); break;
@@ -117,12 +128,33 @@ void FxChain::Unit::prepare(Slot slot,int rate,const ControlBank& bank) {
     }
 }
 void FxChain::Unit::reset() noexcept {
+    if(external){
+        externalCursor=0;externalPosition=0;
+        std::fill(externalDry.begin(),externalDry.end(),0.f);
+        external->reset();
+        return;
+    }
     std::visit([](auto& fx) {
         if constexpr (requires { fx.reset(); }) fx.reset();
     },dsp);
 }
 void FxChain::Unit::continueFrom(Unit& old) noexcept {
     if (!enabled || !old.enabled || type!=old.type) return;
+    if(external || old.external){
+        if(!external || !old.external || externalDry.size()!=old.externalDry.size())return;
+        const auto& wanted=std::get<Neptunia>(settings);
+        const auto& previous=std::get<Neptunia>(old.settings);
+        if(wanted.binarySha!=previous.binarySha || wanted.port!=previous.port)return;
+        // Transfer owned buffers/voice state without allocation or releasing
+        // a native library in the callback. The retired graph gets our fresh
+        // instance and is reclaimed by the existing control-thread collector.
+        external.swap(old.external);
+        externalDry.swap(old.externalDry);
+        std::swap(externalCursor,old.externalCursor);
+        std::swap(externalPosition,old.externalPosition);
+        retune(0); // External parameters are independent of sample rate.
+        return;
+    }
     std::visit([&](auto& fx) {
         using T=std::decay_t<decltype(fx)>;
         if constexpr (!std::is_same_v<T,Trim>)
@@ -131,6 +163,21 @@ void FxChain::Unit::continueFrom(Unit& old) noexcept {
 }
 float FxChain::Unit::apply(const ClockMap& clock,int first,int frames,float* audio,float* dry,
                            SlotMeter& display,const MidiBlock* midi,int upstream,int offset) noexcept {
+    if(external){
+        for(int i=0;i<2*frames;++i){
+            dry[i]=externalDry[externalCursor];
+            externalDry[externalCursor]=audio[i];
+            if(++externalCursor==externalDry.size())externalCursor=0;
+        }
+        const int port=std::get<Neptunia>(settings).port;
+        std::array<float,2*Block> wet{};
+        const auto events=midi?midi->events(port,upstream):std::span<const MidiEvent>{};
+        if(external->process(externalPosition,frames,audio,wet.data(),events,offset))
+            std::copy_n(wet.data(),2*frames,audio);
+        else std::copy_n(dry,2*frames,audio);
+        externalPosition+=frames;
+        return 0.f;
+    }
     return std::visit([&](auto& fx) -> float {
         using T=std::decay_t<decltype(fx)>;
         if constexpr (std::is_same_v<T,VoiceInsert>)
@@ -151,6 +198,13 @@ float FxChain::Unit::apply(const ClockMap& clock,int first,int frames,float* aud
 }
 
 void FxChain::Unit::retune(int rate) noexcept {
+    if(external){
+        const auto& p=std::get<Neptunia>(settings);
+        const float values[]{p.transposeCents/100.f,p.formantCents/100.f,p.correction/100.f,
+            float(p.speedMs),float(p.glideMs),float(p.chromatic),float(p.tonic),float(p.scale)};
+        for(unsigned n=0;n<8;++n)external->parameter(8201+n,values[n]);
+        return;
+    }
     switch(type){
     case Fx::Utility: std::get<Trim>(dsp).prepare(std::get<Utility>(settings)); break;
     case Fx::Eq: std::get<Eq>(dsp).retune(std::get<Equalizer>(settings)); break;
@@ -223,7 +277,8 @@ float FxChain::Unit::automate(const ClockMap& clock,int first,int count,float* a
     return reduction;
 }
 
-void FxChain::prepare(const FxBus& bus,int rate,const ControlBank& bank) {
+void FxChain::prepare(const FxBus& bus,int rate,const ControlBank& bank,
+                      const ExternalEffectFactory& factory,int busId) {
     if (!bus.valid() || rate<8000 || rate>192000)
         throw std::invalid_argument("Invalid effect chain or sample rate");
     hz=rate;
@@ -233,7 +288,7 @@ void FxChain::prepare(const FxBus& bus,int rate,const ControlBank& bank) {
     units.reserve(bus.count);
     for (int i=0;i<bus.count;++i) {
         auto& current=units.emplace_back();
-        current.prepare(bus.entries[i],rate,bank);
+        current.prepare(bus.entries[i],rate,bank,factory,busId);
         latency+=current.delay;
         hasMix |= current.enabled && (current.mix>0 || current.delay>0 || !current.motion.empty());
     }

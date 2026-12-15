@@ -2,6 +2,7 @@
 #pragma once
 #include "plugin_data.hpp"
 #include <QCoreApplication>
+#include <QCheckBox>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -11,6 +12,7 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QVBoxLayout>
+#include <functional>
 
 namespace ayaori::portable {
 inline fs::path filePath(const QString& path) {
@@ -35,7 +37,8 @@ inline QString initialFolder(const Location& location) {
 // Save New intentionally has no "replace" or unchecked path field. The
 // persistent application preferences, current project and media are unrelated.
 inline QString saveDialog(QWidget* owner, Location& location, const QString& title,
-                          const QString& extension, std::span<const unsigned char> data) {
+                          const QString& extension, std::span<const unsigned char> data,
+                          std::function<void(const Location&)> copyBank = {}) {
     QDialog d(owner);
     d.setObjectName("portableSave");
     d.setWindowTitle(title);
@@ -60,6 +63,13 @@ inline QString saveDialog(QWidget* owner, Location& location, const QString& tit
     choose->setToolTip("Use a different local folder for this editor session only.");
     choose->setObjectName("chooseDataFolder");
     layout->addWidget(choose, 0, Qt::AlignLeft);
+    QCheckBox* withMedia=nullptr;
+    if(copyBank){
+        withMedia=new QCheckBox("Save with audio · copy the playback bank beside Presets");
+        withMedia->setObjectName("presetWithMedia");
+        withMedia->setToolTip("Off: save settings and the bank fingerprint only. No raw project files are copied.");
+        layout->addWidget(withMedia);
+    }
     auto* notice = new QLabel;
     notice->setTextFormat(Qt::PlainText);
     notice->setWordWrap(true);
@@ -99,7 +109,12 @@ inline QString saveDialog(QWidget* owner, Location& location, const QString& tit
             auto leaf = name->text();
             if (leaf.endsWith("." + extension, Qt::CaseInsensitive)) leaf.chop(extension.size()+1);
             if (!detail::safeName(leaf.toStdString())) throw std::runtime_error(detail::badName);
-            auto final = dest.saveNew(Kind::Presets, filePath(leaf + "." + extension), data);
+            const auto name=filePath(leaf + "." + extension);
+            if(withMedia && withMedia->isChecked()){
+                detail::require(!fs::exists(dest.file(Kind::Presets,name)),detail::blocked);
+                copyBank(dest);
+            }
+            auto final = dest.saveNew(Kind::Presets, name, data);
             result = display(final);
             location = dest;
             d.accept();

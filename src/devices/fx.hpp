@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <string_view>
+#include <string>
 #include <stdexcept>
 #include <variant>
 
@@ -23,12 +24,16 @@ struct Neptunia {
     bool chromatic{}; // Auto correction switch (legacy wire name).
     int port=1;
     int tonic{},scale{}; // C..B, Chromatic / Major / Natural Minor / Harmonic Minor.
+    std::string binarySha{}; // Empty selects built-in, otherwise exact approved external release.
     bool valid() const noexcept {
         return transposeCents>=-1200 && transposeCents<=1200 &&
                formantCents>=-1200 && formantCents<=1200 &&
                correction>=0 && correction<=100 && speedMs>=0 && speedMs<=500 &&
                glideMs>=0 && glideMs<=500 && port>=1 && port<=MaxMidiPort &&
-               tonic>=0 && tonic<12 && scale>=0 && scale<4;
+               tonic>=0 && tonic<12 && scale>=0 && scale<4 &&
+               (binarySha.empty() || (binarySha.size()==64 &&
+                   std::all_of(binarySha.begin(),binarySha.end(),[](char c){
+                        return (c>='0' && c<='9') || (c>='a' && c<='f');})));
     }
     bool operator==(const Neptunia&) const = default;
 };

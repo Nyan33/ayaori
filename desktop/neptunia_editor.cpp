@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "window.hpp"
+#include "ay_host.hpp"
+#include <QLabel>
 #include "control_lane.hpp"
 #include "effect_editor.hpp"
 #include "ui/editor.hpp"
@@ -35,6 +37,7 @@ void Window::midiOutPort(int target){
 class VoiceEditor final : public EffectEditor {
     ::neptunia::Editor* panel;
     QTimer preview;
+    QLabel* missing{};
     devices::Neptunia base{},draft{};
     bool dragging=false,heardDraft=false;
     devices::Neptunia* current() const {
@@ -75,6 +78,10 @@ public:
         box->setSpacing(0);
         addCapture(box);
         box->addWidget(panel);
+        missing=new QLabel("External Neptunia unavailable. Reinstall and replace this slot to relink.",this);
+        missing->setWordWrap(true);
+        missing->hide();
+        box->addWidget(missing);
         panel->setObjectName("neptuniaEditor");
         panel->setAccessibleName("Neptunia pitch and formant");
         using devices::Native;
@@ -100,6 +107,7 @@ public:
             auto* slot=current();
             if(!slot)return;
             draft=devices::voiceState(parameters,port,slot->enabled);
+            draft.binarySha=slot->binarySha;
             if(dragging){
                 if(!preview.isActive() && w.sound.playing())preview.start();
             }else if(draft!=*slot){
@@ -125,6 +133,7 @@ public:
             panel->setParameters(devices::voiceParameters(*p));
             panel->setPort(p->port);
         }
+        missing->setVisible(p->enabled && !p->binarySha.empty() && !w.ay->effectReady(p->binarySha));
         if(!p->enabled || !w.sound.playing())clear();
     }
     void clear(){

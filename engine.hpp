@@ -5,6 +5,7 @@
 #include "meter.hpp"
 #include "ay_instrument.hpp"
 #include "src/devices/state.hpp"
+#include "src/devices/external_effect.hpp"
 #include <algorithm>
 #include <memory>
 #include <optional>
@@ -291,6 +292,7 @@ struct Plan {
     std::array<KinuControls,MaxTracks> controls;
     std::array<SampleSlot,MaxTracks> samples;
     devices::State rack;
+    devices::ExternalEffectFactory externalEffects; // approved binaries, installed by desktop
     std::array<int,MaxTracks> balance{};
     int master=100;
     std::array<bool,MaxTracks> usesAy{};
