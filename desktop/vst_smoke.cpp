@@ -107,9 +107,22 @@ void captureVst(Window& w,const QDir& out,bool fx,const QString& name,double amo
         w.resize(1440,900);w.activateWindow();w.setFocus();QApplication::processEvents();
         auto* menu=w.projectMenu;
         const auto button=w.menus->actionGeometry(menu->menuAction());
-        if(!w.menus->isVisible() || !w.menus->rect().contains(button))
-            throw std::runtime_error("Project key outside the full desktop toolbar");
-        tap(w.menus,button.center());
+        if(w.menus->isVisible() && !button.isEmpty() && w.menus->rect().contains(button)){
+            tap(w.menus,button.center());
+        }else if(w.touchMenu->isVisible()){
+            // A native runner can fold the toolbar at its effective desktop
+            // size. Follow the same Project action through the compact menu.
+            auto* compact=w.touchMenu->menu();
+            compact->popup(w.touchMenu->mapToGlobal(QPoint(0,w.touchMenu->height())));
+            QApplication::processEvents();
+            if(QApplication::activePopupWidget()!=compact ||
+               !compact->actions().contains(menu->menuAction()))
+                throw std::runtime_error("Project key missing from the compact toolbar");
+            compact->setActiveAction(menu->menuAction());
+            key(*compact,Qt::Key_Right);
+        }else{
+            throw std::runtime_error("Project key outside both desktop toolbar layouts");
+        }
         auto* vst=menu->findChild<QMenu*>("vstMenu");
         if(w.track!=2 || QApplication::activePopupWidget()!=menu || !vst)
             throw std::runtime_error("No Project menu for the selected VST3 instrument");
