@@ -24,9 +24,14 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPushButton>
+#include <QPointer>
 #include <cmath>
 #include <numbers>
 #include <iostream>
+#ifdef _WIN32
+#include <windows.h>
+#include <string_view>
+#endif
 
 namespace ui {
 namespace {
@@ -45,15 +50,79 @@ QDialog* activePicker(bool effects=false){
         throw std::runtime_error("Expected a shared device picker, not a path dialog");
     return picker;
 }
-// The offscreen platform intentionally cannot embed an X11/HWND editor.
-// Exercise the same instance-scoped parameter-list fallback available on
-// computers where a plug-in has no compatible custom view.
+#ifdef _WIN32
+// Only for the opted-in packaged smoke with the pinned Dexed 1.1.1.
+// The separate worker owns this window. Click the actual JUCE control;
+// never synthesize VST callbacks or interact with the host parameter list.
+bool clickDexedMono(){
+    const auto top=FindWindowW(nullptr,L"Capture one control · Ayaori");
+    if(!top || !IsWindowVisible(top))return false;
+    DWORD pid=0;GetWindowThreadProcessId(top,&pid);
+    if(!pid || pid==GetCurrentProcessId())return false;
+    HWND plugin=nullptr;
+    EnumChildWindows(top,[](HWND child,LPARAM data)->BOOL{
+        wchar_t name[128]{};
+        RECT logical{};
+        if(GetClassNameW(child,name,128)>0 && std::wstring_view(name).starts_with(L"JUCE") &&
+           IsWindowVisible(child) && GetClientRect(child,&logical) &&
+           logical.right>=600 && logical.bottom>=400){
+            *reinterpret_cast<HWND*>(data)=child;
+            return FALSE;
+        }
+        return TRUE;
+    },reinterpret_cast<LPARAM>(&plugin));
+    if(!plugin)return false;
+    RECT rect{};if(!GetClientRect(plugin,&rect))return false;
+    // Dexed v1.1.1: PluginEditor global panel (2,436), GlobalEditor
+    // mono control (249,65,48,26) on an 866 logical pixel editor.
+    POINT point{MulDiv(275,rect.right,866),MulDiv(514,rect.right,866)};
+    if(!ClientToScreen(plugin,&point))return false;
+    const auto hit=WindowFromPoint(point);
+    if(hit!=plugin && !IsChild(plugin,hit))return false;
+    if(!SetCursorPos(point.x,point.y))return false;
+    INPUT mouse[2]{};
+    mouse[0].type=mouse[1].type=INPUT_MOUSE;
+    mouse[0].mi.dwFlags=MOUSEEVENTF_LEFTDOWN;
+    mouse[1].mi.dwFlags=MOUSEEVENTF_LEFTUP;
+    return SendInput(2,mouse,sizeof(INPUT))==2;
+}
+#endif
+
+// Offscreen tests exercise the parameter-list fallback. A separately
+// opted-in Windows run must take the native editor path.
 void captureVst(Window& w,const QDir& out,bool fx,const QString& name,double amount,bool stepped){
     const auto pristine=std::make_unique<Song>(w.song);
     bool done=false,valid=false;
+#ifdef _WIN32
+    const bool native=!fx && qEnvironmentVariableIntValue("AYAORI_QA_NATIVE_DEXED")==1;
+    bool armed=false,clicked=false;
+    QPointer<QDialog> nativeDialog;
+#endif
     QTimer driver;
     QObject::connect(&driver,&QTimer::timeout,&w,[&]{
         auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+#ifdef _WIN32
+        if(native){
+            if(armed){
+                if(nativeDialog && !nativeDialog->isVisible()){
+                    valid=clicked && nativeDialog->result()==QDialog::Accepted;
+                    done=true;driver.stop();return;
+                }
+                if(!clicked)clicked=clickDexedMono();
+                return;
+            }
+            if(!dialog || dialog->objectName()!="vstParameters")return;
+            auto* arm=dialog->findChild<QAbstractButton*>("captureArm");
+            if(!arm || !arm->isEnabled()){done=true;driver.stop();return;}
+            nativeDialog=dialog;armed=true;
+            QObject::connect(dialog,&QDialog::finished,&driver,[&](int result){
+                valid=clicked && result==QDialog::Accepted;
+                done=true;driver.stop();
+            });
+            arm->click();
+            return;
+        }
+#endif
         if(!dialog || dialog->objectName()!="vstParameters")return;
         driver.stop();done=true;
         auto* arm=dialog->findChild<QAbstractButton*>("captureArm");
@@ -137,6 +206,9 @@ void captureVst(Window& w,const QDir& out,bool fx,const QString& name,double amo
     waitFor([&]{return done;},"Capture window did not appear");
     if(!valid || w.mode!=View::Arrange || w.song.automation.size()!=pristine->automation.size()+1 ||
        w.song.tracks!=pristine->tracks)throw std::runtime_error("Capture changed patch, made extra clips or did not finish");
+#ifdef _WIN32
+    if(native)std::puts("Dexed native editor: real Mono button click produced one accepted host gesture.");
+#endif
     const auto& c=w.song.automation.back();
     if(c.lane!=2 || c.first!=0 || c.target.key.bus()!=2 || c.info.name!=name.toStdString() ||
        c.target.key.device!=(fx?DeviceKind::VstInsert:DeviceKind::VstInstrument) ||

@@ -6,6 +6,11 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      native_dexed_capture:
+        description: Exercise the real Dexed window for issue 22 (Windows QA)
+        type: boolean
+        default: false
 permissions:
   contents: read
 
@@ -204,6 +209,25 @@ jobs:
           if ($process.ExitCode) { throw "External instrument smoke exited $($process.ExitCode)" }
           if (!(Get-ChildItem $proof -Recurse -Filter 'vst-live-desktop.png')) { throw 'Worker smoke produced no desktop capture' }
           if (Get-ChildItem $folder -Recurse -Include '*.vst3','Dexed*') { throw 'Test plug-in must not be shipped' }
+      - name: Opt-in native Dexed automation gesture diagnostic
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.native_dexed_capture }}
+        shell: pwsh
+        run: |
+          $env:PATH = "$env:SystemRoot\system32;$env:SystemRoot"
+          $env:QT_PLUGIN_PATH = ''
+          $env:QT_QPA_PLATFORM = 'windows'
+          $env:QT_MEDIA_BACKEND = 'windows'
+          $env:AYAORI_QA_NATIVE_DEXED = '1'
+          $folder = (Resolve-Path AyaoriStudio).Path
+          $fixture = Join-Path $env:RUNNER_TEMP 'ayaori-dexed/Dexed.vst3'
+          $proof = (New-Item -ItemType Directory -Force proof-vst3-native).FullName
+          $process = Start-Process -FilePath "$folder/AyaoriStudio.exe" -ArgumentList ('--smoke-vst proof-vst3-native "{0}"' -f $fixture) -WorkingDirectory $PWD -PassThru -RedirectStandardOutput "$proof/workflow.log" -RedirectStandardError "$proof/errors.log"
+          if (!$process.WaitForExit(150000)) { $process.Kill(); throw 'Native Dexed capture timed out' }
+          Get-Content "$proof/workflow.log","$proof/errors.log"
+          if ($process.ExitCode) { throw "Native Dexed capture smoke exited $($process.ExitCode)" }
+          if (!(Select-String -Quiet -SimpleMatch 'Dexed native editor: real Mono button click produced one accepted host gesture.' "$proof/workflow.log")) {
+            throw 'Native gesture proof missing'
+          }
       - name: Test the packaged Studio with the pinned Noire Six v1.0.0 instrument and editor
         run: python -I -B .github/scripts/noire_fixture.py
       - name: Verify the clean Windows distribution
@@ -263,6 +287,7 @@ jobs:
           name: AyaoriStudio-proof
           path: |
             proof/
+            proof-vst3-native/
             build/desktop/proof/
             build/Testing/Temporary/LastTest.log
           if-no-files-found: warn
