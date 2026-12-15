@@ -31,6 +31,7 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <string_view>
+#include <QScreen>
 #endif
 
 namespace ui {
@@ -54,7 +55,8 @@ QDialog* activePicker(bool effects=false){
 // Only for the opted-in packaged smoke with the pinned Dexed 1.1.1.
 // The separate worker owns this window. Click the actual JUCE control;
 // never synthesize VST callbacks or interact with the host parameter list.
-bool clickDexedMono(){
+enum class DexedClick { Mono, Cart, Fallback };
+bool clickDexed(DexedClick button,QImage* cartFrame=nullptr){
     const auto top=FindWindowW(nullptr,L"Capture one control · Ayaori");
     if(!top || !IsWindowVisible(top))return false;
     DWORD pid=0;GetWindowThreadProcessId(top,&pid);
@@ -73,12 +75,46 @@ bool clickDexedMono(){
     },reinterpret_cast<LPARAM>(&plugin));
     if(!plugin)return false;
     RECT rect{};if(!GetClientRect(plugin,&rect))return false;
+    if(cartFrame){
+        // Capture only the verified Dexed child on the synthetic CI
+        // desktop, in memory. Require CART actually changed the view.
+        auto* screen=QGuiApplication::primaryScreen();
+        if(!screen)return false;
+        auto sample=screen->grabWindow(WId(plugin)).toImage();
+        if(sample.isNull())return false;
+        sample=sample.scaled(64,64,Qt::IgnoreAspectRatio,Qt::SmoothTransformation);
+        if(button==DexedClick::Cart)*cartFrame=sample;
+        else{
+            if(cartFrame->size()!=sample.size())return false;
+            int changed=0;
+            for(int y=0;y<64;++y)for(int x=0;x<64;++x){
+                const auto a=cartFrame->pixel(x,y),b=sample.pixel(x,y);
+                if(std::abs(qRed(a)-qRed(b))+std::abs(qGreen(a)-qGreen(b))+std::abs(qBlue(a)-qBlue(b))>48)
+                    ++changed;
+            }
+            if(changed<205)return false; // >5% large pixel differences, not meter motion.
+        }
+    }
     // Dexed v1.1.1: PluginEditor global panel (2,436), GlobalEditor
     // mono control (249,65,48,26) on an 866 logical pixel editor.
-    POINT point{MulDiv(275,rect.right,866),MulDiv(514,rect.right,866)};
-    if(!ClientToScreen(plugin,&point))return false;
-    const auto hit=WindowFromPoint(point);
-    if(hit!=plugin && !IsChild(plugin,hit))return false;
+    // CART occupies (3,111,50,30) in the same panel. The host
+    // fallback button is on the right of the only row above the child.
+    POINT point{};
+    if(button==DexedClick::Fallback){
+        POINT nativeTop{};RECT outer{};
+        if(!ClientToScreen(plugin,&nativeTop) || !GetClientRect(top,&outer) ||
+           !ScreenToClient(top,&nativeTop) || nativeTop.y<18 || outer.right<600)return false;
+        point={outer.right-MulDiv(75,rect.right,866),nativeTop.y/2};
+        if(!ClientToScreen(top,&point))return false;
+        const auto hit=WindowFromPoint(point);
+        if(hit!=top && (!IsChild(top,hit) || hit==plugin || IsChild(plugin,hit)))return false;
+    }else{
+        const bool mono=button==DexedClick::Mono;
+        point={MulDiv(mono?275:30,rect.right,866),MulDiv(mono?514:562,rect.right,866)};
+        if(!ClientToScreen(plugin,&point))return false;
+        const auto hit=WindowFromPoint(point);
+        if(hit!=plugin && !IsChild(plugin,hit))return false;
+    }
     if(!SetCursorPos(point.x,point.y))return false;
     INPUT mouse[2]{};
     mouse[0].type=mouse[1].type=INPUT_MOUSE;
@@ -90,12 +126,14 @@ bool clickDexedMono(){
 
 // Offscreen tests exercise the parameter-list fallback. A separately
 // opted-in Windows run must take the native editor path.
-void captureVst(Window& w,const QDir& out,bool fx,const QString& name,double amount,bool stepped){
+void captureVst(Window& w,const QDir& out,bool fx,const QString& name,double amount,bool stepped,bool checkFallback=false){
     const auto pristine=std::make_unique<Song>(w.song);
     bool done=false,valid=false;
 #ifdef _WIN32
     const bool native=!fx && qEnvironmentVariableIntValue("AYAORI_QA_NATIVE_DEXED")==1;
-    bool armed=false,clicked=false;
+    bool armed=false,clicked=false,fallbackClicked=false;
+    QElapsedTimer held;
+    QImage cartFrame;
     QPointer<QDialog> nativeDialog;
 #endif
     QTimer driver;
@@ -108,7 +146,22 @@ void captureVst(Window& w,const QDir& out,bool fx,const QString& name,double amo
                     valid=clicked && nativeDialog->result()==QDialog::Accepted;
                     done=true;driver.stop();return;
                 }
-                if(!clicked)clicked=clickDexedMono();
+                if(!clicked){
+                    clicked=clickDexed(checkFallback?DexedClick::Cart:DexedClick::Mono,checkFallback?&cartFrame:nullptr);
+                    if(clicked)held.start();
+                }else if(checkFallback && !fallbackClicked && held.elapsed()>=650){
+                    fallbackClicked=clickDexed(DexedClick::Fallback,&cartFrame);
+                }else if(checkFallback && fallbackClicked && nativeDialog){
+                    auto* hint=nativeDialog->findChild<QLabel*>("captureHint");
+                    auto* list=nativeDialog->findChild<QListWidget*>();
+                    if(hint && hint->text().startsWith("Use the list") && list &&
+                       list->isVisible() && list->findItems("Mono Mode",Qt::MatchExactly).size()==1){
+                        // Listing a control isn't a gesture and the CART click
+                        // must not have created an envelope or altered state.
+                        driver.stop();nativeDialog->reject();
+                        done=true;valid=true;
+                    }
+                }
                 return;
             }
             if(!dialog || dialog->objectName()!="vstParameters")return;
@@ -116,7 +169,7 @@ void captureVst(Window& w,const QDir& out,bool fx,const QString& name,double amo
             if(!arm || !arm->isEnabled()){done=true;driver.stop();return;}
             nativeDialog=dialog;armed=true;
             QObject::connect(dialog,&QDialog::finished,&driver,[&](int result){
-                valid=clicked && result==QDialog::Accepted;
+                valid=!checkFallback && clicked && result==QDialog::Accepted;
                 done=true;driver.stop();
             });
             arm->click();
@@ -204,6 +257,11 @@ void captureVst(Window& w,const QDir& out,bool fx,const QString& name,double amo
         vst->setActiveAction(action);key(*vst,Qt::Key_Return);
     }
     waitFor([&]{return done;},"Capture window did not appear");
+    if(checkFallback){
+        if(!valid || w.song!=*pristine)throw std::runtime_error("Native Dexed CART did not permit parameter-list fallback without edits");
+        std::puts("Dexed native editor: CART produced no clip; real fallback button restored the parameter list.");
+        return;
+    }
     if(!valid || w.mode!=View::Arrange || w.song.automation.size()!=pristine->automation.size()+1 ||
        w.song.tracks!=pristine->tracks)throw std::runtime_error("Capture changed patch, made extra clips or did not finish");
 #ifdef _WIN32
@@ -476,6 +534,10 @@ int vstSmoke(const QString& dir,const QString& module,const QString& effect) try
     const auto poly=collect();
     {
         const auto pristine=std::make_unique<Song>(w.song);
+#ifdef _WIN32
+        if(qEnvironmentVariableIntValue("AYAORI_QA_NATIVE_DEXED")==1)
+            captureVst(w,out,false,"Mono Mode",100,true,true);
+#endif
         captureVst(w,out,false,"Mono Mode",100,true);wait();
         const auto automated=collect();
         if(energy(poly,391.995)<1. || energy(automated,391.995)>.02*energy(poly,391.995) ||
