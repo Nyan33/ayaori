@@ -22,6 +22,23 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - name: Check for an interactive Windows desktop before native Dexed QA
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.native_dexed_capture }}
+        shell: python
+        run: |
+          import ctypes as c
+          from ctypes import wintypes as w
+          u = c.WinDLL("user32", use_last_error=True)
+          u.GetProcessWindowStation.restype = w.HANDLE
+          station = u.GetProcessWindowStation()
+          flags = (w.DWORD * 3)()  # USEROBJECTFLAGS: two BOOLs, then dwFlags
+          if not station or not u.GetUserObjectInformationW(w.HANDLE(station), 1, c.byref(flags), c.sizeof(flags), None):  # UOI_FLAGS
+              raise c.WinError(c.get_last_error())
+          visible = bool(flags[2] & 1)  # WSF_VISIBLE
+          cursor = bool(u.GetCursorPos(c.byref(w.POINT())))
+          print(f"Dexed QA: visible station={visible}, input desktop cursor={cursor}")
+          if not visible or not cursor:
+              raise SystemExit("No interactive input desktop: native Dexed QA did not run.")
       - name: Check out only the source needed by the VST3 worker
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:

@@ -64,6 +64,7 @@ struct DexedProbe {
     QImage before;
     int changed=0,range=0;
     HWND editor=nullptr;
+    bool placed=false,placementFailed=false;
     DWORD worker=0;
     POINT cursor{};
     void trace(const char* label)const{
@@ -73,6 +74,7 @@ struct DexedProbe {
     }
 };
 bool clickDexed(DexedClick button,DexedProbe& probe,QDialog& dialog){
+    if(probe.placementFailed)return false;
     probe.phase="waiting for this dialog's worker";
     const auto* process=dialog.findChild<QProcess*>();
     if(!process || process->state()!=QProcess::Running)return false;
@@ -102,10 +104,48 @@ bool clickDexed(DexedClick button,DexedProbe& probe,QDialog& dialog){
     if(probe.editor!=plugin || probe.worker!=pid){
         if(button==DexedClick::Fallback)return false; // must be the same view
         probe.editor=plugin;probe.worker=pid;probe.visible.start();
+        probe.placed=false;
         probe.hover.invalidate();probe.trace("verified native child");
     }
     probe.phase="waiting for the editor to settle";
     if(probe.visible.elapsed()<800)return false;
+    const bool runner=qEnvironmentVariable("GITHUB_ACTIONS")=="true" &&
+                      qEnvironmentVariable("RUNNER_OS")=="Windows";
+    if(runner && !probe.placed){
+        // Only in the opted-in CI test, and only this verified worker. A fixed
+        // size editor can put its bottom edge under the taskbar on a small VM.
+        // Fit the toolbar and entire client, never crop or scale the evidence.
+        auto* screen=QGuiApplication::primaryScreen();
+        probe.phase="no 1x primary screen";
+        if(!screen || screen->devicePixelRatio()!=1)return false;
+        const auto area=screen->availableGeometry().intersected(screen->geometry());
+        POINT host{},origin{};RECT frame{},outer{};
+        probe.phase="invalid worker geometry";
+        if(!ClientToScreen(top,&host) || !ClientToScreen(plugin,&origin) ||
+           !GetWindowRect(top,&frame) || !GetClientRect(top,&outer))return false;
+        const QRect panel(host.x,host.y,outer.right,origin.y-host.y+rect.bottom);
+        const QRect child(origin.x,origin.y,rect.right,rect.bottom);
+        if(!panel.contains(child) || origin.y-host.y<18)return false;
+        const bool move=!area.contains(panel) || GetForegroundWindow()!=top;
+        probe.placed=true;
+        std::fprintf(stderr,"Dexed CI: work=%dx%d toolbar+editor=%dx%d child=%dx%d reposition=%d\n",
+                     area.width(),area.height(),panel.width(),panel.height(),child.width(),child.height(),int(move));
+        std::fflush(stderr);
+        if(move){
+            probe.phase="editor and toolbar exceed the work area";
+            if(panel.width()>area.width() || panel.height()>area.height()){
+                probe.placementFailed=true;return false;
+            }
+            const auto delta=area.center()-panel.center();
+            probe.phase="worker placement failed";
+            if(!SetWindowPos(top,HWND_TOP,frame.left+delta.x(),frame.top+delta.y(),0,0,
+                             SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER|SWP_ASYNCWINDOWPOS)){
+                probe.placementFailed=true;return false;
+            }
+            probe.visible.restart();
+            return false; // re-check the actual window on a subsequent tick
+        }
+    }
     if(button!=DexedClick::Mono){
         // Only the verified child, only in memory. A blank pre-paint frame
         // or a flashing meter is not evidence that CART opened the overlay.
@@ -113,32 +153,38 @@ bool clickDexed(DexedClick button,DexedProbe& probe,QDialog& dialog){
         probe.phase="waiting for a painted Dexed frame";
         if(!screen)return false;
         QImage sample;
-        if(qEnvironmentVariable("GITHUB_ACTIONS")=="true" && qEnvironmentVariable("RUNNER_OS")=="Windows"){
+        if(runner){
             // JUCE can present via the compositor while GetDC(child) is blank.
             // Synthetic CI only: read the exact on-screen client of this worker,
             // never a whole desktop. Require unchanged, unobstructed bounds.
-            probe.phase="waiting for the visible Dexed client";
+            probe.phase="DPI or client coordinate conversion failed";
             POINT origin{};
             if(screen->devicePixelRatio()!=1 || !ClientToScreen(plugin,&origin))return false;
             const auto bounds=screen->geometry();
             const QRect client(origin.x,origin.y,rect.right,rect.bottom);
+            probe.phase="Dexed client outside the primary screen";
             if(!bounds.contains(client))return false;
             const auto visible=[&]{
                 DWORD owner=0;POINT here{};RECT now{};
                 GetWindowThreadProcessId(plugin,&owner);
+                probe.phase="Dexed worker, ownership, visibility or bounds changed";
                 if(owner!=pid || !IsChild(top,plugin) || !IsWindowVisible(plugin) ||
                    !GetClientRect(plugin,&now) || !EqualRect(&rect,&now) ||
                    !ClientToScreen(plugin,&here) || here.x!=origin.x || here.y!=origin.y)return false;
                 for(int y:{1,client.height()/2,client.height()-2})
                     for(int x:{1,client.width()/2,client.width()-2}){
                         const auto hit=WindowFromPoint({origin.x+x,origin.y+y});
-                        if(hit!=plugin && !IsChild(plugin,hit))return false;
+                        if(hit!=plugin && !IsChild(plugin,hit)){
+                            probe.phase=hit?"Dexed client occluded":"WindowFromPoint returned no window";
+                            return false;
+                        }
                     }
                 return true;
             };
             if(!visible())return false;
             const auto offset=client.topLeft()-bounds.topLeft();
             sample=screen->grabWindow(0,offset.x(),offset.y(),client.width(),client.height()).toImage();
+            probe.phase=sample.isNull()?"screen capture unavailable":"unexpected screen capture size";
             if(sample.size()!=client.size() || !visible())return false;
             probe.phase="waiting for a painted composited Dexed frame";
         }else sample=screen->grabWindow(WId(plugin)).toImage();
@@ -187,9 +233,12 @@ bool clickDexed(DexedClick button,DexedProbe& probe,QDialog& dialog){
     // Give the native message loop a separate move/hover turn. Recheck
     // geometry and ownership on the next tick before dispatching one click.
     POINT actual{};
+    probe.phase="no access to the input desktop cursor";
+    if(!GetCursorPos(&actual))return false;
+    probe.phase="waiting for cursor at control";
     if(!probe.hover.isValid() || probe.cursor.x!=point.x || probe.cursor.y!=point.y ||
-       !GetCursorPos(&actual) || actual.x!=point.x || actual.y!=point.y){
-        if(!SetCursorPos(point.x,point.y))return false;
+       actual.x!=point.x || actual.y!=point.y){
+        if(!SetCursorPos(point.x,point.y)){probe.phase="SetCursorPos failed";return false;}
         probe.cursor=point;probe.hover.start();
         return false;
     }
