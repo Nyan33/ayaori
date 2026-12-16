@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "window.hpp"
+#include "../project_assets.hpp"
 #include "legacy_fixture.hpp"
 #include "browser.hpp"
 #include "ay_host.hpp"
@@ -317,8 +318,15 @@ int playlistDropSmoke(const QString& dir){
     CHECK(dragTo(tree,sampleDrag(browser->sequence),space,2,Release,"drop-wave"));
     CHECK(w.song.trackCount()==3 && w.track==2 && w.mixer->selectedBus()==2 && w.trackTitle(2)=="Kick");
     CHECK(w.song.tracks[2].sample.data==browser->sample);
-    // Bass.wav and Kick.wav in this fixture deliberately share their PCM.
-    CHECK(browser->sample==w.song.tracks[1].sample.data);
+    // These two originals deliberately contain identical audio. The project
+    // must keep each link so that moving just one never breaks the other.
+    const auto bass=w.song.tracks[1].sample.data,kick=browser->sample;
+    CHECK(bass && kick && *bass==*kick && bass!=kick);
+    CHECK(!bass->source.sha256.empty() && bass->source.sha256==kick->source.sha256);
+    CHECK(!bass->source.identity.empty() && !kick->source.identity.empty());
+    CHECK(bass->source.identity!=kick->source.identity && !assets::sameSource(bass,kick));
+    CHECK(bass->source.path.ends_with("Bass.wav") && kick->source.path.ends_with("Kick.wav"));
+    CHECK(assets::recordings(w.song).size()==2);
     CHECK(w.song.tracks[2].sample.region && w.song.tracks[2].sample.region->tick==PPQ*6);
     w.undo();CHECK(w.song==*before);
     tabs->setCurrentIndex(1);QApplication::processEvents();

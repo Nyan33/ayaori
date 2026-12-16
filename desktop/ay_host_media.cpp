@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "ay_host.hpp"
+#include "project_files.hpp"
 #include "window.hpp"
 #include "../project.hpp"
 #include "../portable/dialog.hpp"
@@ -61,7 +62,7 @@ QString mediaCandidate(const QString& root,const std::string& sha){
     return local(path,false)?path.absoluteFilePath():QString{};
 }
 Media resolvePresetBank(const Code& code,const QString& presets,const preset::Media& need,
-                        const Media& oldBank){
+                        const Media& oldBank,const QString& projectFile){
     if(need.kind.empty())return {};
     const auto& id=code->module->metadata().id;
     if(!code->acceptsMedia() || need.kind!=mediaKind(id))
@@ -70,6 +71,12 @@ Media resolvePresetBank(const Code& code,const QString& presets,const preset::Me
     // A SoundFont stays a separately selected user file. Only a playback
     // bank produced by Kinu or NoRef has an automatic portable location.
     if(id==KinuId || id==NoRefId){
+        // Only consult the current project for this explicit preset load.
+        if(!projectFile.isEmpty()){
+            const auto local=projectFile+".media/media/"+QString::fromStdString(need.sha256)+".bin";
+            if(QFileInfo::exists(local) || QFileInfo(local).isSymbolicLink())
+                return recallMedia(projectFile,need.sha256,false);
+        }
         const auto root=mediaRoot(code->pkg,presets);
         if(!root.isEmpty()){
             auto path=mediaCandidate(root,need.sha256);
@@ -87,7 +94,7 @@ Media resolvePresetBank(const Code& code,const QString& presets,const preset::Me
     if(match)return oldBank;
     throw std::runtime_error("Load the matching "+mediaKind(id)+" bank first, then reopen this preset.");
 }
-Import openPreset(const Code& code,const QString& file,bool factory,const Media& oldBank){
+Import openPreset(const Code& code,const QString& file,bool factory,const Media& oldBank,const QString& project){
     const auto& id=code->module->metadata().id;
     const QFileInfo info(file);
     if(info.absoluteFilePath().startsWith("//") || !info.isFile() ||
@@ -103,7 +110,7 @@ Import openPreset(const Code& code,const QString& file,bool factory,const Media&
         throw std::runtime_error("Could not read the entire preset.");
     const std::span<const uint8_t> bytes{reinterpret_cast<const uint8_t*>(raw.constData()),size_t(raw.size())};
     const auto need=preset::required_media(bytes,id);
-    auto bank=resolvePresetBank(code,info.absolutePath(),need,oldBank);
+    auto bank=resolvePresetBank(code,info.absolutePath(),need,oldBank,project);
     const auto patch=preset::decode(bytes,id,mediaKey(id,bank));
     const auto proposed=code->binding(patch.state,need.sha256);
     sdk::Instance trial(*code->module,Rate);
@@ -113,6 +120,10 @@ Import openPreset(const Code& code,const QString& file,bool factory,const Media&
     code->restore(proof,*canonical,bank?bank->bytes:sdk::BankPtr{});
     return {std::move(bank),std::move(canonical),{}};
 }
+}
+sdk::BankPtr Host::savedBank(const std::string& id) const{
+    const auto entry=banks.value(id);
+    return entry?entry->bytes:sdk::BankPtr{};
 }
 Media Host::bank(int t) const{
     if(t<0 || t>=MaxTracks)return {};
@@ -134,6 +145,7 @@ bool Host::cacheMedia(const Media& media){
     for(auto i=banks.cbegin();i!=banks.cend();++i)
         if(i.key()!=key)usage+=i.value()->bytes->bytes().size();
     if(usage>limit)return false;
+    w.missingProjectBanks.remove(QString::fromStdString(key));
     banks.insert(key,media);return true;
 }
 void Host::findBank(int t){
@@ -165,13 +177,17 @@ void Host::findBank(int t){
         if(lane.mediaJob!=task || lane.checkedBank!=pin)return;
         lane.mediaJob.reset();
         if(result.bank && cacheMedia(result.bank)){w.publish();return;}
+        w.missingProjectBanks.insert(QString::fromStdString(pin));
         lane.error=result.error.isEmpty()?QString("Media limit reached. Close and reopen the project."):result.error;
         w.status->setText(w.trackTitle(t)+": "+lane.error);
         if(playQueued && !waiting())playQueued=false;
         w.mixer->sync();
+        if(!w.file.isEmpty())w.showMissingAssets();
     });
-    job->setFuture(QtConcurrent::run([file=w.file,pin,soundFont=isIvory(lane.code)]()->Restore{
-        try{return {recallMedia(file,pin,soundFont),{}};}
+    const auto link=w.linkedProjectFiles.value(project::ivoryKey(pin));
+    job->setFuture(QtConcurrent::run([file=w.file,pin,link,folder=w.song.storage.folder,
+                                      soundFont=isIvory(lane.code)]()->Restore{
+        try{return {project::recallBank(file,pin,soundFont,folder,link),{}};}
         catch(const std::exception& e){return {{},QString("Bank missing or invalid. Relink the original media. %1").arg(text(e))};}
     }));
 }
@@ -225,6 +241,12 @@ int Host::prepare(int t,Source source,QWidget* dialogOwner,sdk::BankPtr generate
             title=factory?"Load factory preset":"Load instrument preset";
             const auto home=portable::Location::external(portable::filePath(code->pkg.path),id);
             folder=factory?factoryFolder(code->pkg.path):portable::initialFolder(home);
+            if(!factory && w.song.storage.folder && !w.file.isEmpty() && (id==KinuId || id==NoRefId)){
+                const auto local=QFileInfo(w.file).dir().filePath("Presets");
+                if(storage::checkedRoot(pathOf(local)) &&
+                   !QDir(local).entryList({id==KinuId?"Kinu-*.aypreset":"NoRef-*.aypreset"},
+                                         QDir::Files|QDir::NoSymLinks).isEmpty())folder=local;
+            }
             if(factory && folder.isEmpty())throw std::runtime_error("No local factory preset folder.");
             filter="AYPLUG preset (*.aypreset)";
         }else{
@@ -247,9 +269,10 @@ int Host::prepare(int t,Source source,QWidget* dialogOwner,sdk::BankPtr generate
     QFutureWatcher<Import> job;
     QEventLoop event;
     connect(&job,&QFutureWatcher<Import>::finished,&event,&QEventLoop::quit);
-    job.setFuture(QtConcurrent::run([code,prior,file,soundFont,relink,oldBank,generated,patch,factory]()->Import{
+    const auto projectFile=w.song.storage.folder?w.file:QString{};
+    job.setFuture(QtConcurrent::run([code,prior,file,soundFont,relink,oldBank,generated,patch,factory,projectFile]()->Import{
         try{
-            if(patch)return openPreset(code,file,factory,oldBank);
+            if(patch)return openPreset(code,file,factory,oldBank,projectFile);
             auto bytes=generated?generated:readMediaFile(file,soundFont);
             const bool same=bytes->key()==prior->bankSha;
             if(relink && !same)throw std::runtime_error("Different SHA-256. Choose the original bank to relink.");
@@ -293,6 +316,8 @@ int Host::prepare(int t,Source source,QWidget* dialogOwner,sdk::BankPtr generate
         return -1;
     }
     if(result.bank && !cacheMedia(result.bank)){w.error("Media limit reached. Save, then reopen to clear old media from Undo.");return -1;}
+    if(result.bank && soundFont && !generated && !patch && !file.isEmpty())
+        w.linkedProjectFiles.insert(project::ivoryKey(result.bank->bytes->key()),QFileInfo(file).absoluteFilePath());
     if(*result.binding==*prior && (oldBank || !result.bank))return 1;
     if(*result.binding==*prior){
         findBank(t);

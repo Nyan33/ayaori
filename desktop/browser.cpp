@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "selector.hpp"
 #include "browser.hpp"
+#include "project_browser.hpp"
 #include "channels.hpp"
 #include "catalog_view.hpp"
 #include <QStackedWidget>
@@ -120,7 +121,10 @@ public:
 void Browser::applyDensity(){
     bool touch=w.prefs.touch;
     catalog->applyDensity();
-    findChild<QTabBar*>("browserPages")->setFixedHeight(touch?44:32);
+    project->applyDensity();
+    auto* tabs=findChild<QTabBar*>("browserPages");
+    tabs->setFixedHeight(touch?44:32);
+    tabs->setStyleSheet(QString("QTabBar#browserPages::tab {padding: 0px 2px; min-height: %1px;}").arg(tabs->height()-2));
     setMinimumWidth(touch?222:192);
     back->parentWidget()->setFixedHeight(touch?44:32);
     favorite->parentWidget()->setFixedHeight(touch?52:40);
@@ -138,20 +142,22 @@ void Browser::applyDensity(){
     view->doItemsLayout();
 }
 Browser::Browser(Window& owner,const QString& path):w(owner) {
-    setObjectName("browser");setAccessibleName("Files, plug-ins and samples");setMinimumWidth(192);setMaximumWidth(440);
+    setObjectName("browser");setAccessibleName("Files, plug-ins, samples and project resources");setMinimumWidth(192);setMaximumWidth(440);
     auto outer=column(this);
     auto tabs=new QTabBar;
     tabs->setObjectName("browserPages");tabs->setAccessibleName("Browse library");
     tabs->setDrawBase(false);tabs->setFixedHeight(32);tabs->setExpanding(true);
-    tabs->addTab("Files");tabs->addTab("Plug-ins");tabs->addTab("Samples");
-    tabs->setStyleSheet("QTabBar#browserPages::tab {padding: 6px 5px;}");
+    tabs->addTab("Files");tabs->addTab("Plug-ins");tabs->addTab("Samples");tabs->addTab("Project");
+    tabs->setFont(type(11,true));
     outer->addWidget(tabs);
     auto stack=new QStackedWidget;outer->addWidget(stack,1);
     auto files=new QWidget;stack->addWidget(files);
     catalog=new CatalogView(w,CatalogUse::Sidebar);stack->addWidget(catalog);
+    project=new ProjectBrowser(w);stack->addWidget(project);
     catalog->choose=[this](Entry e,int target){w.install(e,target);};
     connect(tabs,&QTabBar::currentChanged,this,[this,stack](int index){
-        stack->setCurrentIndex(index?1:0);
+        stack->setCurrentIndex(index==3?2:index?1:0);
+        if(index==3){w.sound.stopPreview();project->sync();project->list->setFocus();return;}
         if(index){w.sound.stopPreview();catalog->showSamples(index==2);catalog->focusSearch();catalog->sync();}
         else search->setFocus();
     });
@@ -328,7 +334,7 @@ void Browser::choose(const QModelIndex& idx){
            w.sound.previewGeneration()==epoch)play();
     });
     result->setFuture(QtConcurrent::run([path]{
-        try{return DecodeResult{readWav(pathOf(path)),{}};}
+        try{return DecodeResult{readSourceWav(pathOf(path)),{}};}
         catch(const std::exception& e){return DecodeResult{nullptr,QString::fromUtf8(e.what())};}
     }));
 }

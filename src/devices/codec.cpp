@@ -42,6 +42,7 @@ SoundFont::Ptr external(const fs::path& path, std::string_view digest) {
 
 struct Writer {
     std::string out;
+    bool folder=false;
     void token(std::string_view text) { out += text; }
     void field(int n) { out += std::to_string(n); }
     void field(const std::string& label) {
@@ -58,13 +59,15 @@ struct Writer {
         ayaori::codec::writePcm(bytes,*audio);token(bytes.view());token("\"]");
     }
     void field(const SoundFont::Ptr& font) {
-        token("\""); token(identifier(font)); token("\"");
+        const auto id=identifier(font);
+        token("\""); if(folder && id.size()==64)token("@"); token(id); token("\"");
     }
 };
 struct Reader {
     std::string_view& in;
     const fs::path* project;
     std::map<std::string,SoundFont::Ptr> cache;
+    std::string pendingFont;
     void space() { in.remove_prefix(std::min(in.size(),in.find_first_not_of(" \n\t\r"))); }
     void token(std::string_view text) {
         space(); require(in.starts_with(text)); in.remove_prefix(text.size());
@@ -100,11 +103,12 @@ struct Reader {
     void field(SoundFont::Ptr& font) {
         token("\"");
         const auto end = in.find('"');
-        require(end <= 64);
+        require(end <= 65);
         const std::string id(in.substr(0,end));
         in.remove_prefix(end+1);
         if (id.empty()) font.reset();
         else if (id == "studies-1") font = factory();
+        else if(id.size()==65 && id.front()=='@')pendingFont=id.substr(1);
         else {
             if (!project) throw std::runtime_error("Open the project from disk to load external banks");
             auto& ptr = cache[id];
@@ -131,6 +135,12 @@ void instruments(IO& io, Config& state,int tracks,bool routing=false) {
         auto& p=state.instruments[i];
         if(routing)row(io,p.enabled,p.font,p.bank,p.program,p.levelDb10,p.midiPort);
         else row(io,p.enabled,p.font,p.bank,p.program,p.levelDb10);
+        if constexpr(std::is_same_v<IO,Reader>){
+            if(!io.pendingFont.empty()){
+                p.font=SoundFont::unavailable(io.pendingFont,p.bank,p.program);
+                io.pendingFont.clear();
+            }
+        }
     }
 }
 
@@ -310,8 +320,8 @@ Instrument decodePatch(std::string_view in){
     onePatch(reader,result);reader.space();
     require(in.empty()&&result.valid());return result;
 }
-std::string encodeRack(const State& state,bool extended,int tracks) {
-    Writer writer;
+std::string encodeRack(const State& state,bool extended,int tracks,bool folder) {
+    Writer writer;writer.folder=folder;
     require(state.valid() && (tracks==LegacyTracks || tracks==MaxTracks));
     for(int t=tracks;t<Master;++t)
         require(state.instruments[t]==Instrument{} && state.bus[t]==FxBus{});

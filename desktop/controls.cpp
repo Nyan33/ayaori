@@ -86,12 +86,12 @@ void applyTheme(Theme id,Accent accent){
         QScrollBar::handle:hover {background:#757c86;}
         QScrollBar::add-line, QScrollBar::sub-line {width:0;height:0;}
         QTabWidget#preferencesTabs::pane { border:1px solid palette(shadow); background:palette(base); }
-        QTabBar#preferencesPages::tab, QTabBar#browserPages::tab {
+        QTabBar#preferencesPages::tab, QTabBar#browserPages::tab, QTabBar#projectKinds::tab {
             color:palette(window-text); background:palette(dark); padding:7px 10px;
             border-bottom:2px solid palette(dark); }
-        QTabBar#preferencesPages::tab:selected, QTabBar#browserPages::tab:selected {
+        QTabBar#preferencesPages::tab:selected, QTabBar#browserPages::tab:selected, QTabBar#projectKinds::tab:selected {
             color:palette(window-text); border-color:palette(highlight); background:palette(base); }
-        QTabBar#preferencesPages::tab:hover, QTabBar#browserPages::tab:hover { color:palette(light); }
+        QTabBar#preferencesPages::tab:hover, QTabBar#browserPages::tab:hover, QTabBar#projectKinds::tab:hover { color:palette(light); }
         QWidget#browser { background:palette(base); }
         QPushButton#catalogApply:enabled, QPushButton#scanRoots:enabled, QPushButton#saveOptions:enabled {
             color:palette(highlighted-text);background:palette(highlight);font-weight:600; }

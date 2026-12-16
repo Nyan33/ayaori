@@ -91,7 +91,7 @@ class Parameters final:public QDialog {
         const auto input=dir->filePath("snapshot.ayaori"),output=dir->filePath("gesture.tsv");
         try{
             if(!dir->isValid()){capture->fallback();return;}
-            saveSong(song,pathOf(input));
+            saveWorkerSnapshot(song,pathOf(input));
         }catch(...){capture->fallback();return;}
         auto* p=new QProcess(this);current=p;
         // Keep the private snapshot alive until the child has really

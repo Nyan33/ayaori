@@ -33,6 +33,9 @@ public:
         std::vector<Region> zones;
     };
     static Ptr parse(Bytes file);
+    static Ptr unavailable(std::string digest,int bank,int program);
+    bool missing() const noexcept {return file.empty();}
+    const std::filesystem::path& sourcePath() const noexcept {return original;}
     static Ptr load(const std::filesystem::path&);
     const std::string& name() const noexcept { return label; }
     const std::vector<Preset>& presets() const noexcept { return patches; }
@@ -45,6 +48,8 @@ public:
         return static_cast<int16_t>(p[0] | (uint16_t(p[1]) << 8)) / 32768.f;
     }
 private:
+    SoundFont()=default;
+    std::filesystem::path original;
     explicit SoundFont(Bytes source);
     Bytes file;
     size_t pcmOffset = 0;

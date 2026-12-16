@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "audio_clip_view.hpp"
+#include "../project_assets.hpp"
 #include "window.hpp"
 #include "browser.hpp"
 #include "channels.hpp"
@@ -11,48 +12,64 @@
 namespace ui {
 void importAudio(Window& w,int tick,QString path,int target){
     if(target>=int(w.song.tracks.size()) || (target>=0 && w.song.tracks[target].active &&
-        !w.song.tracks[target].sample.region))return;
+        !w.song.tracks[target].isAudio()))return;
     if(target<0 && w.freeTrack()<0){w.status->setText("All tracks are in use. Remove a track before adding audio.");return;}
     if(path.isEmpty())path=QFileDialog::getOpenFileName(&w,"Add audio clip",w.browser->current,
         "Wave audio (*.wav *.WAV)",nullptr,w.testing?QFileDialog::DontUseNativeDialog:QFileDialog::Options{});
     const int track=target>=0?target:w.freeTrack();
     if(path.isEmpty() || track<0)return;
     const auto name=QFileInfo(path).completeBaseName();
-    // Use the browser's async decoder and stale-request tickets. Local paths
-    // are for this import only; projects embed a single portable PCM source.
+    // The browser decodes asynchronously. Absolute paths are kept in the
+    // local profile, not in the portable project document.
     const int first=std::clamp(tick/Step*Step,0,MaxSongTicks-Step);
     w.install({"audio",name,"Sample",{},path,Role::Sample,Device::Wave,{}},track,0,false,false,first);
 }
 bool placeAudio(Window& w,int track,SamplePtr source,const QString& name,int tick){
     if(!source || track<0 || track>=int(w.song.tracks.size()))return false;
     auto& channel=w.song.tracks[track];
-    if(channel.active && !channel.sample.region)return false;
-    const bool append=channel.active && tick>=0;
+    if(channel.active && !channel.isAudio())return false;
+    if(channel.emptyAudio && tick<0)tick=0;
+    const bool append=channel.sample.region && tick>=0;
     if(!channel.active && tick<0)return false;
     auto placement=tick<0?*channel.sample.region:AudioRegion{tick};
     if(channel.active)placement.label=trackLabel(name.section('/',-1).section('\\',-1)).toUtf8().toStdString();
-    // A second drag of the same recording must not duplicate PCM in RAM
-    // or in the portable session. Compare content, never a path or a title.
+    // Before the first Save the author can still choose linked media.
+    // Equal PCM at two paths must therefore remain independently relinkable;
+    // repeated drops of one file still use a single immutable buffer.
     const auto browserSource=w.browser->sample==source?source:SamplePtr{};
+    auto same=[&](const SamplePtr& other){
+        if(!other || other->source.missing!=source->source.missing)return false;
+        if(!source->source.sha256.empty() || !other->source.sha256.empty())
+            return assets::sameSource(source,other);
+        return other==source || *other==*source; // embedded legacy audio
+    };
     for(const auto& row:w.song.tracks){
         if(!row.active)continue;
-        if(row.sample.data && *row.sample.data==*source){source=row.sample.data;break;}
-        auto same=std::find_if(row.extraAudio.begin(),row.extraAudio.end(),
-            [&](const SampleSlot& item){return *item.data==*source;});
-        if(same!=row.extraAudio.end()){source=same->data;break;}
+        if(same(row.sample.data)){source=row.sample.data;break;}
+        auto found=std::find_if(row.extraAudio.begin(),row.extraAudio.end(),
+            [&](const SampleSlot& item){return same(item.data);});
+        if(found!=row.extraAudio.end()){source=found->data;break;}
     }
     SampleSlot sample{source,60,0,0,placement};
+    for(const auto& saved:w.song.retainedAudio)if(assets::sameSource(saved.data,source)){
+        sample=saved;
+        sample.data=source;
+        sample.region->tick=placement.tick;
+        if(tick<0)sample.region=placement;
+        break;
+    }
     if(!audioSpan(sample,timelineRange(w.song,Rate,MaxSongTicks)).valid()){
         w.error("Not enough space before the project limit. Move the clip earlier or shorten it.");return false;
     }
     const auto before=std::make_unique<Song>(w.song);
     const int old=w.track,slot=w.slot;
     w.activateTrack(track,name);
+    channel.emptyAudio=false;
+    assets::forgetRetained(w.song,source);
     if(append)channel.extraAudio.push_back(std::move(sample));
     else channel.sample=std::move(sample);
     if(w.song!=*before && !w.commit(*before)){w.select(old,slot);return false;}
-    // Keep a drag from the browser and the arrangement on one canonical
-    // immutable buffer, even if a different filename had identical PCM.
+    // Reuse only the canonical buffer for this source in Files preview.
     if(browserSource && w.browser->sample==browserSource)w.browser->sample=std::move(source);
     w.sound.stopPreview();
     w.select(track,0);

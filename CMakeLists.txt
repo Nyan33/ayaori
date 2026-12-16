@@ -21,7 +21,9 @@ add_subdirectory(third_party/neptunia EXCLUDE_FROM_ALL)
 add_library(ayaori_core engine.cpp project.cpp automation.cpp control_binding.cpp samples.cpp audio_clip.cpp audio_fades.cpp audio_playback.cpp vocal_envelope.cpp meter.cpp export.cpp midi.cpp)
 target_link_libraries(ayaori_core PUBLIC neptunia_dsp)
 target_sources(ayaori_core PRIVATE
+    project_assets.cpp
     cover_art.cpp
+    project_storage.cpp
     src/devices/codec.cpp
     src/devices/delay.cpp
     src/devices/digest.cpp
@@ -62,6 +64,12 @@ configure_file(v2.ayaori v2.ayaori COPYONLY)
 add_executable(ayaori_test tests.cpp)
 target_link_libraries(ayaori_test PRIVATE ayaori_core)
 enable_testing()
+add_executable(project_assets_test project_assets_test.cpp)
+target_link_libraries(project_assets_test PRIVATE ayaori_core)
+add_test(NAME project_assets_roundtrip COMMAND project_assets_test)
+add_executable(project_storage_test project_storage_test.cpp)
+target_link_libraries(project_storage_test PRIVATE ayaori_core)
+add_test(NAME project_storage_roundtrip COMMAND project_storage_test)
 add_executable(project_info_test project_info_test.cpp)
 target_link_libraries(project_info_test PRIVATE ayaori_core)
 add_test(NAME project_info_roundtrip COMMAND project_info_test)

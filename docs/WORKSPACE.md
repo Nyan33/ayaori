@@ -9,7 +9,13 @@
 
 - **Ctrl+B**: show or hide the browser. Search in the current folder, star
   locations and preview a WAV. The plus button adds a new sampler track.
-  A project embeds short samples. See [format and limits](../desktop/FORMAT.md).
+  Open **Project** to reuse audio, linked patterns and automation.
+  Right-click → **Select Unused** selects unused sources in that category;
+  it does not delete them. **Duplicate Pattern** makes an independent
+  variation. Place it on an instrument before opening Piano Roll.
+- **Ctrl+S**: choose a name and a parent for the first save. To collect
+  media or change the 30-minute backup setting, open **Project → Project
+  settings…**. See [project folders, sharing and relinking](PROJECTS.md).
 - In **Options** use **Plug-in folders** and **Sample folders**
   to add search roots. **Theme** previews a finish and accent. In
   **Plug-ins**, search for an [installed instrument](../README.md#external-instruments)

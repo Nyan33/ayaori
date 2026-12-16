@@ -44,6 +44,7 @@ struct Host final:QObject {
     void stop(){playQueued=false;endPreview(previewTrack);}
     bool ready(int t) const;
     bool missing(int t) const;
+    bool hasProcessor(int t) const {return t>=0 && t<MaxTracks && bool(lanes[t].code);}
     AyAudio snapshot(const Song&) const;
     Printer printer() const;
     uint32_t meters(int t,uint8_t*,uint32_t) const noexcept;
@@ -52,6 +53,7 @@ struct Host final:QObject {
     int chooseBank(int t,bool relink,QWidget* dialogOwner=nullptr,
                    sdk::BankPtr generated={},std::function<bool()> stillCurrent={});
     bool saveBanks(const QString& path);
+    sdk::BankPtr savedBank(const std::string& id) const;
     bool mediaReady(int t) const;
     void endPreview(int t,uint32_t id=0);
 private:

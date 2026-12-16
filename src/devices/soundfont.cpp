@@ -205,7 +205,20 @@ SoundFont::Ptr SoundFont::load(const std::filesystem::path& path) {
     Bytes source(static_cast<size_t>(n));
     in.seekg(0);
     require(bool(in.read(reinterpret_cast<char*>(source.data()), n)), "Cannot read SF2 bank");
-    return parse(std::move(source));
+    auto bank=std::shared_ptr<SoundFont>(new SoundFont(std::move(source)));
+    bank->original=std::filesystem::absolute(path);
+    return bank;
+}
+SoundFont::Ptr SoundFont::unavailable(std::string digest,int bank,int program){
+    require(digest.size()==64 && digest.find_first_not_of("0123456789abcdef")==digest.npos &&
+            bank>=0 && bank<=16383 && program>=0 && program<=127,"Invalid SoundFont reference");
+    auto empty=std::shared_ptr<SoundFont>(new SoundFont());
+    empty->label="Missing SoundFont";
+    empty->hash=std::move(digest);
+    // An empty zone list produces silence at every velocity. Keeping the
+    // real bank and program here also preserves the original rack state.
+    empty->patches.push_back({bank,program,"Unavailable",{}});
+    return empty;
 }
 const SoundFont::Preset* SoundFont::find(int bank, int program) const noexcept {
     const auto key = std::pair(bank, program);

@@ -55,7 +55,7 @@ Reply invoke(const Song& song,int t,const QString& path,const QString& worker,Jo
     const auto input=tmp.filePath("session.ayaori");
     const bool fields=mode==Job::Controls || mode==Job::ControlsFx;
     const auto output=tmp.filePath((mode==Job::Render || mode==Job::Fx)?"stem.wav":fields?"params.tsv":"linked.ayaori");
-    saveSong(song,pathOf(input));
+    saveWorkerSnapshot(song,pathOf(input));
     const auto dryPath=tmp.filePath("dry.wav");
     if(mode==Job::Fx){
         auto dry=std::make_unique<Song>(song);

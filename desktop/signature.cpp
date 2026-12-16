@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "selector.hpp"
+#include "project_folders.hpp"
 #include "window.hpp"
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -53,6 +54,11 @@ void Window::signature(int at){
         connect(denominator,&QComboBox::currentIndexChanged,&d,setLimit);
         form->addRow("Minimum length",minimum);
     }
+    std::optional<project::Options> storageOptions;
+    if(!at){
+        if(file.isEmpty() || song.storage.folder)storageOptions.emplace(box,song.storage);
+        else label(box,"Use Save As to enable project folders and backups.",dim,12)->setWordWrap(true);
+    }
     auto hint=label(box,at?"Starts a new bar here. Note positions stay put.":
                     "Right-click the arrangement ruler to change meter during the song.",dim,12);
     hint->setWordWrap(true);
@@ -71,6 +77,10 @@ void Window::signature(int at){
         if(result==3)song.meter.erase(at);
         else{
             if(initial && !song.find(Tempo))song.bpm=initial->value();
+            if(storageOptions){
+                song.storage.backup=storageOptions->backup->isChecked();
+                song.storage.collect=storageOptions->collect->isChecked();
+            }
             song.meter.set({at,numerator->value(),denominator->currentData().toInt()});
             if(minimum && minimum->value()!=oldMinimum){
                 const int bar=minimum->value();

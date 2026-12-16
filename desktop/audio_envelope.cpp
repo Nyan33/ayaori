@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "window.hpp"
+#include "project_browser.hpp"
 #include "audio_clip_view.hpp"
 #include "audio_editor.hpp"
 #include "audio_fades.hpp"
@@ -42,10 +43,24 @@ struct Grid {
         const int left=a.xAt(range.firstTick),end=pixel(range.end);
         return {left,row.y()+1,std::max(5,end-left-1),row.height()-3};
     }
+    bool missing(int index) const{
+        return a.w.song.tracks[track].audioAt(index).data->source.missing;
+    }
+    // A missing recording has a one-bar *display* only. Leave its source,
+    // start, end, fade pairs, cut and loop count unchanged for relinking.
+    QRect display(const AudioSpan& range,int index) const{
+        auto r=box(range);
+        if(missing(index) && !r.isEmpty()){
+            const auto bar=a.w.song.meter.at(range.firstTick).barTicks();
+            r.setWidth(std::max(1,a.xAt(std::min(MaxSongTicks,range.firstTick+bar))-r.x()));
+        }
+        return r;
+    }
     int y(QRect r,float gain) const {
         return r.bottom()-3-int(std::lround(gain*(r.height()-rail()-7)));
     }
     QPoint natural(const LaneFades& map,int index,int side,bool bend) const {
+        if(missing(index))return {-1,-1};
         const auto& c=map.clips[index];
         const auto& span=c.span;
         const auto r=box(span);
@@ -80,6 +95,10 @@ struct Header {
         const int distance=g.size()+4;
         for(auto it=map.order.rbegin();it!=map.order.rend();++it){
             const auto idx=*it;
+            if(g.missing(idx)){
+                corners[idx]={QPoint(-1,-1),QPoint(-1,-1)};
+                continue;
+            }
             const auto r=g.box(map.clips[idx].span);
             for(int side:{0,1}){
                 const auto pt=g.natural(map,idx,side,false);
@@ -134,7 +153,7 @@ void paintHandle(QPainter& p,QPoint pt,int side,bool bend,int size,bool active,b
 QRect Arrangement::audioRect(int track,int index) const{
     const auto& lane=w.song.tracks[track];
     if(index<0 || index>=lane.audioCount())return {};
-    return Grid{*this,w.clock,track}.box(audioSpan(lane.audioAt(index),w.clock));
+    return Grid{*this,w.clock,track}.display(audioSpan(lane.audioAt(index),w.clock),index);
 }
 QPoint Arrangement::fadeHandle(int track,int index,int side,bool bend) const{
     const auto& lane=w.song.tracks[track];
@@ -153,10 +172,10 @@ Arrangement::AudioHit Arrangement::audioHit(int track,QPoint pos) const {
     Hit pick;
     const int radius=w.prefs.touch?12:7;
     for(int idx:map.order){
-        const auto r=grid.box(map.clips[idx].span);
+        const auto r=grid.display(map.clips[idx].span,idx);
         if(!r.adjusted(-2,0,2,0).contains(pos))continue;
         if(best==std::numeric_limits<int>::max() && r.contains(pos))pick={Hit::Body,idx};
-        if(!showFades)continue;
+        if(!showFades || grid.missing(idx))continue;
         for(int side:{0,1})for(bool bend:{false,true}){
             const auto pt=layout.handle(idx,side,bend);
             if(pt==QPoint(-1,-1))continue;
@@ -198,8 +217,14 @@ void Arrangement::drawAudio(QPainter& p,int t){
     p.save();p.setClipRect(limits,Qt::IntersectClip);
     for(int n=0;n<map.count;++n){
         const auto idx=map.order[n];
-        const auto r=g.box(map.clips[idx].span);
+        const auto r=g.display(map.clips[idx].span,idx);
         if(!r.intersects(limits))continue;
+        if(g.missing(idx)){
+            p.fillRect(r,QColor("#b4263a"));
+            const auto area=r.intersected(limits).adjusted(5,0,-5,0);
+            if(area.width()>15)text(p,area,metrics.elidedText("Missing",Qt::ElideRight,area.width()),light,11,true);
+            continue;
+        }
         const auto body=n%2?base.darker(110):base;
         p.fillRect(r,body);
         p.fillRect(r.x(),r.y(),r.width(),header,selected?dark:body.darker(113));
@@ -214,6 +239,7 @@ void Arrangement::drawAudio(QPainter& p,int t){
         if(selected){p.setPen(body);p.setBrush(Qt::NoBrush);p.drawRect(r.adjusted(0,0,-1,-1));}
     }
     for(int idx:map.order){
+        if(g.missing(idx))continue;
         const auto& slot=lane.audioAt(idx);
         const auto& range=map.clips[idx].span;
         const auto r=g.box(range);
@@ -242,6 +268,7 @@ void Arrangement::drawAudio(QPainter& p,int t){
     if(!showFades){p.restore();return;}
     p.setRenderHint(QPainter::Antialiasing);
     for(int idx:map.order){
+        if(g.missing(idx))continue;
         const auto& c=map.clips[idx];
         const auto r=g.box(c.span);
         const auto visible=r.intersected(limits);
@@ -267,7 +294,7 @@ void Arrangement::drawAudio(QPainter& p,int t){
         }
     }
     for(int idx:map.order){
-        if(!g.box(map.clips[idx].span).intersects(limits))continue;
+        if(g.missing(idx) || !g.box(map.clips[idx].span).intersects(limits))continue;
         for(int side:{0,1})for(bool bend:{false,true}){
             const auto point=layout.handle(idx,side,bend);
             const auto& fade=lane.audioAt(idx).region->fades[side];
@@ -281,6 +308,7 @@ void Arrangement::beginAudio(int t,QPoint point){
     const auto hit=audioHit(t,point);
     if(hit.index<0)return;
     const auto& lane=w.song.tracks[t];
+    if(lane.audioAt(hit.index).data->source.missing)return;
     const auto& clip=*lane.audioAt(hit.index).region;
     AudioDrag d{t,tickAt(point.x()),clip,clip,hit,point};
     if(hit.kind!=Hit::Body){
@@ -428,31 +456,31 @@ void clipMenu(Arrangement& a,QMenu& menu,int t,int i,const LaneFades& map){
     auto& w=a.w;
     const auto& lane=w.song.tracks[t];
     const auto original=*lane.audioAt(i).region;
-    menu.addAction("Edit audio clip…",&a,[&w,t,i]{editAudioClip(w,t,i);})->setObjectName("editAudioClip");
-    for(int side:{0,1})fadeMenu(a,menu,t,i,side,map);
-    const int next=(map.clips[i].span.endTick+Step-1)/Step*Step;
-    auto* copy=menu.addAction("Duplicate audio clip",&a,[&w,t,i,next,original]{
-        auto& lane=w.song.tracks[t];
-        if(i>=lane.audioCount() || lane.audioAt(i).region!=original)return;
-        auto slot=lane.audioAt(i);slot.region->tick=next;
-        if(!audioSpan(slot,timelineRange(w.song,Rate,MaxSongTicks)).valid()){
-            w.status->setText("Not enough space after this audio clip.");return;
-        }
-        auto before=std::make_unique<Song>(w.song);
-        lane.extraAudio.push_back(std::move(slot));
-        if(w.commit(*before))w.arrange->ensureTime(next);
-    });
-    copy->setObjectName("duplicateAudioClip");copy->setEnabled(next<MaxSongTicks && lane.audioCount()<MaxAudioClips);
-    if(lane.audioCount()>1){
-        menu.addAction("Remove audio clip",&a,[&w,t,i,original]{
+    if(lane.audioAt(i).data->source.missing){
+        menu.addAction("Locate recording…",&a,[&w,source=lane.audioAt(i).data]{locateRecording(w,source);})
+            ->setObjectName("locateAudioClip");
+    }else{
+        menu.addAction("Edit audio clip…",&a,[&w,t,i]{editAudioClip(w,t,i);})->setObjectName("editAudioClip");
+        for(int side:{0,1})fadeMenu(a,menu,t,i,side,map);
+        const int next=(map.clips[i].span.endTick+Step-1)/Step*Step;
+        auto* copy=menu.addAction("Duplicate audio clip",&a,[&w,t,i,next,original]{
             auto& lane=w.song.tracks[t];
-            if(lane.audioCount()<2 || i>=lane.audioCount() || lane.audioAt(i).region!=original)return;
-            w.edit([&]{
-                if(!i)lane.sample=lane.extraAudio.front();
-                lane.extraAudio.erase(lane.extraAudio.begin()+std::max(0,i-1));
-            });
-        })->setObjectName("removeAudioClip");
+            if(i>=lane.audioCount() || lane.audioAt(i).region!=original)return;
+            auto slot=lane.audioAt(i);slot.region->tick=next;
+            if(!audioSpan(slot,timelineRange(w.song,Rate,MaxSongTicks)).valid()){
+                w.status->setText("Not enough space after this audio clip.");return;
+            }
+            auto before=std::make_unique<Song>(w.song);
+            lane.extraAudio.push_back(std::move(slot));
+            if(w.commit(*before))w.arrange->ensureTime(next);
+        });
+        copy->setObjectName("duplicateAudioClip");copy->setEnabled(next<MaxSongTicks && lane.audioCount()<MaxAudioClips);
     }
+    menu.addAction("Remove audio clip",&a,[&w,t,i,original]{
+        auto& current=w.song.tracks[t];
+        if(i>=current.audioCount() || current.audioAt(i).region!=original)return;
+        w.edit([&]{assets::detachAudio(w.song,t,i);});
+    })->setObjectName("removeAudioClip");
 }
 }
 void Arrangement::audioMenu(QMenu& menu,int t,QPoint point){

@@ -39,7 +39,7 @@ struct Instrument {
     bool operator==(const Instrument& b) const noexcept {
         return midiPort == b.midiPort && kinu == b.kinu && enabled == b.enabled && bank == b.bank && program == b.program &&
             levelDb10 == b.levelDb10 && (font == b.font ||
-            (font && b.font && font->digest() == b.font->digest()));
+            (font && b.font && font->missing()==b.font->missing() && font->digest() == b.font->digest()));
     }
 };
 

@@ -22,7 +22,8 @@ not a Studio release.
 | **Android** | [Cross-compile the ARM64 engine or build the diagnostic shell](docs/ANDROID.md). The full editor is **not** available as an APK. |
 
 The editor starts with an empty arrangement. Add up to **16 instrument
-tracks** with two independent pattern sources per track. The eight bars
+tracks** with two pattern slots per track. Share a pattern between tracks
+or duplicate it for an independent variation. The eight bars
 on screen are just a view. New songs follow the last populated pattern or
 automation clip, independently from the playback loop. **Ctrl+G** jumps
 to a bar, **Ctrl+0** fits the song, and a pattern's context menu can move
@@ -32,6 +33,11 @@ In either editor **middle-drag** pans both axes. Piano Roll covers
 phrase without changing the playback loop. [Writing notes and longer
 phrases](desktop/PLAYLIST.md#write-and-edit-notes).
 Use **File → Open demo** to hear an example.
+
+**Ctrl+S** creates a [named project folder](docs/PROJECTS.md) on first save.
+To share the song, collect its audio and SoundFonts, then copy the entire
+folder. Open **Browser → Project** to reuse patterns, audio and automation.
+
 Save a copy before opening a project across versions. The smaller [Win32 reference app](docs/LEGACY.md)
 is not the Studio editor.
 

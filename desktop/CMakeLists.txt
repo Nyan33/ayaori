@@ -66,6 +66,18 @@ add_test(NAME desktop_live_faults COMMAND studio_live_test)
 set_tests_properties(desktop_live_faults PROPERTIES TIMEOUT 30)
 add_executable(AyaoriStudio WIN32
     main.cpp window.cpp vst_track.cpp vst_smoke.cpp live_input.cpp live_smoke.cpp catalog_view.cpp catalog_actions.cpp kinu_editor.cpp kinu_region.cpp kinu_matrix.cpp kinu_fx_panel.cpp export_dialog.cpp slides.cpp signature.cpp browser.cpp preferences.cpp controls.cpp arrangement.cpp roll.cpp lanes.cpp mixer.cpp console.cpp analyzer.cpp smoke.cpp fx_smoke.cpp library_smoke.cpp kinu_smoke.cpp)
+target_sources(AyaoriStudio PRIVATE project_browser.cpp project_missing.cpp
+    project_browser_smoke.cpp project_storage_smoke.cpp project_transfer_smoke.cpp)
+foreach(case IN ITEMS browser storage transfer)
+    add_test(NAME desktop_project_${case} COMMAND AyaoriStudio --smoke-project-${case}
+        "${CMAKE_CURRENT_BINARY_DIR}/proof-project-${case}")
+    set_tests_properties(desktop_project_${case} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
+endforeach()
+# QOffscreenIntegration immediately cancels drag.exec(). Exercise Qt's
+# platform drag loop on Linux when available, as in desktop_playlist_drop.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET Qt6::QMinimalIntegrationPlugin)
+    set_tests_properties(desktop_project_browser PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=minimal:enable_fonts")
+endif()
 target_sources(AyaoriStudio PRIVATE neptunia_editor.cpp neptunia_smoke.cpp effect_editor.cpp fx_windows_smoke.cpp)
 add_test(NAME desktop_neptunia COMMAND AyaoriStudio --smoke-neptunia "${CMAKE_CURRENT_BINARY_DIR}/proof-neptunia")
 set_tests_properties(desktop_neptunia PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 150)
@@ -92,6 +104,7 @@ target_sources(AyaoriStudio PRIVATE audio_clip_view.cpp audio_clip_smoke.cpp aud
 add_test(NAME desktop_audio_clip COMMAND AyaoriStudio --smoke-audio-clip "${CMAKE_CURRENT_BINARY_DIR}/proof-audio-clip")
 set_tests_properties(desktop_audio_clip PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
 target_sources(AyaoriStudio PRIVATE project_info.cpp project_info_smoke.cpp)
+target_sources(AyaoriStudio PRIVATE project_storage.cpp project_folder_dialog.cpp project_files.cpp)
 add_test(NAME desktop_project_info COMMAND AyaoriStudio --smoke-project-info "${CMAKE_CURRENT_BINARY_DIR}/proof-project-info")
 set_tests_properties(desktop_project_info PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 50)
 include(first_run.cmake)

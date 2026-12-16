@@ -77,10 +77,10 @@ struct Reader {
     }
 };
 }
-inline void writeControlBindings(std::ostream& out,const Song& song){
+inline void writeControlBindings(std::ostream& out,const std::vector<Automation>& curves){
     out<<"{\"version\":1,\"clips\":[";
     bool first=true;
-    for(const auto& clip:song.automation){
+    for(const auto& clip:curves){
         if(!bound(clip.target))continue;
         const auto& k=clip.target.key;
         const auto& info=clip.info;
@@ -98,7 +98,7 @@ inline void writeControlBindings(std::ostream& out,const Song& song){
     }
     out<<"]}";
 }
-inline void readControlBindings(std::string_view& in,Song& song){
+inline void readControlBindings(std::string_view& in,std::vector<Automation>& curves){
     // Each binding is under 1.5 KiB. No count is taken from the section:
     // walk the playlist once, requiring precisely one entry per bound clip
     // and in the very same order. Parsing cannot open or query plug-ins.
@@ -107,7 +107,7 @@ inline void readControlBindings(std::string_view& in,Song& song){
     controlWire::Reader r{in.substr(0,size)};
     r.token("{\"version\":1,\"clips\":[");
     bool first=true;
-    for(auto& clip:song.automation){
+    for(auto& clip:curves){
         if(!bound(clip.target))continue;
         if(!first)r.token(",");
         first=false;
@@ -138,4 +138,6 @@ inline void readControlBindings(std::string_view& in,Song& song){
     // Song::valid checks owners, slots, orphan status, collisions, plugin
     // identities and consistency across the fully assembled section.
 }
+inline void writeControlBindings(std::ostream& out,const Song& song){writeControlBindings(out,song.automation);}
+inline void readControlBindings(std::string_view& in,Song& song){readControlBindings(in,song.automation);}
 }

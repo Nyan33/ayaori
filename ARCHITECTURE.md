@@ -77,10 +77,20 @@ preset loading does not replace mixer inserts or project automation.
 The same offline and live signal path runs without Qt widgets or a worker.
 See [Kinu design decisions](desktop/KINU-DESIGN.md).
 
+The [Project browser](docs/PROJECTS.md) separates reusable sources from
+arrangement placements. Song owns detached material and linked pattern
+identity. Qt edits a validated snapshot and commits one undoable change.
+The core codecs store no machine-specific registry. Studio resolves
+content-addressed media, approved links and project-local presets on the
+control side. The backup worker takes a stable snapshot; its completion
+cannot mark a newer document saved. Missing media and processors are
+reported explicitly, never used to authorize code.
+
 A scheduled audio clip is a track source, not a held MIDI note. The
 region retains the original immutable WAV and a half-open cut. The
 independent sampler and additional clips may share the same recording;
-project extensions persist shared PCM once. The control side prepares an
+the interchange layer deduplicates shared PCM or stores a validated recording
+reference in a folder project. The control side prepares an
 absolute-frame schedule and stereo-linked overlap alignment for Stretch.
 The optional Vocal mode estimates a shared spectral envelope before
 stretching. Its derived buffer is not project data. Playback uses the

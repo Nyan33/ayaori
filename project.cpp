@@ -6,6 +6,8 @@
 #include "audio_lane_codec.hpp"
 #include "control_codec.hpp"
 #include "project_info_codec.hpp"
+#include "project_storage_codec.hpp"
+#include "project_assets_codec.hpp"
 #include "src/devices/codec.hpp"
 #include <map>
 #include <span>
@@ -86,7 +88,7 @@ std::string encode(const Song& s) {
     const AudioReferences media(s);
     const bool audioLanes=audioLanesNeeded(s);
     const bool extensions=noteGroups || automationBindings || nativeMedia || nativeFx ||
-        !s.info.empty() || media.needed || audioLanes;
+        !s.info.empty() || media.needed || audioLanes || s.storage.folder || assets::needed(s);
     const bool wide=extensions || routing || native || piano || routed || s.minimumTicks!=SongTicks || s.cycle.end>SongTicks ||
         s.cycle==Cycle{0,SongTicks} || s.endTick()>SongTicks ||
         s.meter.points.back().tick>=SongTicks ||
@@ -161,7 +163,7 @@ std::string encode(const Song& s) {
             if(comma)o << ',';
             comma=true;
             o << '[' << i+1 << ',' << slot.rootKey << ',' << slot.data->rate << ',' << slot.data->channels << ",\"";
-            codec::writePcm(o,*slot.data);
+            codec::writeSource(o,*slot.data,s.storage.folder);
             o << "\"]";
         }
         o << "],\"signatures\":[";
@@ -185,7 +187,7 @@ std::string encode(const Song& s) {
     }
     o << "]";
     if(version>=9)o << ",\"rackSchema\":" << (routing?16:routed?(s.rack.hasVoiceKey()?13:12):s.rack.hasKinu()?8:6);
-    if (devicesPresent) o << ",\"rack\":" << devices::encodeRack(s.rack,hybrid || (version>=9 && s.rack.hasKinu()),count);
+    if (devicesPresent) o << ",\"rack\":" << devices::encodeRack(s.rack,hybrid || (version>=9 && s.rack.hasKinu()),count,s.storage.folder);
     if (hasSlides) {
         o << ",\"slides\":[";
         bool comma = false;
@@ -309,12 +311,15 @@ std::string encode(const Song& s) {
         });
         if(media.needed)section("audioClips",[&]{media.write(o,s);});
         if(audioLanes)section("audioLanes",[&]{writeAudioLanes(o,s);});
+        if(s.storage.folder)section("projectStorage",[&]{writeStorage(o,s.storage);});
+        if(assets::needed(s))section("projectAssets",[&]{assets::write(o,s);});
         o << '}';
     }
     o << "}\n";
     return std::move(o).str();
 }
 static Song parseSong(std::string_view in, int* schema, const fs::path* path) {
+    codec::SourceBudget sources(size_t(MaxTracks)*MaxPcmSamples);
     const auto bytes=in.size();
     check(bytes <= MaxProject);
     auto space = [&] { in.remove_prefix(std::min(in.size(), in.find_first_not_of(" \n\t\r"))); };
@@ -420,7 +425,7 @@ static Song parseSong(std::string_view in, int* schema, const fs::path* path) {
             token(",");int rate=number();
             token(",");int channels=number();
             token(",\"");auto end=in.find('"');check(end!=std::string_view::npos);
-            s.tracks[owner-1].sample={codec::readPcm(rate,channels,in.substr(0,end)),root};
+            s.tracks[owner-1].sample={codec::readSource(rate,channels,in.substr(0,end)),root};
             in.remove_prefix(end);token("\"]");space();
         }
         token("],\"signatures\":[");space();
@@ -669,9 +674,17 @@ static Song parseSong(std::string_view in, int* schema, const fs::path* path) {
         section("\"audioLanes\":",[&]{
             readAudioLanes(s,in,token,number,signedNumber,[&](char c){space();return in.starts_with(c);});
         });
+        section("\"projectStorage\":",[&]{space();s.storage=readStorage(in);});
+        section("\"projectAssets\":",[&]{
+            assets::read(s,in,token,number,signedNumber,target,[&](char c){space();return in.starts_with(c);});
+        });
         check(seen);token("}");
     }
     token("}"); space(); check(in.empty() && s.valid());
+    if(!s.storage.folder){
+        storage::recordings(s,[](const auto& data){check(!data->source.missing);});
+        for(const auto& i:s.rack.instruments)check(!i.font || !i.font->missing());
+    }else if(path){storage::resolve(s,*path);check(s.valid());}
     if(version==14)check(widePiano(s));
     if (schema) *schema=version;
     return s;
@@ -708,11 +721,31 @@ void io::writeAtomic(const fs::path& path, const std::function<void(std::ostream
     }
     std::error_code ec; fs::remove(stage, ec);
 }
-void saveSong(const Song& song, const fs::path& path) {
+void saveWorkerSnapshot(const Song& song,const fs::path& path){
+    if(!song.storage.folder){saveSong(song,path);return;}
+    auto transient=std::make_unique<Song>(song);
+    transient->storage={};
+    for(const auto& i:transient->rack.instruments)if(i.font && i.font->missing()){
+        // Preserve the unavailable silent instrument instead of activating
+        // a legacy synth. Use an isolated, self-contained worker snapshot.
+        transient->storage={true,false,true,std::string(32,'0')};
+        std::map<const Sample*,SamplePtr> copied;
+        storage::recordings(*transient,[&](SamplePtr& take){
+            auto& plain=copied[take.get()];
+            if(!plain){auto pcm=std::make_shared<Sample>(*take);pcm->source={};plain=std::move(pcm);}
+            take=plain;
+        });
+        break;
+    }
+    saveSong(*transient,path);
+}
+void saveSong(const Song& song,const fs::path& path){saveFolderSong(song,path,{});}
+void saveFolderSong(const Song& song,const fs::path& path,const fs::path& previous) {
     if (fs::exists(path)) (void)readSong(path); // Protect newer/unknown schemas.
     auto data = encode(song);
     check(data.size()<=MaxProject);
-    devices::saveBanks(song.rack,path);
+    if(song.storage.folder)storage::collect(song,path,previous);
+    else devices::saveBanks(song.rack,path);
     io::writeAtomic(path, [&](auto& o) { o << data; });
 }
 }

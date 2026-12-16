@@ -21,7 +21,7 @@ struct SoundSource {
 };
 SoundSource decode(const Entry& e){
     try{
-        if(e.device==Device::Wave)return {readWav(pathOf(e.location)),{},{}};
+        if(e.device==Device::Wave)return {readSourceWav(pathOf(e.location)),{},{}};
         if(e.device==Device::Factory)return {{},devices::SoundFont::parse(devices::factoryBank()),{}};
         if(e.device==Device::Font)return {{},devices::SoundFont::load(pathOf(e.location)),{}};
         if(e.device==Device::Native)return {};
@@ -64,7 +64,7 @@ void Window::picker(bool effects,int target,int anchor,bool replace,bool vstOnly
 }
 void Window::install(const Entry& entry,int target,int anchor,bool replace,bool relink,int audioTick){
     if(target<0||target>=int(song.rack.bus.size())||!entry.available())return;
-    if(target<devices::Master && song.tracks[target].sample.region &&
+    if(target<devices::Master && song.tracks[target].isAudio() &&
        entry.device!=Device::Wave && entry.device!=Device::Insert && entry.role!=Role::Effect){
         status->setText("Audio track: add a new instrument track instead.");return;
     }
@@ -168,8 +168,8 @@ void Window::install(const Entry& entry,int target,int anchor,bool replace,bool 
             status->setText("The instrument changed while loading. Pick the sound again.");return;
         }
         if(!result.error.isEmpty()){error("Cannot load "+entry.name+": "+result.error);return;}
-        if(result.wave && (audioTick>=0 || sample.region)){
-            if(audioTick>=0 && song.tracks[target].active && !sample.region){
+        if(result.wave && (audioTick>=0 || song.tracks[target].isAudio())){
+            if(audioTick>=0 && song.tracks[target].active && !song.tracks[target].isAudio()){
                 status->setText("That track is in use. Drop the WAV on an empty row.");return;
             }
             placeAudio(*this,target,result.wave,entry.name,audioTick);

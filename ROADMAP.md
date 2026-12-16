@@ -21,6 +21,22 @@ a project and a Type 1 MIDI file. It uses Qt input events and a memory audio
 sink, not physical speakers or a touchscreen.
 
 - [x] Reopen the edited project and an embedded sample without its source WAV.
+- [x] On Linux / Qt 6.8.2, move a named project between two test profiles.
+  Check a shared recording and sampler, SF2, pattern links, an independent
+  duplicate and a retained automation clip. Cancel and reject incorrect WAV
+  and SF2 replacements, locate renamed originals, Undo/Redo, save, reopen
+  and compare one second of stereo PCM (`--smoke-project-transfer DIR`).
+  This tests rendering in memory, not a hardware audio route.
+- [x] In the same Qt build, test the folder sheet, remembered parent,
+  changed-only snapshots and managed-copy recovery
+  (`--smoke-project-storage DIR`). Drive Project browser selection,
+  detach/delete and linked patterns in the front end
+  (`--smoke-project-browser DIR`). On Linux with the minimal platform,
+  include the platform drag loop; offscreen uses the placement menu.
+- [x] On Linux x86-64, use the optional project-local bank check with
+  separately installed Kinu 1.0, NoRef 1.1 and Ivory Cart 1.0. Compare PCM
+  after a folder transfer and explicit local approval, at 44.1 and 48 kHz.
+  No plug-in binaries or third-party banks are part of the test suite.
 - [x] In one audio lane, load two overlapping recordings and a fully enclosed
   insert. Shape manual and automatic fades on the waveform, Undo, save, remove
   the two external sources and reopen. Compare 336,000 live stereo frames with

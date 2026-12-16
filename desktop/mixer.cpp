@@ -2,6 +2,7 @@
 #include "selector.hpp"
 #include "window.hpp"
 #include "audio_editor.hpp"
+#include "audio_clip_view.hpp"
 #include "ay_host.hpp"
 #include "channels.hpp"
 #include "control_lane.hpp"
@@ -39,6 +40,7 @@ QString sourceLabel(const Song& song,int index){
     if(tr.external.binding)return "VST3";
     if(inst.enabled && inst.kinu)return "Kinu";
     if(inst.enabled && inst.font)return QString::fromStdString(inst.font->name());
+    if(tr.emptyAudio)return "Audio · Empty";
     if(tr.sample.region){
         switch(tr.sample.region->mode){
         case AudioMode::Stretch:return "Audio · Stretch";
@@ -313,17 +315,20 @@ public:
     }
     void setTitle(const QString& name){
         const auto title=bus==devices::Master?"M · Master":name;
+        const auto warning=w.missingTrack(bus)?QStringLiteral("Missing file or plug-in."):QString();
         const auto escaped=QString(title).replace("&","&&");
-        if(header->text()==escaped)return;
+        if(header->text()==escaped && header->accessibleDescription()==warning)return;
+        header->setAccessibleDescription(warning);
         header->setText(escaped);
         header->setAccessibleName("Inspect "+name);
         const auto tip=bus==devices::Master?name:bus>devices::Master?name+"\nRight-click for bus options":
             name+"\nDouble-click to open the instrument. Right-click for options.";
-        header->setToolTip(Qt::convertFromPlainText(tip));
+        header->setToolTip(Qt::convertFromPlainText(warning.isEmpty()?tip:warning+"\n"+tip));
         if(bus!=devices::Master)bottom->setAccessibleName("Mute "+name);
     }
     void sync(bool selected){
-        if(bus==devices::Master)header->hue=amber;
+        header->hue=w.missingTrack(bus)?(deck.lightness()>127?QColor("#b1212c"):red):
+            bus==devices::Master?amber:bus>devices::Master?sea:trackColor[bus];
         header->setChecked(selected);
         const int capHeight=w.prefs.touch?44:34;
         if(header->height()!=capHeight){header->setFixedHeight(capHeight);bottom->setFixedHeight(capHeight);}
@@ -595,8 +600,8 @@ struct Mixer::Surface final:QWidget{
         if(!channelVisible(w.song,t) || t==Master)return;
         auto* m=menu("mixerChannelMenu");
         if(t<Master){
-            const bool clip=bool(w.song.tracks[t].sample.region);
-            m->addAction(clip?"Edit audio clip…":"Open instrument…",[this,t]{w.mixer->openSource(t);})
+            const bool clip=w.song.tracks[t].isAudio();
+            m->addAction(w.song.tracks[t].emptyAudio?"Add audio clip…":clip?"Edit audio clip…":"Open instrument…",[this,t]{w.mixer->openSource(t);})
                 ->setObjectName("mixerOpenInstrument"+QString::number(t));
             if(!clip)m->addAction("Replace instrument…",[this,t]{w.picker(false,t);})
                 ->setObjectName("mixerReplaceInstrument"+QString::number(t));
@@ -892,6 +897,7 @@ void Mixer::openSource(int t){
     if(t<0 || t>=devices::Master || !channelVisible(w.song,t))return;
     const auto& tr=w.song.tracks[t];
     const auto& inst=w.song.rack.instruments[t];
+    if(tr.emptyAudio){importAudio(w,w.tick(),{},t);return;}
     if(tr.sample.region){editAudioClip(w,t);return;}
     if(inst.midiPort){w.midiOutPort(t);return;}
     if(tr.ay.binding){w.ay->open(t);return;}

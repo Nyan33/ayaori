@@ -44,6 +44,10 @@ int main(int argc,char** argv){
     }
 #endif
     if(args.value(1)=="--smoke-export")return ui::exportSmoke(args.value(2),args.value(3)=="full");
+    if(args.value(1)=="--smoke-project-browser")return ui::projectBrowserSmoke(args.value(2));
+    if(args.value(1)=="--smoke-project-transfer")return ui::projectTransferSmoke(args.value(2));
+    if(args.value(1)=="--smoke-project-storage")return ui::projectStorageSmoke(args.value(2));
+    if(args.value(1)=="--smoke-portable-bank")return ui::portableBankSmoke(args);
     if(args.value(1)=="--smoke-project-info")return ui::projectInfoSmoke(args.value(2));
     if(args.value(1)=="--smoke-first-run")return ui::setup::smoke(args.value(2));
     if(args.value(1)=="--smoke-startup")return ui::startupSmoke(args);

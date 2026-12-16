@@ -24,7 +24,7 @@ inline int sampleRoot(const ayaori::Track& channel,int index){
 }
 inline bool drumMap(const ayaori::Song& song,int index){
     const auto& channel=song.tracks[index];
-    return channel.active && channel.source(index)==0 && !channel.external.binding && !channel.ay.binding &&
+    return channel.active && !channel.isAudio() && channel.source(index)==0 && !channel.external.binding && !channel.ay.binding &&
         !channel.sample.data && !song.rack.instruments[index].enabled && !song.rack.instruments[index].midiPort;
 }
 inline QString channelName(const ayaori::Song& song,int index) {

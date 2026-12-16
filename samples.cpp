@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "samples.hpp"
+#include "src/devices/digest.hpp"
 #include <bit>
 #include <cmath>
 #include <fstream>
@@ -75,13 +76,25 @@ SamplePtr decodeWav(std::span<const uint8_t> bytes){
     }
     return s;
 }
-SamplePtr readWav(const std::filesystem::path& path) {
+static std::vector<uint8_t> readWaveBytes(const std::filesystem::path& path) {
     std::ifstream f(path,std::ios::binary|std::ios::ate);
     auto len=f.tellg();
     require(len>=12 && len<=std::streamoff(MaxFile),"Choose a readable WAV up to 16 MiB");
     std::vector<uint8_t> data(static_cast<size_t>(len));
     f.seekg(0);
     require(bool(f.read(reinterpret_cast<char*>(data.data()),len)));
-    return decodeWav(data);
+    return data;
+}
+SamplePtr readWav(const std::filesystem::path& path) {
+    return decodeWav(readWaveBytes(path));
+}
+SamplePtr readSourceWav(const std::filesystem::path& path) {
+    const auto bytes=readWaveBytes(path);
+    auto sample=std::const_pointer_cast<Sample>(decodeWav(bytes));
+    const auto value=std::filesystem::absolute(path).generic_u8string();
+    sample->source.path.assign(value.begin(),value.end());
+    sample->source.sha256=devices::sha256(bytes);
+    sample->source.identity=devices::sha256({reinterpret_cast<const uint8_t*>(value.data()),value.size()});
+    return sample;
 }
 }

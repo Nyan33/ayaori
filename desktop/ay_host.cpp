@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "ay_host.hpp"
+#include "project_files.hpp"
 #include "../plugin_motion.hpp"
 #include "window.hpp"
 #include "library.hpp"
@@ -167,7 +168,8 @@ void Host::accept(int t,Package pkg,bool persist,bool keep)try{
     if(keep && !pin.empty() && !currentBank && !sameBinary){
         // A new binary may only migrate after proving it can restore this
         // exact media+patch pair. A same-binary relink can leave it missing.
-        currentBank=recallMedia(w.file,pin,code->module->metadata().id==IvoryId);
+        currentBank=project::recallBank(w.file,pin,code->module->metadata().id==IvoryId,
+                                       w.song.storage.folder,w.linkedProjectFiles.value(project::ivoryKey(pin)));
     }
     const bool deferred=keep && !pin.empty() && !currentBank;
     if(keep && !deferred && ((currentBank && !control.bind(currentBank->bytes)) ||

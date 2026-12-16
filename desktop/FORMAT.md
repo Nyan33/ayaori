@@ -18,7 +18,7 @@
 | 14 | Long or dense piano sources and an expanded MIDI register, using the existing rack schema. |
 | 15 | One or more external ABI 2 instruments, alongside the full piano range and existing rack. |
 | 16 | Routing graph, submix chains and independent Master pan; the ayplug array may be empty. |
-| 17 | Wide song layout plus nonempty, ordered extensions. Nondefault note groups, standalone slides, bound automation and audio clips use this layout. |
+| 17 | Wide song layout plus nonempty, ordered extensions. Nondefault note groups, standalone slides, bound automation, audio clips, project folders and retained sources use this layout. |
 
 A non-default routing graph, including a change to Master pan alone,
 selects rack schema 16. The first 16 chains still belong to track slots;
@@ -74,7 +74,9 @@ binary, its installation path or a baked audio cache. Effects also store
 Mix and bypass. Relink a trusted local copy to render after reopening.
 See [VST3 restrictions](../experiments/vst3-host/README.md#build-and-limitations).
 
-A custom SoundFont is stored next to the file as `ayaori-<sha256>.sf2`.
+A loose project stores a custom SoundFont next to the file as
+`ayaori-<sha256>.sf2`. In a project folder, collected banks instead use
+`SoundFonts/<sha256>.sf2`.
 The loader resolves a validated digest, never an arbitrary path. Keep the
 companion files with the project. The factory bank is generated internally.
 See [device state and limits](../src/devices/README.md#project-files-and-audio).
@@ -93,7 +95,8 @@ bytes as before. A song with only legacy attached slides remains legacy.
 Immediately after `playlist`, `extensions` is a nonempty object. Each
 known section appears at most once in this order: `noteGroups`,
 `automationBindings`, `projectInfo`, `nativeMedia`, `nativeFx`,
-`audioClips`, `audioLanes`. A reader must reject missing required values, unknown sections and unsupported section
+`audioClips`, `audioLanes`, `projectStorage`, `projectAssets`. A reader must
+reject missing required values, unknown sections and unsupported section
 versions, not silently rewrite the file without them.
 
 The first section is `"noteGroups":{"version":1,"notes":[[id,group,target],…]}`.
@@ -459,6 +462,36 @@ waveform cache, local path or fade-baked PCM is saved.
   track. Deduplicated track PCM is bounded to 16 × 2,880,000 channel
   samples. Independent vocal transformations and stretch schedules also
   count towards the existing render budget. The project size cap is unchanged.
+
+## Project folders and the Project browser (v17)
+
+The final two sections are independently optional. Omitting both preserves
+the older layout. Readers that do not know a section must reject the file
+rather than remove its contents.
+
+- `projectStorage` has the ordered fields `version:1`, `id` (32 lowercase hex
+  characters), `backup` and `collect` (each 0 or 1). The project ID is not a
+  path or permission to write. Save As allocates a new ID.
+- With project storage enabled, a source string in place of inline PCM may
+  be `@<sha256>:<identity>:<frames>:<label>`. Each of the first two fields
+  contains 64 lowercase hex characters. The first names the original WAV
+  bytes; the second distinguishes separate imports. Frame count is positive
+  decimal. The last field is an optional leaf name in hex bytes, never a
+  directory. The descriptor preserves size, not audio: absent bytes become
+  a bounded silent placeholder. Valid inline PCM still decodes as before.
+- `projectAssets` v1 orders `links`, `emptyAudio`, `patterns`, `automation`,
+  `bindings`, then `audio`. Links pair a one-based A/B slot number
+  (`2 * zeroBasedTrack + zeroBasedSlot + 1`) with a shared pattern ID.
+  Placements retain their individual note IDs and timing. Empty audio tracks
+  use one-based track numbers. Detached patterns retain source length,
+  expression and slides. Detached curves keep their targets and keys;
+  `bindings` is null when no extended binding is needed. Detached recordings
+  preserve region settings and source data. These items do not play until
+  placed. For the exact row layouts and validation see
+  [project_assets_codec.hpp](../project_assets_codec.hpp).
+
+See [project folders](../docs/PROJECTS.md) for what to copy when exchanging
+a song, how external links work and how to recover missing media.
 
 ## Project Info (v17)
 

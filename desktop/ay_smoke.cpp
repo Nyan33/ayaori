@@ -1030,4 +1030,156 @@ int ivorySmoke(const QStringList& args)try{
     std::puts("Actual Studio Ivory Cart: trust, import, preview, selection/Undo, Piano Roll, Save As, exact relink, reopen and WAV");
     return 0;
 }catch(const std::exception& e){std::fprintf(stderr,"%s\n",e.what());return 1;}
+// Optional integration check with an explicitly pinned plug-in. No binaries
+// are embedded in the project or trusted on the receiving profile.
+int portableBankSmoke(const QStringList& args)try{
+    verify(args.size()==7 && !args[2].isEmpty() && QDir().mkpath(args[2]));
+    const auto source=native::inspect(args[3],args[4],args[5]);
+    const bool ivory=source.id=="org.ayaori.ivory-cart";
+    const bool kinu=source.id=="org.ayaori.kinu";
+    verify(ivory || kinu || source.id=="org.ayaori.noref");
+    QDir out(args[2]);
+    QTemporaryDir tmp(out.absoluteFilePath("portable-XXXXXX"));verify(tmp.isValid());
+    QDir root(tmp.path());auto local=source;
+    local.path=root.filePath("Devices/"+QFileInfo(source.path).fileName());
+    stage(source,local.path,false);
+    auto start=[&](const QString& profile){
+        auto window=std::make_unique<Window>(true,root.filePath(profile),root.path());
+        window->resize(1360,820);window->show();window->activateWindow();pump();
+        auto prefs=window->prefs;prefs.folders.add(Source::Plugins,root.filePath("Devices"));
+        window->applyPreferences(prefs);waitFor([&]{return !window->library->scanning();});
+        return window;
+    };
+    const auto original=root.filePath(ivory?"Source.sf2":kinu?"Source.kinu":"Source.nrb");
+    if(ivory && args[6]=="--test-font"){
+        auto sf=devices::factoryBank();
+        const std::string_view title="Thread Studies";
+        auto at=std::search(sf.begin(),sf.end(),title.begin(),title.end());
+        verify(at!=sf.end());*at='V';
+        QFile bank(original);verify(bank.open(QIODevice::WriteOnly|QIODevice::NewOnly));
+        verify(bank.write(reinterpret_cast<const char*>(sf.data()),qint64(sf.size()))==qint64(sf.size()));
+    }else verify(QFile::copy(args[6],original));
+    const auto bytes=readFile(original);
+    const auto sha=QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex();
+    auto owner=start("author.json");auto& a=*owner;
+    pick(a,local,out);allow(local,false,true);ready(a);
+    auto* panel=a.findChild<QDialog*>("ayParameters");
+    verify(panel && panel->isVisible());
+    const auto emptyBinding=a.song.tracks[0].ay.binding;
+    verify(emptyBinding && emptyBinding->bankSha.empty());
+    choose(original,panel->findChild<QPushButton*>("ayChooseBank"),native::bankFilter(source.id.toStdString()));
+    ready(a);
+    verify(a.ay->bank(0) && a.ay->bank(0)->bytes->key()==sha.toStdString());
+    if(!ivory){
+        const auto old=a.song.tracks[0].ay.binding->state;
+        auto* value=panel->findChild<QDoubleSpinBox*>(kinu?"ayParam103":"ayParam7101");
+        verify(value && value->isEnabled());
+        value->setValue(kinu?21.5:.85);value->editingFinished();ready(a);
+        verify(a.song.tracks[0].ay.binding->state!=old);
+    }
+    panel->close();pump();a.activateWindow();a.changeView(View::Piano);pump();
+    a.roll->changeTool(Roll::Draw);a.roll->bases[0]=48;a.sync();pump();
+    tap(a.roll,a.roll->noteRect({0,0,Step,60,96}).center());ready(a);
+    verify(a.clip().notes.size()==1 && a.clip().notes.front().pitch==60);
+    auto pcm=[](Window& w,int rate){
+        ExportSpec spec{Encoding::Pcm16,Bus::Mix,rate};
+        auto prints=w.ay->printer().run(w.song,spec,nullptr);
+        verify(prints[0] && !prints[0]->chunks.empty());
+        auto plan=std::make_unique<Plan>(compile(w.song,rate));plan->ayAudio=prints;
+        std::vector<float> result(2*rate);
+        render(*plan,0,rate,result.data());
+        verify(std::any_of(result.begin(),result.end(),[](float v){return std::abs(v)>.00001f;}));
+        return result;
+    };
+    const auto low=pcm(a,44100),high=pcm(a,48000);
+    // Check an externally linked SF2 before switching to a collected copy.
+    if(ivory){
+        verify(a.saveProjectFolder(root.path(),"Link",false,false));
+        const auto link=a.file;
+        verify(!readFile(link).contains(root.path().toUtf8()) && !QFileInfo::exists(link+".media"));
+        verify(!QFileInfo::exists(root.filePath("Link/SoundFonts")));
+        a.newProject();a.openFile(link);ready(a);
+        verify(pcm(a,44100)==low && pcm(a,48000)==high);
+    }
+    // Kinu/NoRef custom presets and their banks travel even with Copy off.
+    verify(a.saveProjectFolder(root.path(),"Mix",false,ivory));
+    const auto song=std::make_unique<Song>(a.song);
+    const auto state=song->tracks[0].ay.binding->state;
+    const auto raw=readFile(a.file);
+    verify(!raw.contains(root.path().toUtf8()) && !raw.contains("Source.") && raw.contains(sha));
+    const auto moved=root.filePath("Recipient");
+    // Releasing the last owner retires the gathered media and preset,
+    // never the original or another project's independently owned copy.
+    const auto filename=sha+(ivory?".sf2":".bin");
+    const auto recovery=root.filePath("Mix/Recovery/"+filename);
+    const auto inUse=ivory?root.filePath("Mix/SoundFonts/"+filename):a.file+".media/media/"+filename;
+    const QDir presets(root.filePath("Mix/Presets"));
+    const auto files=presets.entryList({"*.aypreset"},QDir::Files|QDir::NoSymLinks);
+    verify(files.size()==(ivory?0:1));
+    bool removed=false;
+    a.edit([&]{removed=a.song.removeTrack(0);});pump();
+    verify(removed && a.save() && !QFileInfo::exists(inUse));
+    verify(readFile(recovery)==bytes && readFile(original)==bytes);
+    if(!ivory)verify(!QFileInfo::exists(presets.filePath(files.front())) &&
+                     QFileInfo::exists(root.filePath("Mix/Recovery/"+files.front())));
+    verify(QFile::remove(original));
+    a.undo();ready(a);
+    verify(a.song==*song && a.save() && readFile(inUse)==bytes);
+    verify(pcm(a,48000)==high);
+    if(!ivory)verify(QFileInfo::exists(presets.filePath(files.front())));
+    std::puts("Last-track removal, Recovery and Undo without original bank passed");
+    owner.reset();pump();
+    verify(!QFileInfo::exists(original) && QDir().rename(root.filePath("Mix"),moved));
+    const auto project=moved+"/Mix.ayaori";
+    const auto file=ivory?moved+"/SoundFonts/"+sha+".sf2":project+".media/media/"+sha+".bin";
+    verify(readFile(file)==bytes);
+    QString patch;
+    if(!ivory){
+        const QDir folder(moved+"/Presets");
+        const auto names=folder.entryList({kinu?"Kinu-*.aypreset":"NoRef-*.aypreset"},QDir::Files|QDir::NoSymLinks);
+        verify(names.size()==1);patch=folder.filePath(names.front());
+        const auto data=readFile(patch);
+        const auto restored=preset::decode({reinterpret_cast<const uint8_t*>(data.data()),size_t(data.size())},
+                                          source.id.toStdString(),{kinu?"kinu":"nrb",sha.toStdString()});
+        verify(restored.state==state);
+    }
+    auto guest=start("recipient.json");auto& b=*guest;
+    b.openFile(project);pump();verify(b.song==*song && b.ay->missing(0));
+    verify(!QFileInfo::exists(b.settingsPath+".abi2.json"));
+    if(auto* missing=b.findChild<QDialog*>("missingAssets")){missing->close();pump();}
+    b.ay->relink(0);allow(local,false,true);ready(b);
+    verify(b.song==*song && !b.missingBank(0));
+    verify(pcm(b,44100)==low && pcm(b,48000)==high);
+    verify(b.save() && readFile(file)==bytes);
+    b.newProject();b.openFile(project);ready(b);
+    verify(b.song==*song && pcm(b,44100)==low && pcm(b,48000)==high);
+    if(!ivory){
+        // A state without a bound bank cannot silently satisfy this test
+        // from the active voice or the plug-in package; stage() copied no media.
+        b.edit([&]{b.song.tracks[0].ay.binding=emptyBinding;});ready(b);
+        verify(!b.ay->bank(0) && b.song.tracks[0].ay.binding->bankSha.empty());
+        auto cleared=std::make_unique<Song>(b.song);
+        bool inProject=false;
+        QObject chooser;
+        QTimer::singleShot(0,&chooser,[&]{
+            auto* dialog=qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
+            if(!dialog)return;
+            inProject=dialog->directory().absolutePath()==QFileInfo(patch).absolutePath();
+            dialog->selectFile(patch);static_cast<QDialog*>(dialog)->accept();
+            if(dialog->isVisible())dialog->reject();
+        });
+        b.ay->loadPreset(0);ready(b);
+        verify(inProject && b.song.tracks[0].ay.binding->state==state && pcm(b,48000)==high);
+        // A sibling project has no implicit permission to open this bank.
+        b.load(*cleared);ready(b);
+        verify(b.saveProjectFolder(root.path(),"Other",false,false));
+        b.ay->loadPreset(0,patch);ready(b);
+        verify(!b.ay->bank(0) && b.song.tracks[0].ay.binding->bankSha.empty());
+        verify(b.status->text().contains("matching") && !QFileInfo::exists(b.file+".media"));
+        std::puts("Project-local preset chooser, restoration without active bank, isolated sibling passed");
+    }
+    std::printf("Portable %s: %lld bytes; fresh profile, explicit trust, no original, 44.1/48 kHz PCM %s / %s\n",
+                qPrintable(local.name),static_cast<long long>(bytes.size()),qPrintable(fingerprint(low)),qPrintable(fingerprint(high)));
+    return 0;
+}catch(const std::exception& e){std::fprintf(stderr,"%s\n",e.what());return 1;}
 } // namespace ui

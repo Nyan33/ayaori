@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include "project_storage.hpp"
 #include "automation.hpp"
 #include "audio_clip.hpp"
 #include "project_info.hpp"
@@ -42,7 +43,14 @@ struct Note {
 struct Clip {
     int id = 0;
     std::vector<Note> notes;
+    int pattern=0; // 0: standalone, otherwise a source ID shared by linked placements
+    int sourceId() const noexcept {return pattern?pattern:id;}
     bool operator==(const Clip&) const = default;
+};
+struct RetainedPattern {
+    Clip clip;
+    int source=ClipTicks;
+    bool operator==(const RetainedPattern&) const=default;
 };
 struct Placement {
     int source=ClipTicks; // source loop end in clip-local ticks
@@ -78,6 +86,8 @@ struct Track {
     // Layer zero uses the original v17 sample/region. Additional clips on
     // this same strip do not steal a track, a mixer slot or a routing edge.
     std::vector<SampleSlot> extraAudio;
+    bool emptyAudio=false; // last region removed, channel and inserts retained
+    bool isAudio() const noexcept {return emptyAudio || sample.region.has_value();}
     int audioCount() const noexcept {return sample.region?1+int(extraAudio.size()):0;}
     const SampleSlot& audioAt(int i) const {return i?extraAudio.at(i-1):sample;}
     SampleSlot& audioAt(int i) {return i?extraAudio.at(i-1):sample;}
@@ -105,6 +115,7 @@ struct Cycle {
 struct Song {
     int bpm = 120, nextId = 1;
     ProjectInfo info;
+    ProjectStorage storage;
     Meter meter;
     devices::State rack;
     int master=100;
@@ -118,6 +129,9 @@ struct Song {
     bool scaleSnap=false;
     bool autoCrossfade=false;
     std::vector<Automation> automation;
+    std::vector<RetainedPattern> retainedPatterns;
+    std::vector<Automation> retainedAutomation;
+    std::vector<SampleSlot> retainedAudio;
     const Automation* find(Target) const;
     const Automation* clipById(int id) const;
     std::optional<Automation> envelope(Target,int horizon=0) const;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "window.hpp"
 #include "browser.hpp"
+#include "../project_assets.hpp"
 #include "audio_fades.hpp"
 #include "smoke_input.hpp"
 #include <QDialog>
@@ -63,7 +64,13 @@ static int fadeWorkflow(Window& w,const QString& dir,const QString& library){
     const auto routing=std::make_unique<decltype(w.song.rack)>(w.song.rack);
     CHECK(dropFile(a,at(6),{QUrl::fromLocalFile(other)}));
     CHECK(waitFor([&]{return lane.audioCount()==2;}));
-    CHECK(w.song.trackCount()==1 && lane.sample==first && lane.audioAt(1).data==first.data);
+    CHECK(w.song.trackCount()==1 && lane.sample==first && *lane.audioAt(1).data==*first.data);
+    CHECK(lane.audioAt(1).data!=first.data && !assets::sameSource(lane.audioAt(1).data,first.data));
+    CHECK(assets::recordings(w.song).size()==2);
+    CHECK(dropFile(a,at(12),{QUrl::fromLocalFile(source)}));
+    CHECK(waitFor([&]{return lane.audioCount()==3;}));
+    CHECK(lane.audioAt(2).data==first.data && assets::recordings(w.song).size()==2);
+    w.undo();CHECK(lane.audioCount()==2);
     CHECK(lane.audioAt(1).region->tick==6*PPQ && lane.audioAt(1).region->label=="Mirage");
     CHECK(w.song.rack==*routing && !w.song.autoCrossfade);
     w.undo();CHECK(lane.audioCount()==1 && lane.sample==first);
@@ -153,7 +160,7 @@ static int fadeWorkflow(Window& w,const QString& dir,const QString& library){
     w.undo();CHECK(invoke(at(5),"fadeOutMenu","fadeLinear"));
     CHECK(!lane.sample.region->fades[1].smooth && !lane.audioAt(1).region->fades[0].smooth);
     // Double-click the later placement, not the original. The editor must
-    // change only this placement, not the shared PCM or first clip.
+    // change only this placement, not the original PCM or first clip.
     sendMouse(a,at(10),QEvent::MouseButtonDblClick);workflow::pump();
     auto* panel=QApplication::activeModalWidget();
     CHECK(panel && panel->windowTitle().contains("Mirage"));
@@ -161,7 +168,7 @@ static int fadeWorkflow(Window& w,const QString& dir,const QString& library){
     CHECK(pitch);pitch->setValue(2.5);
     panel->findChild<QPushButton*>("clipApply")->click();workflow::pump();
     CHECK(lane.audioAt(1).region->cents==250 && lane.sample.region->cents==0);
-    CHECK(lane.audioAt(1).data==lane.sample.data);
+    CHECK(*lane.audioAt(1).data==*lane.sample.data && !assets::sameSource(lane.audioAt(1).data,lane.sample.data));
     // A two-second insert sits entirely inside the first recording.
     CHECK(dropFile(a,at(2),{QUrl::fromLocalFile(library+"/Moonrise.wav")}));
     CHECK(waitFor([&]{return lane.audioCount()==3;}));
@@ -190,7 +197,7 @@ static int fadeWorkflow(Window& w,const QString& dir,const QString& library){
     CHECK(QFile::remove(source) && QFile::remove(other));
     w.openFile(project);workflow::pump();
     CHECK(w.song==*nested && automatic->isChecked() && play()==signal);
-    CHECK(lane.audioAt(1).data==lane.sample.data);
+    CHECK(*lane.audioAt(1).data==*lane.sample.data && !assets::sameSource(lane.audioAt(1).data,lane.sample.data));
     const auto out=library+"/Layered.wav";
     CHECK(bounceAudioArrangement(w,out));
     auto wav=readWav(pathOf(out));
@@ -437,7 +444,19 @@ int audioClipSmoke(const QString& dir){
     CHECK(slot==original && panel->findChild<QDoubleSpinBox*>("clipEnd")->value()==2);
     panel->findChild<QPushButton*>("clipApply")->click();workflow::pump();
     CHECK(slot.data!=original.data && slot.data->rate==Rate && slot.region==original.region && !slot.first && !slot.last);
-    w.undo();CHECK(slot==original);
+    CHECK(w.song.retainedAudio.size()==1 && w.song.retainedAudio.front().data==original.data);
+    // Replace by a byte-identical file in another folder, including the
+    // same basename. The identity change alone needs an undo transaction.
+    const auto alias=library+"/Alias/Moonrise.wav";
+    CHECK(QDir().mkpath(library+"/Alias") && QFile::copy(replacement,alias));
+    const auto active=slot;
+    panel=open();CHECK(panel && choose(alias));
+    panel->findChild<QPushButton*>("clipApply")->click();workflow::pump();
+    CHECK(slot!=active && *slot.data==*active.data && slot.data->source.identity!=active.data->source.identity);
+    CHECK(w.song.retainedAudio.size()==2 && w.song.retainedAudio.back().data==active.data);
+    w.undo();CHECK(slot==active && w.song.retainedAudio.size()==1);
+    w.undo(true);CHECK(slot!=active && w.song.retainedAudio.size()==2);
+    w.undo();w.undo();CHECK(slot==original && w.song.retainedAudio.empty());
     w.changeView(View::Mixer);workflow::pump();
     w.mixer->openSource(0);workflow::pump();
     CHECK(QApplication::activeModalWidget() && QApplication::activeModalWidget()->objectName()=="audioClipEditor");

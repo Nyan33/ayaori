@@ -130,7 +130,7 @@ bool Song::validControl(const Automation& clip) const {
         const auto expected=nativeControl(*this,key);
         if(!expected || !matches(*expected,clip.info))return false;
     }
-    for(const auto& other:automation){
+    for(const auto* pool:{&automation,&retainedAutomation})for(const auto& other:*pool){
         if(other.id==clip.id)continue;
         if(key.orphan && other.id==key.orphan && other.target.key!=key)return false;
         if(key==other.target.key && !matches(other.info,clip.info))return false;
@@ -145,12 +145,12 @@ void Song::orphanSource(int track){
         orphanOwner(track,kind);
 }
 void Song::orphanOwner(int bus,DeviceKind device){
-    for(auto& clip:automation){
+    for(auto* pool:{&automation,&retainedAutomation})for(auto& clip:*pool){
         auto& key=clip.target.key;
         if(!bound(clip.target) || key.orphan || key.bus()!=bus ||
            (device!=DeviceKind{} && key.device!=device))continue;
         const auto previous=key;
-        for(auto& part:automation)if(part.target.key==previous){
+        for(auto* others:{&automation,&retainedAutomation})for(auto& part:*others)if(part.target.key==previous){
             part.info.source=ownerName(*this,bus);
             part.target.key.orphan=clip.id;
             part.lane=-1;
@@ -158,14 +158,14 @@ void Song::orphanOwner(int bus,DeviceKind device){
     }
 }
 void Song::orphanLegacy(int track,bool synthOnly){
-    for(auto& clip:automation){
+    for(auto* pool:{&automation,&retainedAutomation})for(auto& clip:*pool){
         const auto t=clip.target;
         if(t.owner!=track+1 || bound(t) || (synthOnly && !isKinu(t.param)))continue;
         auto info=legacyMeta(t,baseValue(t));
         info.source=ownerName(*this,track);
         auto key=ControlKey::make(track,DeviceKind::Legacy,uint32_t(t.param));
         key.orphan=clip.id;
-        for(auto& part:automation)if(part.target==t){
+        for(auto* others:{&automation,&retainedAutomation})for(auto& part:*others)if(part.target==t){
             for(auto& knot:part.keys)knot.value=info.encode(knot.value);
             part.target=controlTarget(key,info.steps!=0);
             part.info=info;
@@ -174,15 +174,16 @@ void Song::orphanLegacy(int track,bool synthOnly){
     }
 }
 void Song::orphanMissing(const Song& before){
-    for(auto& clip:automation){
+    for(auto* pool:{&automation,&retainedAutomation})for(auto& clip:*pool){
         auto& key=clip.target.key;
         if(!bound(clip.target) || key.orphan || attached(clip))continue;
         // Only a previously valid binding may be detached. Bad new
         // addresses are rejected, never laundered into harmless orphans.
         const auto* prior=before.clipById(clip.id);
+        if(!prior)for(const auto& a:before.retainedAutomation)if(a.id==clip.id){prior=&a;break;}
         if(!prior || prior->target!=clip.target || !before.attached(*prior))continue;
         const auto previous=key;
-        for(auto& entry:automation)if(entry.target.key==previous){
+        for(auto* others:{&automation,&retainedAutomation})for(auto& entry:*others)if(entry.target.key==previous){
             entry.info.source=ownerName(before,key.bus());
             entry.target.key.orphan=clip.id;
             entry.lane=-1;

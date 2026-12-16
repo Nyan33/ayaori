@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "audio_editor.hpp"
+#include "project_browser.hpp"
 #include "audio_clip_view.hpp"
 #include "window.hpp"
 #include "channels.hpp"
@@ -348,7 +349,7 @@ class ClipEditor final:public QDialog {
             refresh();
         });
         task->setFuture(QtConcurrent::run([file]{
-            try{return Result{readWav(pathOf(file)),{}};}
+            try{return Result{readSourceWav(pathOf(file)),{}};}
             catch(const std::exception& e){return Result{{},QString::fromUtf8(e.what())};}
         }));
     }
@@ -381,6 +382,12 @@ class ClipEditor final:public QDialog {
         if(slot!=draft || create){
             const auto before=std::make_unique<Song>(w.song);
             slot=draft;
+            if(!assets::sameSource(initial.data,slot.data)){
+                // Replacing a clip unplaces its old recording. Only deleting
+                // an item from Project removes it from the document.
+                assets::forgetRetained(w.song,slot.data);
+                assets::rememberAudio(w.song,initial,lane.name);
+            }
             if(create){
                 // Only the raw recording and optional cut are shared. Pitch,
                 // duration and repeats continue to belong to the audio clip.
@@ -521,6 +528,8 @@ public:
 void editAudioClip(Window& w,int track,int index){
     if(track<0 || track>=MaxTracks || index<0 || index>=w.song.tracks[track].audioCount())return;
     w.select(track,0);
+    const auto& data=w.song.tracks[track].audioAt(index).data;
+    if(data->source.missing){locateRecording(w,data);return;}
     auto* editor=new ClipEditor(w,track,index);editor->open();
 }
 }

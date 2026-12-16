@@ -10,6 +10,7 @@
 #include <QComboBox>
 #include <QMenuBar>
 #include <QHash>
+#include <QSet>
 #include <QSplitter>
 #include <QScrollBar>
 #include <QTimer>
@@ -380,6 +381,12 @@ struct Window final:QWidget {
     Sound sound;
     std::unique_ptr<native::Host> ay;
     QString file;
+    QTimer projectTimer;
+    quint64 projectEpoch=0;
+    bool projectBackupBusy=false;
+    std::shared_ptr<const Song> lastBackup;
+    QHash<QString,QString> linkedProjectFiles;
+    QSet<QString> missingProjectBanks;
     int track=2,slot=0;
     View mode=View::Arrange;
     View beforeMixer=View::Arrange;
@@ -499,9 +506,19 @@ struct Window final:QWidget {
     void exportFile();
     void projectInfo();
     void showInfoCard();
+    void showMissingAssets();
+    bool missingTrack(int t) const;
     void error(const QString&);
     bool save(bool choose=false);
     bool saveAs(const QString&);
+    bool saveProjectFolder(const QString& parent,const QString& name,bool backup,bool collect);
+    void backupProject();
+    void syncProjectBackup();
+    void loadProjectStorage();
+    bool missingBank(int track) const;
+    bool missingSoundFont(int track) const;
+    bool relinkAudio(const SamplePtr& item,const QString& path);
+    bool relinkSoundFont(int track,const QString& path);
     bool discard();
     void load(Song,QString path={});
     void openFile(QString path={});
@@ -513,6 +530,10 @@ void ruler(QPainter&,QRect,int first,int length,const Meter&);
 void cursorLine(QPainter&,QRect,int first,int length,int tick);
 int smoke(const QString& dir);
 int audioClipSmoke(const QString& dir);
+int projectBrowserSmoke(const QString& dir);
+int projectTransferSmoke(const QString& dir);
+int projectStorageSmoke(const QString& dir);
+int portableBankSmoke(const QStringList& args);
 int playlistDropSmoke(const QString& dir);
 int fxSmoke(const QString& dir);
 int fxWindowsSmoke(const QString& dir);

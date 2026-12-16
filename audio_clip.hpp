@@ -56,8 +56,16 @@ struct SampleSlot {
         return {data,rootKey,whole?0:first,whole?0:last};
     }
     bool operator==(const SampleSlot& other) const {
-        return rootKey==other.rootKey && first==other.first && last==other.last &&
-               region==other.region && (data==other.data || (data && other.data && *data==*other.data));
+        if(rootKey!=other.rootKey || first!=other.first || last!=other.last || region!=other.region)return false;
+        if(data==other.data)return true;
+        if(!data || !other.data)return false;
+        // A source replacement is an undoable edit even when the two WAVs
+        // decode to the same PCM. Old embedded projects have no provenance.
+        const auto& a=data->source;
+        const auto& b=other.data->source;
+        if(!a.identity.empty() && !b.identity.empty() &&
+           (a.identity!=b.identity || a.sha256!=b.sha256))return false;
+        return *data==*other.data;
     }
 };
 // Musical fits anchor each loop to the absolute tempo map. Fixed-time clips

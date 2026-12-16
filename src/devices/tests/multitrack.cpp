@@ -113,13 +113,17 @@ void removeAndReuse() {
             const auto& a=absent.keys[i];const auto& b=before.automation[0].keys[i];
             CHECK(a.tick==b.tick && a.hold==b.hold && std::lround(absent.info.native(a.value))==b.value);
         }
-        CHECK(!s.find({Param::Macro1,t+1}) && s.nextId==before.nextId);
+        CHECK(!s.find({Param::Macro1,t+1}));
+        CHECK(s.retainedPatterns.size()==1 && s.retainedPatterns[0].clip==before.tracks[t].clips[0]);
+        CHECK(s.nextId==before.nextId+(t<LegacyTracks?1:0));
+        CHECK(tr.clips[1].id==(t<LegacyTracks ? before.tracks[t].clips[1].id : 0));
         CHECK(decode(encode(s))==s);
         const auto removed=s;
         CHECK(h.undo() && s==before && h.redo() && s==removed);
         CHECK(s.activate(t) && s.valid() && s.rack.bus[t]==FxBus{} && tr.name.empty());
         CHECK(!s.attached(absent) && !s.find({Param::Macro1,t+1}) && *s.clipById(absent.id)==absent);
-        const int expected=t<LegacyTracks ? before.tracks[t].clips[0].id : before.nextId;
+        const int expected=before.nextId;
+        CHECK(tr.clips[0].id!=s.retainedPatterns[0].clip.id);
         CHECK(tr.clips[0].id==expected && tr.clips[0].notes.empty());
     }
     std::cout << "Track removal detaches owned curves; foreign lanes and undo survive\n";
@@ -134,6 +138,7 @@ void rejectHidden() {
     invalid([](auto& s){s.rack.bus[last].append(Fx::Eq);});
     invalid([](auto& s){s.rack.instruments[3].kinu=KinuPresets.back().patch;});
     invalid([](auto& s){s.tracks[0].gain=94;});
+    invalid([](auto& s){s.tracks[0].emptyAudio=true;});
     invalid([](auto& s){s.tracks[2].clips[0].notes.push_back({s.nextId++,0,Step,60,127});});
     invalid([](auto& s){s.tracks[3].clips[0].id=s.nextId++;});
     invalid([](auto& s){s.tracks[last].active=true;});

@@ -39,7 +39,7 @@ inline void writeAudioLanes(std::ostream& out,const Song& song){
                 const auto found=std::find(media.begin(),media.end(),slot.data);
                 if(found==media.end()){
                     out<<'['<<slot.data->rate<<','<<slot.data->channels<<",\"";
-                    codec::writePcm(out,*slot.data);out<<"\"]";
+                    codec::writeSource(out,*slot.data,song.storage.folder);out<<"\"]";
                     media.push_back(slot.data);
                 }else out<<(found-media.begin()+1);
             }
@@ -91,7 +91,7 @@ void readAudioLanes(Song& song,std::string_view& in,Token token,Number number,Si
             token(",");r.formant=signedNumber();token(",");
             if(starts('[')){
                 token("[");const int rate=number();token(",");const int channels=number();token(",");
-                slot.data=codec::readPcm(rate,channels,quoted());token("]");
+                slot.data=codec::readSource(rate,channels,quoted());token("]");
                 media.push_back(slot.data);
             }else{
                 const int ref=number();

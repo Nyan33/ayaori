@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "engine.hpp"
+#include "project_assets.hpp"
+#include <map>
 #include "src/devices/strip_motion.hpp"
 #include "src/devices/sampler.hpp"
 #include <algorithm>
@@ -44,14 +46,30 @@ bool Song::activate(int t) {
 }
 bool Song::removeTrack(int t) {
     if (t<0 || t>=MaxTracks || !tracks[t].active) return false;
+    // Check both slots before modifying either, even at the project limit.
+    int ids=0,stored=0;
+    for(const auto& p:assets::patterns(*this))if(!p.uses.empty() &&
+            std::all_of(p.uses.begin(),p.uses.end(),[&](auto v){return v.track==t;})){
+        ++stored;
+        if(t<LegacyTracks && !p.clip->pattern)++ids;
+    }
+    if(nextId>1000000000-ids || retainedPatterns.size()+stored>MaxPlaylistClips)return false;
+    for(int slot:{0,1})if(!tracks[t].clips[slot].notes.empty())assets::detachPattern(*this,t,slot,true);
+    auto old=std::move(tracks[t].sample);
+    auto extras=std::move(tracks[t].extraAudio);
+    const auto label=tracks[t].name;
     orphanLegacy(t);
     orphanOwner(t);
     Track empty;
-    // Keep the original three pairs of reserved IDs. Extra slots are
+    // Keep the first three pairs reserved, with fresh IDs for any
+    // independent sources now owned by the browser. Extra slots are
     // unallocated again; their IDs are retired rather than recycled.
     if (t<LegacyTracks)
         for (int i=0;i<2;++i) empty.clips[i].id=tracks[t].clips[i].id;
     tracks[t]=std::move(empty);
+    assets::rememberAudio(*this,std::move(old),label);
+    for(auto& extra:extras)assets::rememberAudio(*this,std::move(extra),label);
+    for(auto& clip:retainedAutomation)if(clip.lane==t)clip.lane=-1;
     rack.instruments[t]={};
     rack.bus[t]={};
     rack.routing.outputs[t]=1;
@@ -69,6 +87,7 @@ void Song::duplicate(int track, int from) {
     auto& clips = tracks.at(track).clips;
     auto copy = clips.at(from);
     copy.id = nextId++;
+    copy.pattern=0;
     for (auto& note : copy.notes) note.id = nextId++;
     clips.at(1 - from) = std::move(copy);
     tracks[track].placements[1-from].source=tracks[track].placements[from].source;
@@ -393,6 +412,7 @@ bool Song::withinRenderBudget() const noexcept {
     return estimate(*this).bytes<=MaxScheduleBytes;
 }
 bool Song::valid() const {
+    if(!storage.valid())return false;
     if(!info.valid())return false;
     for(auto& g:rack.routing.groups)if(!validLabel(g.name))return false;
     if(scaleRoot<0 || scaleRoot>=12 || scaleMode<0 || scaleMode>15)return false;
@@ -405,6 +425,64 @@ bool Song::valid() const {
         if (!fresh(clip.id) || !accepts(clip)) return false;
         if (isKinu(clip.target.param)&&!rack.instruments[clip.target.owner-1].kinu)return false;
     }
+    auto validNotes=[&](const Clip& clip,const Track& track,SlideCapabilities caps){
+        if (!fresh(clip.id) || clip.notes.size() > MaxNotes) return false;
+        // Sort note endpoints, not time cells. A rest of a thousand bars
+        // costs nothing; note-offs precede attacks at a shared tick.
+        std::vector<std::pair<int,int>> changes;
+        changes.reserve(2*clip.notes.size());
+        for (auto& n : clip.notes) {
+            if (!fresh(n.id) || n.pitch < LowestKey || n.pitch > HighestKey ||
+                n.colorGroup < 0 || n.colorGroup >= NoteGroups ||
+                n.velocity < (n.slideNote && caps.volume ? 0 : 1) ||
+                n.velocity > 127 || n.tick < 0 || n.tick >= MaxSongTicks || n.tick % Step ||
+                n.length < Step || n.length % Step || n.length > MaxSongTicks - n.tick ||
+                n.slides.size() > MaxSlides) return false;
+            if(track.ay.command(n.pitch) && !n.slides.empty())return false;
+            if ((n.fine && !caps.fine) || n.fine < -1200 || n.fine > 1200 ||
+                (n.pan && !caps.pan) || n.pan < -100 || n.pan > 100) return false;
+            int after = 0;
+            for (const auto& g : n.slides) {
+                if (g.offset < after || g.offset > n.length || g.offset % Step ||
+                    g.length < Step || g.length > n.length-g.offset || g.length % Step ||
+                    (g.pitch != -1 && (!caps.pitch || track.ay.command(g.pitch) || g.pitch < LowestKey || g.pitch > HighestKey)) ||
+                    (g.fine && (!caps.fine || *g.fine < -1200 || *g.fine > 1200)) ||
+                    (g.pan && (!caps.pan || *g.pan < -100 || *g.pan > 100)) ||
+                    (g.volume && (!caps.volume || *g.volume < 0 || *g.volume > 127)) ||
+                    (g.pitch == -1 && !g.fine && !g.pan && !g.volume)) return false;
+                after = g.offset + g.length;
+            }
+            if(n.slideNote)continue;
+            changes.emplace_back(n.tick,1);
+            changes.emplace_back(n.tick+n.length,-1);
+        }
+        std::sort(changes.begin(),changes.end());
+        int held=0;
+        for(const auto& change:changes){
+            held+=change.second;
+            if(held>12)return false;
+        }
+        return true;
+    };
+    if(retainedPatterns.size()>MaxPlaylistClips || retainedAutomation.size()>MaxPlaylistClips ||
+       retainedAudio.size()>MaxAudioClips)return false;
+    Track neutral;
+    size_t notesStored=0,slidesStored=0;
+    for(const auto& p:retainedPatterns){
+        if(p.clip.pattern || p.clip.notes.empty() || !Placement{p.source}.valid(0) ||
+           !validNotes(p.clip,neutral,{true,true,true,true}) ||
+           eachColorTarget(neutral,p.clip,0,MaxSongTicks,[](int,Slide){}))return false;
+        notesStored+=p.clip.notes.size();
+        for(const auto& n:p.clip.notes)slidesStored+=n.slides.size();
+        if(notesStored>2*MaxTracks*MaxNotes || slidesStored>2*MaxTracks*MaxNotes)return false;
+    }
+    for(const auto& a:retainedAutomation){
+        if(!fresh(a.id) || !a.valid() || (bound(a.target) && !validControl(a)))return false;
+        if(a.target.owner && !tracks[a.target.owner-1].active)return false;
+        if(isKinu(a.target.param) && !rack.instruments[a.target.owner-1].kinu)return false;
+        if(a.lane>=0 && !tracks[a.lane].active)return false;
+    }
+    std::map<int,const Clip*> linked;
     int clips=0;
     size_t pcm=0;
     std::set<const Sample*> sources;
@@ -441,7 +519,8 @@ bool Song::valid() const {
         }
         // Keep the original aggregate inline PCM budget for a portable song.
         if(pcm>size_t(MaxTracks)*MaxPcmSamples)return false;
-        if (track.sample.region && (track.external.binding || rack.instruments[t].enabled ||
+        if(track.emptyAudio && (track.sample.data || track.ay.binding || rack.instruments[t].midiPort))return false;
+        if (track.isAudio() && (track.external.binding || rack.instruments[t].enabled ||
             !track.clips[0].notes.empty() || !track.clips[1].notes.empty()))return false;
         if (const auto& a=track.ay.binding; a && (!a->valid() || track.sample.data ||
             track.external.binding || track.externalFx.source.binding || rack.instruments[t]!=devices::Instrument{}))return false;
@@ -449,56 +528,44 @@ bool Song::valid() const {
             track.externalFx.source.binding))return false;
         if (track.gain < 0 || track.gain > 100) return false;
         for (auto& clip : track.clips) {
-            if (!fresh(clip.id) || clip.notes.size() > MaxNotes) return false;
-            // Sort note endpoints, not time cells. A rest of a thousand bars
-            // costs nothing; note-offs precede attacks at a shared tick.
-            std::vector<std::pair<int,int>> changes;
-            changes.reserve(2*clip.notes.size());
-            for (auto& n : clip.notes) {
-                if (!fresh(n.id) || n.pitch < LowestKey || n.pitch > HighestKey ||
-                    n.colorGroup < 0 || n.colorGroup >= NoteGroups ||
-                    n.velocity < (n.slideNote && slideCapabilities(*this,t).volume ? 0 : 1) ||
-                    n.velocity > 127 || n.tick < 0 || n.tick >= MaxSongTicks || n.tick % Step ||
-                    n.length < Step || n.length % Step || n.length > MaxSongTicks - n.tick ||
-                    n.slides.size() > MaxSlides) return false;
-                const auto caps = slideCapabilities(*this,t);
-                if(track.ay.command(n.pitch) && !n.slides.empty())return false;
-                if ((n.fine && !caps.fine) || n.fine < -1200 || n.fine > 1200 ||
-                    (n.pan && !caps.pan) || n.pan < -100 || n.pan > 100) return false;
-                int after = 0;
-                for (const auto& g : n.slides) {
-                    if (g.offset < after || g.offset > n.length || g.offset % Step ||
-                        g.length < Step || g.length > n.length-g.offset || g.length % Step ||
-                        (g.pitch != -1 && (!caps.pitch || track.ay.command(g.pitch) || g.pitch < LowestKey || g.pitch > HighestKey)) ||
-                        (g.fine && (!caps.fine || *g.fine < -1200 || *g.fine > 1200)) ||
-                        (g.pan && (!caps.pan || *g.pan < -100 || *g.pan > 100)) ||
-                        (g.volume && (!caps.volume || *g.volume < 0 || *g.volume > 127)) ||
-                        (g.pitch == -1 && !g.fine && !g.pan && !g.volume)) return false;
-                    after = g.offset + g.length;
+            if(!validNotes(clip,track,slideCapabilities(*this,t)))return false;
+            if(clip.pattern){
+                if(clip.notes.empty())return false;
+                const auto [it,inserted]=linked.emplace(clip.pattern,&clip);
+                if(inserted){
+                    if(!fresh(clip.pattern))return false;
+                }else{
+                    const auto& original=it->second->notes;
+                    if(original.size()!=clip.notes.size())return false;
+                    for(size_t j=0;j<original.size();++j){
+                        const auto& a=original[j];const auto& b=clip.notes[j];
+                        if(std::tie(a.tick,a.length,a.pitch,a.velocity,a.slides,a.fine,a.pan,a.colorGroup,a.slideNote)!=
+                           std::tie(b.tick,b.length,b.pitch,b.velocity,b.slides,b.fine,b.pan,b.colorGroup,b.slideNote))
+                            return false;
+                    }
                 }
-                if(n.slideNote)continue;
-                changes.emplace_back(n.tick,1);
-                changes.emplace_back(n.tick+n.length,-1);
-            }
-            std::sort(changes.begin(),changes.end());
-            int held=0;
-            for(const auto& change:changes){
-                held+=change.second;
-                if(held>12)return false;
             }
         }
+    }
+    for(const auto& slot:retainedAudio){
+        if(!slot.data || !slot.region || slot.region->tick || !validLabel(slot.region->label) ||
+           !slot.valid() || !sources.insert(slot.data.get()).second)return false;
+        pcm+=slot.data->pcm.size();
+        if(pcm>size_t(MaxTracks)*MaxPcmSamples)return false;
     }
     // A surviving Missing lane can outlive its first clip. That deleted
     // id is reserved by nextId; an id belonging to a note or placement is
     // never a legal orphan anchor.
-    for(const auto& clip:automation){
+    for(const auto* pool:{&automation,&retainedAutomation})for(const auto& clip:*pool){
         const auto id=clip.target.key.orphan;
-        if(id && ids.contains(id) && !clipById(id))return false;
+        if(id && ids.contains(id) && !clipById(id) &&
+           std::none_of(retainedAutomation.begin(),retainedAutomation.end(),[&](const auto& a){return a.id==id;}))return false;
     }
     return audioHorizon(*this)>=0 && !noteGroupError(*this) && withinRenderBudget();
 }
 bool History::commit(const Song& before) {
     if (before == song) return false;
+    if(!assets::syncLinked(song,before)){song=before;return false;}
     if(song.rack.valid())song.orphanMissing(before);
     if (!song.valid()) { song = before; return false; }
     if (past.size() == 100) past.erase(past.begin());

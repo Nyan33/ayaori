@@ -11,9 +11,11 @@
 namespace ui {
 struct Window;
 class CatalogView;
+struct ProjectBrowser;
 struct Browser final : QWidget {
     Window& w;
     CatalogView* catalog;
+    ProjectBrowser* project;
     QFileSystemModel* fs;
     QSortFilterProxyModel* filtered;
     QTreeView* view;

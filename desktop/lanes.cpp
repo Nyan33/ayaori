@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "selector.hpp"
+#include "../project_assets.hpp"
 #include "control_lane.hpp"
 #include <QDoubleSpinBox>
 #include <QLineEdit>
@@ -139,7 +140,7 @@ void Window::automation(Target t){
 }
 void Window::removeAutomation(int id){
     if(!song.clipById(id))return;
-    edit([&]{std::erase_if(song.automation,[&](const auto& clip){return clip.id==id;});});
+    edit([&]{if(!assets::detachAutomation(song,id))status->setText("Project is full. Remove unused automation in Project first.");});
 }
 void Window::editAutomation(int id,int point){
     auto* original=song.clipById(id);

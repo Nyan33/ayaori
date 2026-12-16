@@ -20,6 +20,7 @@ struct Preferences {
     QByteArray outputId;
     int bufferFrames=1024;
     int snap=0,velocity=96,initialBpm=120;
+    QString projectParent; // Last successful parent, never a project-controlled path.
     QString startupWav; // Empty selects the package default; never part of a song.
     bool startupSound=true;
     bool audition=true,ghosts=true,hints=true,touch=false;

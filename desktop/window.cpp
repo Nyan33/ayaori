@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "window.hpp"
+#include "project_folders.hpp"
 #include "audio_clip_view.hpp"
 #include "audio_editor.hpp"
 #include "ay_host.hpp"
@@ -8,6 +9,7 @@
 #include "library.hpp"
 #include "catalog_view.hpp"
 #include "browser.hpp"
+#include "project_browser.hpp"
 #include <QApplication>
 #include <QCloseEvent>
 #include <QFileDialog>
@@ -86,6 +88,9 @@ Window::Window(bool test,QString settingsFile,QString folder):testing(test),sett
         }
     });
     pulse.start(33);
+    projectTimer.setInterval(30*60*1000);
+    projectTimer.setTimerType(Qt::PreciseTimer);
+    connect(&projectTimer,&QTimer::timeout,this,&Window::backupProject);
     applyPreferences(readPreferences(settingsPath));
     newProject();
 }
@@ -246,6 +251,7 @@ void Window::buildMenus() {
     })->setObjectName("fitArrangement");
     projectMenu=menus->addMenu("&Project");
     projectMenu->addAction("Project &Info…",QKeySequence(Qt::Key_F11),this,[this]{projectInfo();})->setObjectName("projectInfo");
+    projectMenu->addAction("Missing files and plug-ins…",this,[this]{showMissingAssets();})->setObjectName("projectMissing");
     projectMenu->addAction(add); // share the existing shortcut, not a duplicate binding
     ay->menu(projectMenu);
     auto* vst=projectMenu->addMenu("VST3");
@@ -572,9 +578,11 @@ bool Window::eventFilter(QObject* object,QEvent* event){
 }
 void Window::changeView(View v,int at) {
     if(v==View::Mixer && mode!=View::Mixer)beforeMixer=mode;
-    if(v==View::Piano && song.tracks[track].sample.region){
+    if(v==View::Piano && song.tracks[track].isAudio()){
         if(views[int(View::Piano)])views[int(View::Piano)]->setChecked(false);
-        editAudioClip(*this,track);return;
+        if(song.tracks[track].emptyAudio)importAudio(*this,tick(),{},track);
+        else editAudioClip(*this,track);
+        return;
     }
     if(v==View::Piano && !song.tracks[track].active){
         // A checkable toolbar button has already toggled on press. Opening
@@ -673,7 +681,7 @@ void Window::select(int t,int s) {
         roll->referenceTick=tick();roll->fullLength=false;
     }
     roll->cancel();track=t;slot=s;roll->activeSlide=roll->selected=-1;
-    if(mode==View::Piano && song.tracks[t].sample.region)changeView(View::Arrange);
+    if(mode==View::Piano && song.tracks[t].isAudio())changeView(View::Arrange);
     // Keep an explicit playlist selection and F9's destination in sync.
     // The Master is not a MIDI track; selecting it never reassigns notes.
     if(mode!=View::Mixer && song.tracks[t].active && mixer->selectedBus()!=t)mixer->inspect(t);
@@ -694,7 +702,7 @@ void Window::togglePlay() {
     refresh();
 }
 void Window::preview(int pitch,int velocity) {
-    if(song.tracks[track].sample.region)return;
+    if(song.tracks[track].isAudio())return;
     if(!prefs.audition || song.rack.instruments[track].midiPort)return;
     if(song.tracks[track].ay.binding){ay->preview(track,0,pitch,velocity/127.f);return;}
     if(song.tracks[track].external.binding) {
@@ -724,8 +732,11 @@ void Window::refresh() {
     else if(!effectEditors.isEmpty())feedEffects(sound.meters());
 }
 void Window::sync(){
+    syncProjectBackup();
     syncKeys();
     browser->catalog->sync();
+    browser->project->sync();
+    syncMissingAssets(*this);
     arrange->sync();
     syncKinu();syncEffects();
     setWindowTitle((file.isEmpty()?QString("Untitled"):QFileInfo(file).fileName())+
@@ -773,7 +784,7 @@ void Window::publish(bool keepTime){
         for(int t=0;t<int(song.tracks.size());++t)if(song.tracks[t].active){track=t;break;}
         if(!song.tracks[track].active && mode==View::Piano)changeView(View::Arrange);
     }
-    if(mode==View::Piano && song.tracks[track].sample.region)changeView(View::Arrange);
+    if(mode==View::Piano && song.tracks[track].isAudio())changeView(View::Arrange);
     ay->refresh();
     rebuildLive(keepTime);
     refreshVst();
@@ -816,7 +827,14 @@ void Window::edit(const std::function<void()>& operation){
 }
 void Window::undo(bool redo){
     if(cancelEffectGesture() || mixer->cancelGesture())return;
-    roll->cancel();roll->activeSlide=-1;arrange->cancel();if(redo?history.redo():history.undo())publish();
+    roll->cancel();roll->activeSlide=-1;arrange->cancel();
+    const auto current=song.storage;
+    if(redo?history.redo():history.undo()){
+        // An undo from before Save As must not restore the old directory
+        // identity, or turn the open project back into an unsaved one.
+        if(song.storage.id!=current.id)song.storage=current;
+        publish();
+    }
 }
 void Window::duplicate(){
     const auto& channel=song.tracks[track];
@@ -847,18 +865,8 @@ void Window::error(const QString& s){
     if(!testing)QMessageBox::warning(this,"Project",s);
 }
 bool Window::save(bool choose) {
-    QString out=file;
-    if(choose||out.isEmpty()){
-        out=QFileDialog::getSaveFileName(this,"Save project",file,"Ayaori projects (*.ayaori)");
-        if(out.isEmpty())return false;
-        if(!out.endsWith(".ayaori",Qt::CaseInsensitive))out+=".ayaori";
-    }
-    return saveAs(out);
-}
-bool Window::saveAs(const QString& path) {
-    try{if(!ay->saveBanks(path))return false;saveSong(song,pathOf(path));}
-    catch(const std::exception& e){error(QString::fromUtf8(e.what()));return false;}
-    file=path;saved=song;sync();status->setText("Saved "+QFileInfo(file).fileName());return true;
+    if(choose || file.isEmpty())return project::chooseFolder(*this);
+    return saveAs(file);
 }
 bool Window::discard(){
     if(saved==song || testing)return true;
@@ -867,12 +875,16 @@ bool Window::discard(){
     return result==QMessageBox::Discard || (result==QMessageBox::Save && save());
 }
 void Window::load(Song content,QString path){
+    browser->project->reset();
+    sound.stopPreview();
     if(roll->armed())stopKeys();
     arrange->cancel();
     for(auto& ticket:libraryTicket)++ticket;
     syncKinu(true);syncEffects(true);ay->reset();
     mixer->cancelGesture();
     roll->cancel();sound.stop();history=History{};saved=song=std::move(content);file=path;
+    loadProjectStorage();
+    recheckLocalVstFiles(*this);
     mixer->reset();
     roll->activeSlide=roll->selected=-1;
     track=0;slot=0;
@@ -897,6 +909,7 @@ void Window::load(Song content,QString path){
     for(const auto& a:song.automation)first=std::min(first,a.first);
     if(first>=arrange->page.end() && first<MaxSongTicks)arrange->ensureTime(first);
     showInfoCard();
+    if(!file.isEmpty())syncMissingAssets(*this,true);
 }
 void Window::openFile(QString path){
     if(path.isEmpty())path=QFileDialog::getOpenFileName(this,"Open project",file,"Ayaori projects (*.ayaori)");
