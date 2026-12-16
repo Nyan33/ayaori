@@ -11,13 +11,14 @@ make music offline.
 
 ## Run it
 
-GitHub Actions builds and packages **Windows x64 only**. Linux and
-Android are experimental local builds for contributors.
+GitHub Actions builds and packages **Windows x64 only**. On Linux, build
+Studio from source. Android is an experimental engine and diagnostic shell,
+not a Studio release.
 
 | Platform | What you can run |
 | --- | --- |
 | **Windows x64** | Open a successful [Windows Studio build](https://github.com/Nyan33/ayaori/actions/workflows/studio-smoke.yml?query=branch%3Amain), sign in to download **AyaoriStudio-windows-x64** under Artifacts, extract the entire ZIP and run `AyaoriStudio.exe`. [Requirements](desktop/THIRD_PARTY.md) |
-| **Linux** | [Build the Qt editor locally](#build-the-studio) with CMake and Ninja. No proprietary SDK is required. |
+| **Linux** | [Build and launch Studio from source](docs/LINUX.md) on Ubuntu, Fedora, Arch or NixOS. There is no Linux Studio ZIP; VST3 support is optional. |
 | **Android** | [Cross-compile the ARM64 engine or build the diagnostic shell](docs/ANDROID.md). The full editor is **not** available as an APK. |
 
 The editor starts with an empty arrangement. Add up to **16 instrument
@@ -76,8 +77,8 @@ All six captures come from the running editor on Linux with Qt’s offscreen bac
 ## Build the Studio
 
 Use a C++20 compiler, CMake 3.25+, Ninja and Qt 6.5+ with Widgets, Concurrent,
-Multimedia and Test. See [Linux setup](docs/LINUX.md) for dependencies,
-how to choose a Qt installation and how to build without the UI.
+Multimedia, Network and Test. See [Linux setup](docs/LINUX.md) for your
+distribution's dependencies, Qt selection and a per-user launcher.
 
 ```sh
 cmake -S . -B build-studio -G Ninja -DCMAKE_BUILD_TYPE=Release -DAYAORI_DESKTOP=ON
