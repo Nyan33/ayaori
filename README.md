@@ -11,7 +11,7 @@ the download does not bundle third-party plug-ins.
 
 | Platform | How to get started |
 | --- | --- |
-| **Windows x64** | Open a successful [Windows Studio build on main](https://github.com/Nyan33/ayaori/actions/workflows/studio-smoke.yml?query=branch%3Amain), sign in to GitHub and download **AyaoriStudio-windows-x64** under **Artifacts**. Extract the entire ZIP and run `AyaoriStudio.exe`. This is a portable CI build, not an installer. |
+| **Windows x64** | Download the portable Windows x64 ZIP from [Releases](https://github.com/Nyan33/ayaori/releases). Extract the entire ZIP and run `AyaoriStudio.exe`. If you need an unreleased build, sign in and download **AyaoriStudio-windows-x64** under **Artifacts** from a successful [Windows CI run on main](https://github.com/Nyan33/ayaori/actions/workflows/studio-smoke.yml?query=branch%3Amain). |
 | **Linux** | [Build Studio from source](docs/LINUX.md). Follow the instructions for Ubuntu, Fedora, Arch or NixOS. There is no official Linux Studio ZIP. |
 | **Android** | [Build the experimental ARM64 engine or diagnostic shell](docs/ANDROID.md). The full Studio editor is not available as an APK. |
 

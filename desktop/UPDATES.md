@@ -103,7 +103,11 @@ at the root or directly under `AyaoriStudio/`. The accompanying
 and `sha256` for the main executable. The Windows build generates it
 from the configured CMake version and executable. This manifest does
 not substitute for the independently retrieved GitHub asset digest.
-The workflow is still Windows-only and does not publish releases.
+After every green push to main, the Windows workflow publishes the version
+in the top-level `CMakeLists.txt` if it is newer than the existing stable
+tags. Bump that version for a new release. A rerun leaves published
+downloads and their tags intact. Project source and matching dependency
+sources are linked separately from the application ZIP.
 
 Regenerate first-install pins from explicit official tags after
 reviewing and updating the list in the script. Neither configuring nor
