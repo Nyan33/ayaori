@@ -5,7 +5,7 @@ arranging samples and patterns, mixing tracks, and exporting a finished song.
 It starts with an empty arrangement. No account is needed to make music, and
 the download does not bundle third-party plug-ins.
 
-![Ayaori Studio arrangement with patterns, automation and the browser](docs/screenshots/arrangement.png)
+![Ayaori Studio 1.0: Arrangement with patterns, gain automation, audio crossfades and the Project browser](docs/screenshots/studio-1.0-arrangement.png)
 
 ## Download or build
 
@@ -86,9 +86,9 @@ VST2 is not supported.
 
 | Piano Roll | Mixer |
 | --- | --- |
-| [![Piano Roll](docs/screenshots/piano-roll.png)](docs/screenshots/piano-roll.png) | [![Mixer with independent effect slots](docs/screenshots/mixer.png)](docs/screenshots/mixer.png) |
+| [![Piano Roll with scale guides, ghost notes and velocity](docs/screenshots/studio-1.0-piano-roll.png)](docs/screenshots/studio-1.0-piano-roll.png) | [![Mixer with Pre-Master routing, effects, and live meters](docs/screenshots/studio-1.0-mixer.png)](docs/screenshots/studio-1.0-mixer.png) |
 
-[Automation](docs/screenshots/automation.png) · [Long arrangement](docs/screenshots/timeline.png) · [Kinu editor](docs/screenshots/kinu.png)
+Screenshots from Ayaori Studio 1.0.0 on Qt/Linux.
 
 The Studio build uses C++20, CMake 3.25+ and Qt 6.5+ (Widgets, Concurrent,
 Multimedia, Network and Test). On Linux see the [build guide](docs/LINUX.md).
