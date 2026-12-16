@@ -112,7 +112,36 @@ bool clickDexed(DexedClick button,DexedProbe& probe,QDialog& dialog){
         auto* screen=QGuiApplication::primaryScreen();
         probe.phase="waiting for a painted Dexed frame";
         if(!screen)return false;
-        auto sample=screen->grabWindow(WId(plugin)).toImage();
+        QImage sample;
+        if(qEnvironmentVariable("GITHUB_ACTIONS")=="true" && qEnvironmentVariable("RUNNER_OS")=="Windows"){
+            // JUCE can present via the compositor while GetDC(child) is blank.
+            // Synthetic CI only: read the exact on-screen client of this worker,
+            // never a whole desktop. Require unchanged, unobstructed bounds.
+            probe.phase="waiting for the visible Dexed client";
+            POINT origin{};
+            if(screen->devicePixelRatio()!=1 || !ClientToScreen(plugin,&origin))return false;
+            const auto bounds=screen->geometry();
+            const QRect client(origin.x,origin.y,rect.right,rect.bottom);
+            if(!bounds.contains(client))return false;
+            const auto visible=[&]{
+                DWORD owner=0;POINT here{};RECT now{};
+                GetWindowThreadProcessId(plugin,&owner);
+                if(owner!=pid || !IsChild(top,plugin) || !IsWindowVisible(plugin) ||
+                   !GetClientRect(plugin,&now) || !EqualRect(&rect,&now) ||
+                   !ClientToScreen(plugin,&here) || here.x!=origin.x || here.y!=origin.y)return false;
+                for(int y:{1,client.height()/2,client.height()-2})
+                    for(int x:{1,client.width()/2,client.width()-2}){
+                        const auto hit=WindowFromPoint({origin.x+x,origin.y+y});
+                        if(hit!=plugin && !IsChild(plugin,hit))return false;
+                    }
+                return true;
+            };
+            if(!visible())return false;
+            const auto offset=client.topLeft()-bounds.topLeft();
+            sample=screen->grabWindow(0,offset.x(),offset.y(),client.width(),client.height()).toImage();
+            if(sample.size()!=client.size() || !visible())return false;
+            probe.phase="waiting for a painted composited Dexed frame";
+        }else sample=screen->grabWindow(WId(plugin)).toImage();
         if(sample.isNull())return false;
         sample=sample.scaled(64,64,Qt::IgnoreAspectRatio,Qt::SmoothTransformation);
         int darkest=255,lightest=0;
