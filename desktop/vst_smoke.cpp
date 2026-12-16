@@ -32,6 +32,8 @@
 #include <windows.h>
 #include <string_view>
 #include <QScreen>
+#include <QProcess>
+#include <cstdio>
 #endif
 
 namespace ui {
@@ -56,11 +58,29 @@ QDialog* activePicker(bool effects=false){
 // The separate worker owns this window. Click the actual JUCE control;
 // never synthesize VST callbacks or interact with the host parameter list.
 enum class DexedClick { Mono, Cart, Fallback };
-bool clickDexed(DexedClick button,QImage* cartFrame=nullptr){
+struct DexedProbe {
+    const char* phase="waiting for the parameter dialog";
+    QElapsedTimer clock,visible,hover;
+    QImage before;
+    int changed=0,range=0;
+    HWND editor=nullptr;
+    DWORD worker=0;
+    POINT cursor{};
+    void trace(const char* label)const{
+        std::fprintf(stderr,"Dexed CI +%lld ms: %s; frame range=%d, changed=%d/4096\n",
+                     static_cast<long long>(clock.elapsed()),label,range,changed);
+        std::fflush(stderr);
+    }
+};
+bool clickDexed(DexedClick button,DexedProbe& probe,QDialog& dialog){
+    probe.phase="waiting for this dialog's worker";
+    const auto* process=dialog.findChild<QProcess*>();
+    if(!process || process->state()!=QProcess::Running)return false;
     const auto top=FindWindowW(nullptr,L"Capture one control · Ayaori");
     if(!top || !IsWindowVisible(top))return false;
     DWORD pid=0;GetWindowThreadProcessId(top,&pid);
-    if(!pid || pid==GetCurrentProcessId())return false;
+    if(!pid || pid==GetCurrentProcessId() || pid!=process->processId())return false;
+    probe.phase="waiting for the JUCE child";
     HWND plugin=nullptr;
     EnumChildWindows(top,[](HWND child,LPARAM data)->BOOL{
         wchar_t name[128]{};
@@ -75,26 +95,46 @@ bool clickDexed(DexedClick button,QImage* cartFrame=nullptr){
     },reinterpret_cast<LPARAM>(&plugin));
     if(!plugin)return false;
     RECT rect{};if(!GetClientRect(plugin,&rect))return false;
-    if(cartFrame){
-        // Capture only the verified Dexed child on the synthetic CI
-        // desktop, in memory. Require CART actually changed the view.
+    DWORD pluginPid=0;GetWindowThreadProcessId(plugin,&pluginPid);
+    if(pluginPid!=pid)return false;
+    // The HWND becomes visible while the worker is still attaching the
+    // editor and before its first paint or its gesture listener is armed.
+    if(probe.editor!=plugin || probe.worker!=pid){
+        if(button==DexedClick::Fallback)return false; // must be the same view
+        probe.editor=plugin;probe.worker=pid;probe.visible.start();
+        probe.hover.invalidate();probe.trace("verified native child");
+    }
+    probe.phase="waiting for the editor to settle";
+    if(probe.visible.elapsed()<800)return false;
+    if(button!=DexedClick::Mono){
+        // Only the verified child, only in memory. A blank pre-paint frame
+        // or a flashing meter is not evidence that CART opened the overlay.
         auto* screen=QGuiApplication::primaryScreen();
+        probe.phase="waiting for a painted Dexed frame";
         if(!screen)return false;
         auto sample=screen->grabWindow(WId(plugin)).toImage();
         if(sample.isNull())return false;
         sample=sample.scaled(64,64,Qt::IgnoreAspectRatio,Qt::SmoothTransformation);
-        if(button==DexedClick::Cart)*cartFrame=sample;
-        else{
-            if(cartFrame->size()!=sample.size())return false;
-            int changed=0;
-            for(int y=0;y<64;++y)for(int x=0;x<64;++x){
-                const auto a=cartFrame->pixel(x,y),b=sample.pixel(x,y);
+        int darkest=255,lightest=0;
+        probe.changed=0;
+        for(int y=0;y<64;++y)for(int x=0;x<64;++x){
+            const auto b=sample.pixel(x,y);
+            darkest=qMin(darkest,qGray(b));lightest=qMax(lightest,qGray(b));
+            if(!probe.before.isNull()){
+                const auto a=probe.before.pixel(x,y);
                 if(std::abs(qRed(a)-qRed(b))+std::abs(qGreen(a)-qGreen(b))+std::abs(qBlue(a)-qBlue(b))>48)
-                    ++changed;
+                    ++probe.changed;
             }
-            if(changed<205)return false; // >5% large pixel differences, not meter motion.
+        }
+        probe.range=lightest-darkest;
+        if(probe.range<32)return false;
+        if(button==DexedClick::Cart)probe.before=sample;
+        else{
+            probe.phase="waiting for the CART overlay";
+            if(probe.before.isNull() || probe.changed<205)return false;
         }
     }
+    probe.phase="waiting for an unobstructed control";
     // Dexed v1.1.1: PluginEditor global panel (2,436), GlobalEditor
     // mono control (249,65,48,26) on an 866 logical pixel editor.
     // CART occupies (3,111,50,30) in the same panel. The host
@@ -115,12 +155,28 @@ bool clickDexed(DexedClick button,QImage* cartFrame=nullptr){
         const auto hit=WindowFromPoint(point);
         if(hit!=plugin && !IsChild(plugin,hit))return false;
     }
-    if(!SetCursorPos(point.x,point.y))return false;
+    // Give the native message loop a separate move/hover turn. Recheck
+    // geometry and ownership on the next tick before dispatching one click.
+    POINT actual{};
+    if(!probe.hover.isValid() || probe.cursor.x!=point.x || probe.cursor.y!=point.y ||
+       !GetCursorPos(&actual) || actual.x!=point.x || actual.y!=point.y){
+        if(!SetCursorPos(point.x,point.y))return false;
+        probe.cursor=point;probe.hover.start();
+        return false;
+    }
+    if(probe.hover.elapsed()<120)return false;
+    probe.phase="sending native pointer input";
     INPUT mouse[2]{};
     mouse[0].type=mouse[1].type=INPUT_MOUSE;
     mouse[0].mi.dwFlags=MOUSEEVENTF_LEFTDOWN;
     mouse[1].mi.dwFlags=MOUSEEVENTF_LEFTUP;
-    return SendInput(2,mouse,sizeof(INPUT))==2;
+    if(SendInput(2,mouse,sizeof(INPUT))!=2)return false;
+    probe.trace(button==DexedClick::Cart?"clicked CART":
+                button==DexedClick::Mono?"clicked Mono":"clicked Use parameter list");
+    probe.phase=button==DexedClick::Cart?"waiting for CART":
+                button==DexedClick::Mono?"waiting for a Mono gesture":"waiting for the parameter list";
+    probe.hover.invalidate();
+    return true;
 }
 #endif
 
@@ -133,7 +189,8 @@ void captureVst(Window& w,const QDir& out,bool fx,const QString& name,double amo
     const bool native=!fx && qEnvironmentVariableIntValue("AYAORI_QA_NATIVE_DEXED")==1;
     bool armed=false,clicked=false,fallbackClicked=false;
     QElapsedTimer held;
-    QImage cartFrame;
+    DexedProbe probe;
+    if(native)probe.clock.start();
     QPointer<QDialog> nativeDialog;
 #endif
     QTimer driver;
@@ -141,16 +198,29 @@ void captureVst(Window& w,const QDir& out,bool fx,const QString& name,double amo
         auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
 #ifdef _WIN32
         if(native){
+            // waitFor() cannot time out while Parameters::exec() runs its
+            // nested event loop. Fail this diagnostic there, with evidence.
+            if(probe.clock.elapsed()>=18000){
+                probe.trace(probe.phase);
+                std::fprintf(stderr,"Dexed CI timeout: %s; armed=%d clicked=%d fallback=%d\n",
+                             checkFallback?"CART":"Mono",int(armed),int(clicked),int(fallbackClicked));
+                std::fflush(stderr);
+                driver.stop();done=true;valid=false;
+                if(nativeDialog)nativeDialog->reject();
+                else if(dialog && dialog->objectName()=="vstParameters")dialog->reject();
+                return;
+            }
             if(armed){
                 if(nativeDialog && !nativeDialog->isVisible()){
                     valid=clicked && nativeDialog->result()==QDialog::Accepted;
                     done=true;driver.stop();return;
                 }
+                if(!nativeDialog)return;
                 if(!clicked){
-                    clicked=clickDexed(checkFallback?DexedClick::Cart:DexedClick::Mono,checkFallback?&cartFrame:nullptr);
+                    clicked=clickDexed(checkFallback?DexedClick::Cart:DexedClick::Mono,probe,*nativeDialog);
                     if(clicked)held.start();
                 }else if(checkFallback && !fallbackClicked && held.elapsed()>=650){
-                    fallbackClicked=clickDexed(DexedClick::Fallback,&cartFrame);
+                    fallbackClicked=clickDexed(DexedClick::Fallback,probe,*nativeDialog);
                 }else if(checkFallback && fallbackClicked && nativeDialog){
                     auto* hint=nativeDialog->findChild<QLabel*>("captureHint");
                     auto* list=nativeDialog->findChild<QListWidget*>();
@@ -168,6 +238,7 @@ void captureVst(Window& w,const QDir& out,bool fx,const QString& name,double amo
             auto* arm=dialog->findChild<QAbstractButton*>("captureArm");
             if(!arm || !arm->isEnabled()){done=true;driver.stop();return;}
             nativeDialog=dialog;armed=true;
+            probe.trace(checkFallback?"arming for CART":"arming for Mono");
             QObject::connect(dialog,&QDialog::finished,&driver,[&](int result){
                 valid=!checkFallback && clicked && result==QDialog::Accepted;
                 done=true;driver.stop();
@@ -260,6 +331,7 @@ void captureVst(Window& w,const QDir& out,bool fx,const QString& name,double amo
     if(checkFallback){
         if(!valid || w.song!=*pristine)throw std::runtime_error("Native Dexed CART did not permit parameter-list fallback without edits");
         std::puts("Dexed native editor: CART produced no clip; real fallback button restored the parameter list.");
+        std::fflush(stdout);
         return;
     }
     if(!valid || w.mode!=View::Arrange || w.song.automation.size()!=pristine->automation.size()+1 ||
