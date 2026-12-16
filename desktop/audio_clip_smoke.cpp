@@ -80,21 +80,56 @@ static int fadeWorkflow(Window& w,const QString& dir,const QString& library){
     CHECK((corner-a->audioRect(0).topLeft()).manhattanLength()<=16);
     CHECK(a->audioHit(0,corner).kind==Arrangement::AudioHit::Length);
     const auto end=corner+QPoint(at(3).x()-at(1).x(),0);
+    // Capture from the origin to preserve fractional DPI alignment. Compare
+    // physical pixels before mouse-up, away from moving labels and handles.
+    const auto strip=a->audioRect(0).united(a->audioRect(0,1));
+    const auto scale=a->devicePixelRatioF();
+    const QRect pixels(strip.topLeft()*scale,strip.size()*scale);
+    auto frame=[&]{return a->grab({0,0,a->width(),strip.bottom()+1}).toImage().copy(pixels);};
+    const int inset=qRound((end.x()-corner.x())*scale/4);
+    const int rail=qRound((strip.top()+18)*scale)-pixels.top();
+    const int upper=qRound(28*scale),lower=pixels.height()-qRound(9*scale);
+    auto shaded=[&](const QImage& before,const QImage& preview,int x){
+        const QRect title(x<pixels.width()/2?inset*3:pixels.width()-inset*3,0,8,rail);
+        return preview.copy(title)==before.copy(title) &&
+               qGray(preview.pixel(x,upper))+20<qGray(before.pixel(x,upper)) &&
+               preview.pixel(x,lower)==before.pixel(x,lower);
+    };
+    const auto before=frame();
+    CHECK(before.save(dir+"/fade-before.png"));
     sendMouse(a,corner,QEvent::MouseButtonPress);sendMouse(a,end,QEvent::MouseMove);
     CHECK(a->audioDrag && a->audioDrag->draft.fades[0].duration==FadeRate && lane.sample==first);
+    const auto preview=frame();
+    CHECK(preview.save(dir+"/fade-during.png"));
+    CHECK(shaded(before,preview,inset));
     key(w,Qt::Key_Escape);sendMouse(a,end,QEvent::MouseButtonRelease);
     CHECK(!a->audioDrag && lane.sample==first);
+    CHECK(frame()==before);
     drag(a,corner,end);
     CHECK(lane.sample.region->fades[0].duration==FadeRate);
     auto bend=a->fadeHandle(0,0,0,true);
     CHECK(a->audioHit(0,bend).kind==Arrangement::AudioHit::Bend);
-    drag(a,bend,bend-QPoint(0,20));
+    const auto bent=bend-QPoint(0,20);
+    sendMouse(a,bend,QEvent::MouseButtonPress);sendMouse(a,bent,QEvent::MouseMove);
+    const auto curved=frame();
+    CHECK(curved.save(dir+"/fade-bend.png"));
+    CHECK(shaded(before,curved,inset));
+    const QPoint between(inset*5/2,pixels.height()/3);
+    CHECK(qGray(curved.pixel(between))>qGray(preview.pixel(between))+20);
+    sendMouse(a,bent,QEvent::MouseButtonRelease);
     CHECK(lane.sample.region->fades[0].tension==40);
     w.undo();CHECK(lane.sample.region->fades[0].tension==0 && lane.sample.region->fades[0].duration==FadeRate);
     w.undo(true);CHECK(lane.sample.region->fades[0].tension==40);
     auto handle=a->fadeHandle(0,1,1,false);
-    drag(a,handle,handle-QPoint(at(3).x()-at(1).x(),0));
+    const auto outEnd=handle-QPoint(at(3).x()-at(1).x(),0);
+    sendMouse(a,handle,QEvent::MouseButtonPress);sendMouse(a,outEnd,QEvent::MouseMove);
+    const int rightInset=pixels.width()-1-inset;
+    CHECK(shaded(before,frame(),rightInset));
+    sendMouse(a,outEnd,QEvent::MouseButtonRelease);
     CHECK(lane.audioAt(1).region->fades[1].duration==FadeRate);
+    const auto after=frame();
+    CHECK(after.save(dir+"/fade-after.png"));
+    CHECK(shaded(before,after,rightInset));
     const auto fixed=std::make_unique<Song>(w.song);
     automatic->trigger();
     CHECK(automatic->isChecked() && w.song.autoCrossfade);
@@ -103,10 +138,12 @@ static int fadeWorkflow(Window& w,const QString& dir,const QString& library){
     w.undo();CHECK(!automatic->isChecked() && w.song==*fixed);
     w.undo(true);CHECK(w.song.autoCrossfade && automatic->isChecked());
     const auto cross=std::make_unique<Song>(w.song);
-    const auto oldWave=a->grab(a->audioRect(0)).toImage();
+    const int middle=qRound((a->audioRect(0).right()+a->audioRect(0,1).left())*scale/2)-pixels.left();
+    // Two crossing curves shade the same area just once.
+    CHECK(frame().pixel(middle,upper)==after.pixel(rightInset,upper));
     key(*a,Qt::Key_F,Qt::ShiftModifier);
     CHECK(!fades->isChecked() && !a->showFades && w.song==*cross);
-    CHECK(a->grab(a->audioRect(0)).toImage()!=oldWave);
+    CHECK(frame().pixel(middle,upper)==before.pixel(middle,upper));
     CHECK(a->audioHit(0,bend).kind==Arrangement::AudioHit::Body);
     fades->trigger();CHECK(a->showFades);
     auto curve=a->fadeHandle(0,1,0,true);

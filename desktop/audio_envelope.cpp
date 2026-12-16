@@ -266,7 +266,10 @@ void Arrangement::drawAudio(QPainter& p,int t){
         }
     }
     if(!showFades){p.restore();return;}
-    p.setRenderHint(QPainter::Antialiasing);
+    // Fill each attenuated run up to the body edge, never through the
+    // title rail. One winding fill keeps overlaps from stacking opacity.
+    QPainterPath shade,line;
+    shade.setFillRule(Qt::WindingFill);
     for(int idx:map.order){
         if(g.missing(idx))continue;
         const auto& c=map.clips[idx];
@@ -274,25 +277,41 @@ void Arrangement::drawAudio(QPainter& p,int t){
         const auto visible=r.intersected(limits);
         if(visible.isEmpty())continue;
         if(c.edge[0].frames || c.edge[1].frames || (w.song.autoCrossfade && map.count>1)){
-            QPainterPath line;
+            const int top=r.top()+header;
             bool drawing=false;
             QPoint prior;
             for(int x=visible.left();x<=visible.right();++x){
                 const int f=x==r.left()?c.span.first:x==r.right()?c.span.end-1:std::clamp(g.frame(x),c.span.first,c.span.end-1);
                 const auto amount=map.gain(idx,f);
                 const QPoint point(x,g.y(r,amount));
-                if(drawing)line.lineTo(point);
-                else if(amount<1.f){
-                    if(x>visible.left()){line.moveTo(prior);line.lineTo(point);}
-                    else line.moveTo(point);
+                if(!drawing && amount<1.f){
+                    const QPoint start=x>visible.left()?prior:point;
+                    line.moveTo(start);
+                    shade.moveTo(start.x(),top);
+                    shade.lineTo(start);
+                }
+                if(drawing || amount<1.f){
+                    line.lineTo(point);
+                    shade.lineTo(point);
+                    if(amount>=1.f || x==visible.right()){
+                        // The last sample is at the left of the last pixel.
+                        const int end=x+(amount<1.f?1:0);
+                        shade.lineTo(end,point.y());
+                        shade.lineTo(end,top);
+                        shade.closeSubpath();
+                    }
                 }
                 drawing=amount<1.f;prior=point;
             }
-            p.setBrush(Qt::NoBrush);
-            p.setPen(QPen(dark,3.3,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));p.drawPath(line);
-            p.setPen(QPen(light,1.4,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));p.drawPath(line);
         }
     }
+    // Match the pixel-aligned body at fractional DPI. Only smooth the
+    // overlaid curve; smoothing the fill can tint the last title row.
+    p.fillPath(shade,QColor(0,0,0,90));
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setBrush(Qt::NoBrush);
+    p.setPen(QPen(dark,3.3,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));p.drawPath(line);
+    p.setPen(QPen(light,1.4,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));p.drawPath(line);
     for(int idx:map.order){
         if(g.missing(idx) || !g.box(map.clips[idx].span).intersects(limits))continue;
         for(int side:{0,1})for(bool bend:{false,true}){
