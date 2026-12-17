@@ -75,7 +75,33 @@ int controlSmoke(const QString& dir){
     CHECK(!w.sound.looping() && mixer());
     CHECK(create(widget("balance16"),{},false,true));
     CHECK(w.song==*blank && !w.history.canUndo());
-    CHECK(create(widget("balance16")) && w.mode==View::Arrange);
+    // On an empty Master, the top button offers valid lane targets,
+    // without arming a random plug-in or manufacturing a track.
+    bool toolbarMenu=false;
+    QTimer::singleShot(0,&w,[&]{
+        auto* menu=qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        if(!menu)return;
+        auto* channel=menu->findChild<QMenu*>("toolbarAutomationChannel");
+        toolbarMenu=menu->objectName()=="toolbarAutomationMenu" && channel &&
+            channel->findChild<QAction*>("toolbarAutomationPan") && menu->findChild<QAction*>("toolbarAutomationTempo");
+        toolbarMenu=toolbarMenu && w.transport->parentWidget()->grab().save(dir+"/Toolbar-Automation.png");
+        menu->close();
+    });
+    tap(w.toolbarAutomation,w.toolbarAutomation->rect().center());pump();
+    CHECK(toolbarMenu && w.song==*blank && !w.history.canUndo());
+    bool toolbarPan=false;
+    QTimer::singleShot(0,&w,[&]{
+        auto* menu=qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        if(!menu)return;
+        auto* pan=menu->findChild<QAction*>("toolbarAutomationPan");
+        toolbarPan=pan && pan->isEnabled();
+        menu->close();
+        if(toolbarPan)pan->trigger();
+    });
+    const auto topPos=w.toolbarAutomation->rect().center();
+    QContextMenuEvent topContext(QContextMenuEvent::Mouse,topPos,w.toolbarAutomation->mapToGlobal(topPos));
+    QApplication::sendEvent(w.toolbarAutomation,&topContext);pump();
+    CHECK(toolbarPan && w.mode==View::Arrange);
     const auto master=controlTarget(stripKey(Master,Native::Pan));
     const auto* curve=w.song.find(master);
     CHECK(curve && curve->first==0 && curve->end==2*PPQ && curve->lane==-1);
@@ -175,9 +201,15 @@ int controlSmoke(const QString& dir){
             editor->activateWindow();pump();tap(arm,arm->rect().center());pump();
             return arm->isChecked();
         };
-        CHECK(listen());key(*editor,Qt::Key_Escape);
+        const auto top=[&]{
+            focus();
+            tap(w.toolbarAutomation,w.toolbarAutomation->rect().center());pump();
+            return arm->isChecked() && !QApplication::activePopupWidget();
+        };
+        CHECK(w.mixer->selectedInsert()==second);
+        CHECK(top());key(*editor,Qt::Key_Escape);
         CHECK(!arm->isChecked() && editor->isVisible() && w.song==*fixture);
-        CHECK(listen());
+        CHECK(top() && w.song==*fixture && !w.history.canUndo());
         key(*neighbor,Qt::Key_Up);pump();
         CHECK(arm->isChecked() && w.song.automation.empty() && w.song!=*fixture);
         w.undo();CHECK(w.song==*fixture && arm->isChecked());
@@ -248,7 +280,7 @@ int controlSmoke(const QString& dir){
         CHECK(mixer());w.mixer->inspect(0);pump();
         list=dynamic_cast<InsertList*>(widget("insertList"));CHECK(list);
         w.sound.loop(false);w.loop->setChecked(false);
-        std::puts("Armed Delay #2: other window ignored, Mix 27->45, one Undo, reordered and reopened WAV matches.");
+        std::puts("Toolbar armed Delay #2: other window ignored, Mix 27->45, one Undo, reordered and reopened WAV matches.");
     }
     CHECK(create(list,list->bounds(second,InsertList::Mix).center(),true));
     CHECK(w.song.find(mix) && w.song.find(mix)->first==PPQ && w.song.find(mix)->end==3*PPQ);

@@ -14,6 +14,7 @@ struct Panel {
     virtual ~Panel()=default;
     virtual void sync(const AyBinding&)=0;
     virtual void present()=0;
+    virtual void armAutomation()=0;
 };
 using Code=std::shared_ptr<const Program>;
 std::shared_ptr<Panel> createPanel(Host&,int,Code,const AyBinding&);
@@ -34,7 +35,7 @@ struct Host final:QObject {
     void attachEffect(const Entry&,int bus,int anchor,bool replace,int position=-1);
     bool effectReady(const std::string& pin) const;
     devices::ExternalEffectFactory effects(const Song&,bool strict=false) const;
-    void open(int target);
+    void open(int target,bool armAutomation=false);
     void savePreset(int target);
     void loadPreset(int target,QString file={},bool factory=false);
     void forget(int target);

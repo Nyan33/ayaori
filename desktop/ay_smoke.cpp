@@ -207,7 +207,8 @@ int aySmoke(const QStringList& args)try{
         const auto level=controlTarget(key(7001));
         const auto switchGate=controlTarget(key(7002),true);
         const auto pristine=std::make_unique<Song>(w.song);
-        button(arm);pump();verify(arm->isChecked());
+        w.activateWindow();w.setFocus();pump();
+        button(w.toolbarAutomation);pump();verify(arm->isChecked());
         value->editingFinished();pump();
         verify(arm->isChecked() && *pristine==w.song);
         verify(generic->grab().save(out.filePath("capture.png")));
@@ -516,7 +517,13 @@ int aySmoke(const QStringList& args)try{
                 if(candidate->property("ayTrack").toInt()==1 && candidate->isVisible())tools=candidate;
             verify(tools && !tools->isWindow() && tools->window()==w.window());
             auto* arm=tools->findChild<QAbstractButton*>("captureArm");
-            button(arm);pump();verify(arm->isChecked());
+            QAbstractButton* otherArm=nullptr;
+            for(auto* candidate:w.findChildren<QDialog*>("ayAutomation"))
+                if(candidate->property("ayTrack").toInt()==0)
+                    otherArm=candidate->findChild<QAbstractButton*>("captureArm");
+            verify(otherArm && otherArm!=arm && !otherArm->isChecked());
+            w.select(1,0);w.activateWindow();w.setFocus();pump();
+            button(w.toolbarAutomation);pump();verify(arm->isChecked() && !otherArm->isChecked());
             verify(tools->grab().save(out.filePath("capture-companion.png")));
             const auto prior=std::make_unique<Song>(w.song);
             key(*firstKnob,Qt::Key_Up);ready(w);

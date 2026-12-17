@@ -336,15 +336,16 @@ void glyph(QPainter& p,G g,QRectF r,QColor c,bool latched) {
         magnet.arcTo(7,7,6,6,0,-180);magnet.lineTo(7,3);magnet.closeSubpath();
         p.drawPath(magnet);stroke(3,7,7,7);stroke(13,7,17,7);break;}
     case G::Capture: {
-        // A rotary pointer and a separate target: hollow at rest, solid when armed.
-        pen(1.9);
-        p.drawEllipse(QPointF(8,12),5.95,5.95);
-        pen(2.15);
-        if(latched)stroke(8,12,10.8,9.2);
-        else stroke(8,12,5.45,9.1);
-        const QPolygonF target{{15.6,1.0},{19.0,4.4},{15.6,7.8},{12.2,4.4}};
-        if(latched)fill();else pen(1.45);
-        p.drawPolygon(target);
+        // A plain rotary knob: smooth vector contours at every device
+        // scale. Match the knob key in the editor without a wordmark.
+        pen(1.65);
+        p.drawEllipse(QPointF(10,10),6.5,6.5);
+        pen(1.75);
+        stroke(10,10,latched?12.75:7.25,7.1);
+        pen(1.1);
+        stroke(10,1.25,10,2.0);
+        stroke(2.4,15.2,1.7,15.7);
+        stroke(17.6,15.2,18.3,15.7);
         break;
     }
 

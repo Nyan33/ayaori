@@ -76,6 +76,7 @@ public:
     }
     bool armed() const noexcept{return active==this && arm->isChecked() && isVisible();}
     void cancel(){arm->setChecked(false);}
+    void armNext(){if(isVisible() && arm->isEnabled())arm->setChecked(true);}
     uint64_t generation() const noexcept{return epoch;}
     void fallback(){
         if(!armed())return;

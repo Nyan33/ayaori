@@ -273,6 +273,7 @@ bool EffectEditor::captureDraft(const devices::Parameters& proposal){
     w.captureParameter(key,*info);
     return true;
 }
+void EffectEditor::armAutomation(){if(live() && capture)capture->armNext();}
 void EffectEditor::refresh(){
     if(!live())return;
     const auto name=devices::describeFx(kind)->name;
@@ -305,7 +306,7 @@ void EffectEditor::retire(){
     deleteLater();
 }
 
-void Window::editEffect(int target,int id){
+void Window::editEffect(int target,int id,bool armAutomation){
     if(!channelVisible(song,target))return;
     const auto* slot=song.rack.bus[target].find(id);
     if(!slot)return;
@@ -324,6 +325,7 @@ void Window::editEffect(int target,int id){
     else editor->show();
     editor->raise();
     editor->activateWindow();
+    if(armAutomation)editor->armAutomation();
 }
 void Window::syncEffects(bool close){
     // Retiring a window removes its entry synchronously. Keep this snapshot

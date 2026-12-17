@@ -51,7 +51,7 @@ int railGeometry(Window& w){
         if(button && w.prefs.touch)CHECK(rect.width()>=44 && rect.height()>=44);
         occupied.push_back(rect);
     }
-    CHECK(occupied.size()==14); // menu, six transport keys, BPM, position, DSP, four editor keys
+    CHECK(occupied.size()==15); // menu, six transport keys, BPM, position, DSP, five editor keys
     return 0;
 }
 }

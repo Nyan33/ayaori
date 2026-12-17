@@ -393,6 +393,7 @@ struct Mixer:Pane {
     void reset();
     bool cancelGesture();
     int selectedBus() const;
+    int selectedInsert() const;
     void inspect(int bus,int insert=0);
     void openSource(int track);
     float peak(int bus,int channel) const;
@@ -450,7 +451,7 @@ struct Window final:QWidget {
     KinuEditor* instrumentEditor=nullptr;
     // Owned by the window. An insert ID is stable only inside its bus.
     QList<EffectEditor*> effectEditors;
-    void editEffect(int target,int id);
+    void editEffect(int target,int id,bool armAutomation=false);
     void syncEffects(bool close=false);
     bool cancelEffectGesture();
     void feedEffects(const devices::Meters&);
@@ -472,7 +473,7 @@ struct Window final:QWidget {
     // path from a project; undo may restore an already-approved instrument.
     QHash<QString,QString> trustedVst;
     void chooseVst(int target=-1);
-    void editVst(int target=-1);
+    void editVst(int target=-1,bool armAutomation=false);
     void chooseVstFx(int target=-1);
     void attachVstFx(int target,const QString& path,QString classId={},bool replace=false);
     void refreshVstFx();
@@ -487,7 +488,7 @@ struct Window final:QWidget {
     void syncKinu(bool close=false);
     void install(const Entry&,int target,int anchor=0,bool replace=false,bool relink=false,int audioTick=-1);
     void picker(bool effects,int target,int anchor=0,bool replace=false,bool vstOnly=false);
-    Button *browseButton,*touchMenu;
+    Button *browseButton,*touchMenu,*toolbarAutomation;
     bool browserOpen[4]={true,false,false,false};
     QAction* splitPiano=nullptr;
     QTimer pulse;
@@ -530,6 +531,7 @@ struct Window final:QWidget {
     void automation(Target);
     int placeAutomation(Target,int lane=-1,int first=-1,int end=-1,const ControlInfo* supplied=nullptr);
     int captureParameter(ControlKey,const ControlInfo&);
+    void toolbarAutomationAction(bool choose);
     void showAutomationMenu(QPoint global,Target target,std::function<void()> exact={});
     void controlMenu(QWidget*,ControlKey);
     void editAutomation(int clipId,int point=0);

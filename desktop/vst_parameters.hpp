@@ -226,6 +226,7 @@ public:
         connect(buttons,&QDialogButtonBox::rejected,this,&QDialog::reject);
         resize(390,std::min(w.height()-34,470));search->setFocus();
     }
+    void armAfterShow(){QTimer::singleShot(0,this,[this]{capture->armNext();});}
     ~Parameters() override{
         capture->onArm={};
         cancelWorker();

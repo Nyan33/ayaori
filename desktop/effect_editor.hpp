@@ -35,6 +35,7 @@ public:
     // Return a deferred action so the rack can first roll back its live
     // mix preview. Capturing a gesture must not commit a second Undo item.
     std::function<void()> captureSlot(bool bypass,int amount);
+    void armAutomation();
     void refresh();
     void retire();
 };

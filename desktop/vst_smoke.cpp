@@ -263,8 +263,11 @@ bool clickDexed(DexedClick button,DexedProbe& probe,QDialog& dialog){
 void captureVst(Window& w,const QDir& out,bool fx,const QString& name,double amount,bool stepped,bool checkFallback=false){
     const auto pristine=std::make_unique<Song>(w.song);
     bool done=false,valid=false;
+    bool toolbar=true;
+    QElapsedTimer awaitingArm;
 #ifdef _WIN32
     const bool native=!fx && qEnvironmentVariableIntValue("AYAORI_QA_NATIVE_DEXED")==1;
+    toolbar=!native;
     bool armed=false,clicked=false,fallbackClicked=false;
     QElapsedTimer held;
     DexedProbe probe;
@@ -326,8 +329,13 @@ void captureVst(Window& w,const QDir& out,bool fx,const QString& name,double amo
         }
 #endif
         if(!dialog || dialog->objectName()!="vstParameters")return;
-        driver.stop();done=true;
         auto* arm=dialog->findChild<QAbstractButton*>("captureArm");
+        if(toolbar && arm && arm->isEnabled() && !arm->isChecked()){
+            if(!awaitingArm.isValid())awaitingArm.start();
+            if(awaitingArm.elapsed()<1500)return;
+            driver.stop();done=true;dialog->reject();return;
+        }
+        driver.stop();done=true;
         auto* list=dialog->findChild<QListWidget*>();
         auto* value=dialog->findChild<QDoubleSpinBox*>();
         auto* search=dialog->findChild<QLineEdit*>();
@@ -339,7 +347,8 @@ void captureVst(Window& w,const QDir& out,bool fx,const QString& name,double amo
         const auto items=list->findItems(name,Qt::MatchExactly);
         if(items.size()!=1){dialog->reject();return;}
         list->setCurrentItem(items.front());
-        arm->click();QApplication::processEvents();
+        if(!toolbar)arm->click();
+        QApplication::processEvents();
         if(!arm->isChecked()){dialog->reject();return;}
         key(*dialog,Qt::Key_Escape);
         if(arm->isChecked() || !dialog->isVisible()){dialog->reject();return;}
@@ -365,7 +374,12 @@ void captureVst(Window& w,const QDir& out,bool fx,const QString& name,double amo
         if(!valid)dialog->reject();
     });
     driver.start(25);
-    if(fx){
+    if(toolbar){
+        if(fx){w.changeView(View::Mixer);w.mixer->inspect(2);}
+        else {w.changeView(View::Arrange);w.select(2,0);}
+        w.activateWindow();w.setFocus();QApplication::processEvents();
+        tap(w.toolbarAutomation,w.toolbarAutomation->rect().center());
+    }else if(fx){
         w.changeView(View::Mixer);w.mixer->inspect(2);QApplication::processEvents();
         auto* options=w.mixer->findChild<QAbstractButton*>("vstMixer");
         if(!options || !options->isVisible())throw std::runtime_error("No VST3 insert options");

@@ -6,9 +6,12 @@ clip in Arrangement to enter exact values. Pan runs from −100% to +100%;
 zero is centre. Right-click inside the line to add a point. Switches hold
 their value until the next point. See [editing clips](PLAYLIST.md#automate-a-parameter).
 
-**To find a parameter by touch**, open the relevant effect or instrument
-window and turn on the small knob button in its Automation bar. Move one
-control or flip a switch. When the gesture finishes, Studio creates one
+**To find a parameter by touch**, click the knob at the right of Studio’s
+top toolbar. Studio opens and arms the selected instrument or the selected
+effect slot in Mixer. Right-click the knob to choose a different target
+on that channel or pick a built-in parameter directly. The small knob in
+each plug-in’s Automation strip also works. Move one control or flip a
+switch. When the gesture finishes, Studio creates one
 flat clip at the new value and disarms. The preset itself stays unchanged
 before the clip starts. Press Esc to cancel, or use **…** to choose an
 exposed parameter without moving it. Some buttons, such as a preset

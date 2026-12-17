@@ -4,6 +4,10 @@
 #include <QMouseEvent>
 #include "../project_assets.hpp"
 #include "control_lane.hpp"
+#include "channels.hpp"
+#include "ay_host.hpp"
+#include "vst_editor.hpp"
+#include "src/devices/native_fields.hpp"
 #include <QDoubleSpinBox>
 #include <QLineEdit>
 #include "window.hpp"
@@ -191,6 +195,61 @@ void Window::showAutomationMenu(QPoint global,Target target,std::function<void()
     // Opening the spin editor while a menu still owns the keyboard
     // sends it editingFinished immediately on close.
     if(type)exact();
+}
+void Window::toolbarAutomationAction(bool choose){
+    using namespace ayaori::devices;
+    const bool mixing=mode==View::Mixer;
+    const int bus=mixing?mixer->selectedBus():track;
+    const bool present=channelVisible(song,bus);
+    const int selected=mixing && present?mixer->selectedInsert():0;
+    const auto* strip=present && bus<Master?&song.tracks[bus]:nullptr;
+
+    // Arm the editor of the exact selected instance, not the last opened
+    // window. Its CaptureBar still owns cancellation and the first gesture.
+    if(!choose && present){
+        if(selected && song.rack.bus[bus].find(selected)){editEffect(bus,selected,true);return;}
+        if(strip && mixing && strip->externalFx.source.binding){editVstEffect(*this,bus,true);return;}
+        if(strip && strip->ay.binding){ay->open(bus,true);return;}
+        if(strip && strip->external.binding){editVst(bus,true);return;}
+    }
+    QMenu menu(this);
+    menu.setObjectName("toolbarAutomationMenu");
+    const auto add=[&](QMenu& where,Target target,QString label,QString name={}){
+        auto* action=where.addAction(label.replace("&","&&"),this,[this,target]{placeAutomation(target);});
+        action->setObjectName(name);
+    };
+    const auto native=[&](QMenu& where,ControlKey key,QString name={}){
+        if(auto info=song.control(key))
+            add(where,controlTarget(key,info->steps>0),QString::fromStdString(info->name),name);
+    };
+    add(menu,Tempo,"Tempo","toolbarAutomationTempo");
+    if(present){
+        auto* channel=menu.addMenu(channelName(song,bus).replace("&","&&"));
+        channel->setObjectName("toolbarAutomationChannel");
+        native(*channel,stripKey(bus,Native::Gain),"toolbarAutomationGain");
+        native(*channel,stripKey(bus,Native::Pan),"toolbarAutomationPan");
+        native(*channel,stripKey(bus,Native::Mute),"toolbarAutomationMute");
+        native(*channel,ControlKey::make(bus,DeviceKind::SoundFont,uint32_t(Native::Level)));
+        if(strip && song.rack.instruments[bus].kinu)
+            for(auto p:KinuParams)add(*channel,{p,bus+1},QString::fromWCharArray(describe({p,bus+1})->name));
+        if(channel->isEmpty())channel->menuAction()->setEnabled(false);
+        if(strip && strip->ay.binding)
+            menu.addAction("Capture instrument control…",this,[this,bus]{ay->open(bus,true);});
+        if(strip && strip->external.binding)
+            menu.addAction("Capture VST3 instrument control…",this,[this,bus]{editVst(bus,true);});
+        if(strip && strip->externalFx.source.binding)
+            menu.addAction("Capture VST3 effect control…",this,[this,bus]{editVstEffect(*this,bus,true);});
+        const auto& chain=song.rack.bus[bus];
+        for(int i=0;i<chain.count;++i){
+            const auto& slot=chain.entries[i];
+            const auto* effect=describeFx(slot.type());
+            if(!effect)continue;
+            const auto title=QString::fromUtf8(effect->name.data(),qsizetype(effect->name.size())).replace("&","&&");
+            const auto text=QString("Slot %1 · %2 — capture control…").arg(chain.row(i)+1).arg(title);
+            menu.addAction(text,this,[this,bus,id=slot.id]{editEffect(bus,id,true);});
+        }
+    }
+    menu.exec(toolbarAutomation->mapToGlobal(QPoint(0,toolbarAutomation->height())));
 }
 int Window::captureParameter(ControlKey key,const ControlInfo& info){
     return placeAutomation(controlTarget(key,info.steps>0),-1,-1,-1,&info);

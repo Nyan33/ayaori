@@ -212,22 +212,27 @@ void applyControl(Window& w,int t,bool fx,quint32 id,double value){
         return invoke(*snapshot,t,bundle,worker,fx?Job::ParamFx:Job::Param,id,value);
     }));
 }
-void editControls(Window& w,int t,bool fx){
+void editControls(Window& w,int t,bool fx,bool armAutomation){
     if(t<0 || t>=devices::Master || !binding(w,t,fx) || module(w,t,fx).isEmpty()){
         w.error("Attach or relink the VST3 plug-in on this track first.");return;
     }
     const auto snapshot=std::make_shared<const Song>(w.song);
     const auto request=w.libraryTicket[t];
     const auto bundle=module(w,t,fx),worker=vstWorkerPath();
+    const auto view=w.mode;
+    const auto stillSelected=[&w,t,view]{
+        return w.mode==view && (view==View::Mixer?w.mixer->selectedBus():w.track)==t;
+    };
     auto* job=new QFutureWatcher<Reply>(&w);
-    QObject::connect(job,&QFutureWatcher<Reply>::finished,&w,[&w,job,snapshot,bundle,worker,t,request,fx]{
+    QObject::connect(job,&QFutureWatcher<Reply>::finished,&w,[&w,job,snapshot,bundle,worker,t,request,fx,armAutomation,stillSelected]{
         auto reply=job->result();job->deleteLater();
         auto stale=[&]{
             return request!=w.libraryTicket[t] || *snapshot!=w.song || module(w,t,fx)!=bundle;
         };
-        if(stale())return;
+        if(stale() || (armAutomation && !stillSelected()))return;
         if(!reply.error.isEmpty()){w.error(reply.error);return;}
         vst::Parameters dialog(w,*snapshot,t,fx,bundle,worker,reply.controls);
+        if(armAutomation)dialog.armAfterShow();
         if(dialog.exec()!=QDialog::Accepted || stale())return;
         const auto& choice=dialog.result;
         if(choice.mode==vst::Choice::Write){
@@ -245,8 +250,8 @@ void editControls(Window& w,int t,bool fx){
 }
 }
 void Window::setVstParameter(int t,quint32 id,double value){applyControl(*this,t,false,id,value);}
-void Window::editVst(int target){editControls(*this,target<0?track:target,false);}
-void editVstEffect(Window& w,int t){editControls(w,t,true);}
+void Window::editVst(int target,bool armAutomation){editControls(*this,target<0?track:target,false,armAutomation);}
+void editVstEffect(Window& w,int t,bool armAutomation){editControls(w,t,true,armAutomation);}
 void Window::refreshVst() {
     for(int t=0;t<devices::Master;++t){
         auto& slot=vstSlots[t];

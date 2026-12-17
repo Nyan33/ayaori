@@ -381,13 +381,14 @@ bool Host::preview(int t,uint64_t id,int midi,float velocity,uint32_t parameter,
     }catch(const std::exception& e){w.status->setText(text(e));}
     endPreview(t);return false;
 }
-void Host::open(int t){
+void Host::open(int t,bool armAutomation){
     if(t<0 || t>=MaxTracks || !w.song.tracks[t].ay.binding)return;
     auto& lane=lanes[t];
-    if(!lane.code){relink(t);return;}
+    if(!lane.code){if(armAutomation)w.status->setText("Relink the instrument before capturing automation.");else relink(t);return;}
     try{
         if(!lane.panel)lane.panel=createPanel(*this,t,lane.code,*w.song.tracks[t].ay.binding);
         lane.panel->present();
+        if(armAutomation)lane.panel->armAutomation();
     }catch(const std::exception& ex){w.error(text(ex));}
 }
 bool Host::apply(int t,const sdk::State& bytes){

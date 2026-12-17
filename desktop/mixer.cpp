@@ -1018,6 +1018,7 @@ bool Mixer::cancelGesture(){
     return false;
 }
 int Mixer::selectedBus()const{return surface->focus;}
+int Mixer::selectedInsert()const{return surface->rack->selectedInsert();}
 float Mixer::peak(int bus,int channel)const{return surface->strips[bus]->meter->peak[channel];}
 void Mixer::resizeEvent(QResizeEvent*){surface->fit();}
 void Mixer::showEvent(QShowEvent*){surface->detail=false;surface->fit();w.sound.monitor.focus.store(surface->focus);surface->sync();}

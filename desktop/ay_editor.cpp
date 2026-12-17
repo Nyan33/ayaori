@@ -172,6 +172,7 @@ struct Editor final:Panel,std::enable_shared_from_this<Editor> {
         }
         generic->showNormal();generic->raise();generic->activateWindow();
     }
+    void armAutomation() override {if(capture)capture->armNext();}
     bool available() const{
         return !closing && capture && capture->armed() && (!handle || api->visible(handle));
     }

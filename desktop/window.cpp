@@ -445,6 +445,13 @@ void Window::buildTransport(QBoxLayout* box){
         b->setObjectName("view"+QString::number(i));b->setCheckable(true);
         views[i]=b;
     }
+    toolbarAutomation=button(viewsBank->keys,G::Capture,
+        "Automation · Move a plug-in control to create a clip. Right-click for parameters.",
+        [this]{toolbarAutomationAction(false);},40,true);
+    toolbarAutomation->setObjectName("toolbarAutomation");
+    toolbarAutomation->setAccessibleName("Create automation clip");
+    toolbarAutomation->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(toolbarAutomation,&QWidget::customContextMenuRequested,this,[this]{toolbarAutomationAction(true);});
 }
 void Window::applyDensity(){
     bool touch=prefs.touch;
@@ -514,7 +521,7 @@ void Window::arrangeTransport(){
     auto* display=time->parentWidget();
     const int margin=tight?4:12;
     display->layout()->setContentsMargins(margin,0,margin,0);
-    const int rightWidth=4*browseButton->width()+4+gaps[2]+gaps[3]+audioMeter->width();
+    const int rightWidth=5*browseButton->width()+4+gaps[2]+gaps[3]+audioMeter->width();
     const int fixed=5*browseButton->width()+play->width()+tempo->width()+gaps[0]+gaps[1]+4+
         2*margin+10;
     // Unusually wide fallback fonts must not displace a key at the
