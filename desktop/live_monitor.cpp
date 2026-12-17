@@ -164,15 +164,16 @@ struct LiveMonitor::Control {
         int tail=0,quiet=0;
         for(;;) {
             k::Request req;
+            const unsigned depth=std::max(job.depth,ring.minimumDepth());
             {
                 std::unique_lock lock(mutex);
                 if(!pending && held.none() && !tail)
                     wake.wait_for(lock,50ms,[&]{return pending || active.load()!=job.session;});
                 if(active.load()!=job.session)return;
-                if(ring.queued()>=job.depth)
+                if(ring.queued()>=depth)
                     wake.wait_for(lock,1ms,[&]{return active.load()!=job.session;});
                 if(active.load()!=job.session)return;
-                if(ring.queued()>=job.depth || (!pending && held.none() && !tail)) {
+                if(ring.queued()>=depth || (!pending && held.none() && !tail)) {
                     lock.unlock();
                     child.process.waitForFinished(0); // poll even when no audio is requested
                     child.check();
@@ -189,7 +190,7 @@ struct LiveMonitor::Control {
             auto packet=child.pull(req);
             // Tag the request with the audio cursor, not wall time. A child
             // waking after more than the look-ahead cannot replay a late attack.
-            if(!ring.push(job.session,job.track,packet,issued,(job.depth+1)*k::Frames))
+            if(!ring.push(job.session,job.track,packet,issued,(depth+1)*k::Frames))
                 throw std::runtime_error("Live audio queue overflow.");
             ring.expect(held.any()?job.session:0);
             // Let note-off decay without rendering forever while idle.

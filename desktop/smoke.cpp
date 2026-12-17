@@ -442,7 +442,7 @@ int smoke(const QString& dir) {
     };
     configure(false);CHECK(settingsShot&&w.prefs==Preferences{}&&!QFile::exists(prefsPath));
     configure(true);CHECK(w.sound.requestedBuffer()==512 && !w.prefs.audition && !w.roll->ghost);
-    CHECK(w.roll->step==2 && w.roll->velocity==84 && w.song==changed);
+    CHECK(w.roll->snapTicks()==2*Step && w.roll->velocity==84 && w.song==changed);
     CHECK(w.prefs.touch && !w.roll->isVisible() && w.arrange->isVisible());
     w.resize(1136,710);w.seek(7*PPQ);QApplication::processEvents();
     auto focus=visibleFile("Night shuttle.ayaori");
@@ -505,7 +505,7 @@ int smoke(const QString& dir) {
         auto reopenedWindow=std::make_unique<Window>(true,prefsPath,library);
         auto& restarted=*reopenedWindow;
         CHECK(restarted.browser->stars.contains(library));
-        CHECK(restarted.prefs==w.prefs && restarted.roll->step==2 && !restarted.roll->ghost);
+        CHECK(restarted.prefs==w.prefs && restarted.roll->snapTicks()==2*Step && !restarted.roll->ghost);
         CHECK(restarted.sound.requestedBuffer()==512 && restarted.song.bpm==143);
         CHECK(restarted.prefs.touch && restarted.rollBox->isHidden());
         restarted.applyPreferences(Preferences{});
@@ -535,8 +535,10 @@ int slidesSmoke(const QString& dir){
     notes={{song.nextId++,0,4*PPQ,60,106},{song.nextId++,0,4*PPQ,55,80}};
     w.load(song);w.resize(1440,900);w.show();w.activateWindow();QApplication::processEvents();
     key(w,Qt::Key_F7);
-    w.select(0,0);CHECK(!w.slide->isVisible());
-    w.select(2,0);CHECK(w.slide->isVisible());
+    w.select(0,0);CHECK(w.slide->isVisible() && !w.slide->isEnabled());
+    w.select(2,0);CHECK(w.slide->isVisible() && w.slide->isEnabled());
+    tap(w.slide,w.slide->rect().center());CHECK(w.roll->tool==Roll::Glide && w.slide->isChecked());
+    tap(w.slide,w.slide->rect().center());CHECK(w.roll->tool==Roll::Draw && !w.slide->isChecked());
     tap(w.roll,w.roll->noteRect(notes[0]).center());
     key(*w.roll,Qt::Key_S);CHECK(w.roll->tool==Roll::Glide);
     auto point=[&](int step,int pitch){return w.roll->noteRect({0,step*Step,Step,pitch,0}).center();};

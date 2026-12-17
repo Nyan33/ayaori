@@ -33,7 +33,7 @@ Preferences readPreferences(const QString& path){
         return n>=lo&&n<=hi?n:fallback;
     };
     p.velocity=bounded("velocity",1,127,defaults.velocity);
-    p.snap=bounded("snap",0,3,defaults.snap);
+    p.snap=bounded("snap",0,int(timeGrids.size())-1,defaults.snap);
     p.noteLabels=NoteLabels(bounded("noteLabels",0,int(NoteLabels::Flats),int(defaults.noteLabels)));
     p.initialBpm=bounded("newBpm",60,200,defaults.initialBpm);
     p.ghosts=o.value("ghosts").toBool(defaults.ghosts);

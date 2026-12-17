@@ -32,13 +32,14 @@ namespace {
 bool matchingKeys(Arrangement* a){
     const auto plus=a->addTrack->geometry(),curve=a->addCurve->geometry(),view=a->viewKey->geometry();
     const QRect header(0,0,a->left(),a->head());
-    // A compact 148-DIP header fits three full 44-DIP touch targets,
-    // four DIP apart, with four DIP left on either side. No target may shrink.
-    const int inset=header.width()==148 && plus.width()==44?4:12;
+    const auto select=a->selectClips->geometry();
+    // Four independent targets, including the visible box-select tool.
+    const int inset=std::min(12,(header.width()-4*plus.width()-12)/2);
     return plus.size()==curve.size() && view.size()==plus.size() && plus.width()==plus.height() &&
            plus.top()==curve.top() && plus.top()==view.top() &&
            plus.left()==inset && view.right()==header.right()-inset &&
-           plus.right()+4<curve.left() && curve.right()+4<view.left() &&
+           plus.right()+4<curve.left() && curve.right()+4<select.left() && select.right()+4<view.left() &&
+           select.size()==plus.size() && a->childAt(select.center())==a->selectClips &&
            header.contains(plus) && header.contains(curve) && header.contains(view) &&
            a->childAt(view.center())==a->viewKey &&
            a->childAt(plus.center())==a->addTrack && a->childAt(curve.center())==a->addCurve &&
@@ -336,7 +337,7 @@ int playlistDropSmoke(const QString& dir){
     w.edit([&]{w.song.removeTrack(3);});a->scroll->setValue(a->scroll->maximum());
     CHECK(a->band(int(a->rows.size())).bottom()<a->height());
     CHECK(dragTo(list,catalog("Probe"),{a->xAt(PPQ),a->height()-20},devices::Master-1,Release,"drop-narrow"));
-    CHECK(trust(true) && wait([&]{return w.ay->ready(3);}) && w.song.tracks[3].ay.binding);
+    CHECK(!QApplication::activeModalWidget() && wait([&]{return w.ay->ready(3);}) && w.song.tracks[3].ay.binding);
     CHECK(w.song.trackCount()==devices::Master && w.track==3 && w.mixer->selectedBus()==3);
     CHECK(a->cell(3,0).top()>=a->head() && a->cell(3,0).bottom()<a->height());
     // At capacity even a tall screen has no legal insertion target.
@@ -426,13 +427,15 @@ int playlistSmoke(Window& w,const QString& dir){
     // An invisible full-song loop has no resize handles.
     sendMouse(a,at(0,3),QEvent::MouseButtonPress);
     sendMouse(a,at(2,3),QEvent::MouseButtonRelease);
+    CHECK(w.song.cycle==Cycle{} && !w.history.canUndo() && w.tick()==2*PPQ);
+    drag(a,at(0),at(2),Qt::ControlModifier);
     CHECK((w.song.cycle==Cycle{0,2*PPQ}));
-    drag(a,at(4),{a->xAt(4*PPQ+2*Step),29});
+    drag(a,at(4),{a->xAt(4*PPQ+2*Step),29},Qt::ControlModifier);
     CHECK((w.song.cycle==Cycle{4*PPQ,4*PPQ+2*Step}));
     drag(a,{a->xAt(4*PPQ+Step),3},{a->xAt(6*PPQ+Step),3});
     CHECK((w.song.cycle==Cycle{6*PPQ,6*PPQ+2*Step}));
     w.load(demo());pump();
-    drag(a,at(12),at(4));
+    drag(a,at(12),at(4),Qt::ControlModifier);
     CHECK((w.song.cycle==Cycle{4*PPQ,12*PPQ}) && w.tick()==4*PPQ && w.sound.looping());
     CHECK(w.loop->isChecked());
     drag(a,at(8,4),at(12,4));CHECK((w.song.cycle==Cycle{8*PPQ,16*PPQ}));

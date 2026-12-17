@@ -20,6 +20,15 @@ public:
     unsigned session() const noexcept { return allowed.load(std::memory_order_acquire); }
     unsigned clock() const noexcept { return rendered.load(std::memory_order_relaxed); }
     void expect(unsigned session) noexcept { expected.store(session,std::memory_order_release); }
+    // QAudioSink can negotiate a larger device period than requested. The
+    // audio reader may split a single request into several DSP batches;
+    // size the IPC look-ahead for the whole request, not the inner batch.
+    void observeRequest(int frames) noexcept {
+        const unsigned packets=unsigned((std::clamp(frames,1,4096)+Frames-1)/Frames);
+        if(packets>period.load(std::memory_order_relaxed))period.store(packets,std::memory_order_relaxed);
+    }
+    void resetPeriod() noexcept {period.store(0,std::memory_order_relaxed);}
+    unsigned minimumDepth() const noexcept {return period.load(std::memory_order_relaxed)+2;}
     unsigned misses() const noexcept { return shortPulls.load(std::memory_order_relaxed); }
     unsigned expired() const noexcept { return lateBlocks.load(std::memory_order_relaxed); }
     // Producer only, including when a previously issued pull arrives late.
@@ -72,7 +81,7 @@ private:
     alignas(64) std::atomic<unsigned> published{};
     alignas(64) std::atomic<unsigned> consumed{};
     int offset=0;
-    std::atomic<unsigned> rendered{},shortPulls{},lateBlocks{};
+    std::atomic<unsigned> rendered{},shortPulls{},lateBlocks{},period{};
     alignas(64) std::atomic<unsigned> allowed{},expected{};
 };
 }

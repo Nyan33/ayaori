@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "window.hpp"
+#include "ay_host.hpp"
 #include <QKeyEvent>
 #include <algorithm>
 
@@ -24,12 +25,12 @@ void Window::keyHint() {
     }
     const auto& t=song.tracks[track];
     if(t.mute || !t.gain || !song.master) {
-        status->setText("Live VST3 • Track or master is muted.");
+        status->setText("Live keys • Track or master is muted.");
         return;
     }
     const int first=roll->keys.base,last=std::min(first+12,HighestKey);
     const auto layout=last-first==12?"A W S E D F T G Y H U J K":"A W S E D F T G Y H U J";
-    status->setText(QString("Live VST3   %1–%2     •     %3     •     Z / X   Octave     •     Esc   Stop     •     Dry monitor")
+    status->setText(QString("Live keys   %1–%2     •     %3     •     Z / X   Octave     •     Esc   Stop     •     Dry monitor")
                     .arg(pitchLabel(first,prefs.noteLabels),pitchLabel(last,prefs.noteLabels),layout));
 }
 
@@ -37,8 +38,9 @@ void Window::toggleKeys() {
     if(roll->armed()){stopKeys();return;}
     const auto& binding=song.tracks[track].external.binding;
     const auto& bundle=vstSlots[track].selectedBundle;
-    if(!binding || bundle.isEmpty()){
-        status->setText("Attach or relink a local VST3 instrument first.");
+    const auto& native=song.tracks[track].ay.binding;
+    if(native ? (!ay->hasProcessor(track) || !ay->mediaReady(track)) : (!binding || bundle.isEmpty())){
+        status->setText("Attach or relink an available AyPlug or VST3 instrument first.");
         syncKeys();
         return;
     }
@@ -48,7 +50,7 @@ void Window::toggleKeys() {
         syncKeys();
         return;
     }
-    if(!sound.liveKeys.start(vstWorkerPath(),bundle,track,binding,sound.requestedBuffer())) {
+    if(!native && !sound.liveKeys.start(vstWorkerPath(),bundle,track,binding,sound.requestedBuffer())) {
         status->setText("Check that the VST3 worker and linked instrument are installed.");
         syncKeys();
         return;
@@ -56,6 +58,7 @@ void Window::toggleKeys() {
     auto& k=roll->keys;
     k.track=track;
     k.binding=binding;
+    k.nativeBinding=native;
     k.bundle=bundle;
     roll->showKeyRange();
     roll->setFocus();
@@ -65,26 +68,33 @@ void Window::toggleKeys() {
 void Window::stopKeys() {
     sound.liveKeys.stop();
     roll->releaseKeys();
+    if(roll->keys.nativeBinding)ay->endPreview(roll->keys.track);
+    roll->keys.nativeBinding.reset();
     roll->keys.track=-1;
     roll->keys.binding.reset();
     roll->keys.bundle.clear();
     roll->keys.state=LiveMonitor::State::Off;
     keyButton->setChecked(false);
     keyAction->setChecked(false);
-    status->setText("Live VST3 off");
+    status->setText("Live keys off");
 }
 
 void Window::syncKeys() {
     const auto& binding=song.tracks[track].external.binding;
     const auto& bundle=vstSlots[track].selectedBundle;
-    keyButton->setVisible(bool(binding));
-    keyAction->setEnabled(binding && !bundle.isEmpty());
+    const auto& native=song.tracks[track].ay.binding;
+    const bool ready=native && ay->hasProcessor(track) && ay->mediaReady(track);
+    keyButton->setVisible(bool(binding) || bool(native));
+    keyAction->setEnabled(ready || (binding && !bundle.isEmpty()));
     keyButton->setEnabled(keyAction->isEnabled());
     keyButton->setToolTip(keyAction->isEnabled()?
-        "Play VST3 on typing keyboard (Ctrl+K)\nA–K: notes · Z/X: octave · Esc: stop\nDry monitor only; clips and export are unchanged.":
-        "Attach or relink this VST3 instrument first.");
+        "Play the instrument on typing keyboard (Ctrl+K)\nA–K: notes · Z/X: octave · Esc: stop\nDry monitor only; clips and export are unchanged.":
+        "Attach or relink this instrument and its required bank first.");
     auto& k=roll->keys;
-    if(roll->armed()) {
+    if(roll->armed() && k.nativeBinding){
+        if(!ready || k.track!=track || k.nativeBinding!=native)stopKeys();
+        else {k.state=LiveMonitor::State::Ready;keyHint();}
+    }else if(roll->armed()) {
         const auto next=sound.liveKeys.state();
         if(k.track!=track || !binding || k.bundle!=bundle || next==LiveMonitor::State::Off) {
             stopKeys();
@@ -131,24 +141,33 @@ void Roll::paintLiveKey(QPainter& p,QRect key,int pitch,bool black) {
 
 // A held typing key and a pointer/preview may claim the same pitch. Releasing
 // one must neither retrigger nor silence the other.
+static bool playKey(Roll& roll,int pitch,int velocity){
+    if(roll.keys.nativeBinding){
+        // The entire low 32-bit range belongs to companion editor cookies.
+        const uint64_t owner=(uint64_t(1)<<32)+unsigned(pitch);
+        return roll.w.ay->preview(roll.keys.track,owner,pitch,float(velocity)/127.f);
+    }
+    return roll.w.sound.liveKeys.note(pitch,velocity);
+}
+
 void Roll::keySource(int& source,int pitch,KeyOwner owner,int value) {
     if(source==pitch || pitch<0 || pitch>=128)return;
     if(source) {
         auto& mask=keys.owners[source];
         mask&=~owner;
-        if(!mask)w.sound.liveKeys.note(source,0);
+        if(!mask)playKey(*this,source,0);
     }
     source=pitch;
     if(pitch) {
         auto& mask=keys.owners[pitch];
-        if(!mask)w.sound.liveKeys.note(pitch,std::clamp(value,1,127));
+        if(!mask && !playKey(*this,pitch,std::clamp(value,1,127))){source=0;update();return;}
         mask|=owner;
     }
     update();
 }
 
 void Roll::releaseKeys() {
-    for(int i=0;i<128;++i)if(keys.owners[i])w.sound.liveKeys.note(i,0);
+    for(int i=0;i<128;++i)if(keys.owners[i])playKey(*this,i,0);
     keys.owners.fill(0);
     keys.typed.fill(0);
     keys.pointer=keys.preview=0;

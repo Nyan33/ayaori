@@ -61,6 +61,20 @@ int main(int argc,char** argv) {
     refuse("\"delay\",30","\"not-a-plugin\",30");
     refuse("\"delay\",30","\"../external.dll\",30");
     reject([&]{decode(data.substr(0,data.size()-9));});
-    CHECK(h.song==final);
+    CHECK(h.song==final && data.find("slotMask")==data.npos);
+    auto& master=h.song.rack.bus[Master];
+    master={};
+    const int id=master.insertAtRow(9,Fx::Limiter);
+    CHECK(id && master.count==1 && master.row(0)==9 && h.commit(final));
+    const auto spaced=encode(h.song);
+    const auto offset=spaced.find("\"slotMask\":512");
+    CHECK(offset!=spaced.npos && decode(spaced,&version)==h.song && version==18);
+    auto wrongSchema=spaced;wrongSchema.replace(wrongSchema.find("18"),2,"17");
+    reject([&]{decode(wrongSchema);});
+    for(const auto* bad:{"0","-1","1","513","65536"}){
+        auto invalid=spaced;invalid.replace(offset+11,3,bad);
+        reject([&]{decode(invalid);});
+    }
+    CHECK(h.undo() && h.song==final && h.redo() && encode(h.song)==spaced);
     std::cout << "Ten delays, seven rejected edits and truncation, whole drag undo, remove undo and ID roundtrip\n";
 }

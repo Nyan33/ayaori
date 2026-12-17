@@ -30,6 +30,9 @@ No update check or download happens just by opening setup.
   the folder for discovery. This does not authorize an executable. A failed
   transfer can be retried or skipped. **Cancel installation** keeps the
   dialog open until the transaction has ended.
+- **×**, **Alt+F4** or **Esc** during first-run setup exits Studio without
+  opening the workspace. An unfinished setup resumes on the next launch.
+  During installation, use **Cancel installation** and wait for it to stop.
 - **Skip setup** opens the current Studio workspace and preserves your
   place. Resume via **Options → Studio setup**. Completing setup applies
   the previewed theme. The final **Open Studio** button is available

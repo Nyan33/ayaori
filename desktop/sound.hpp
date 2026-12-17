@@ -6,6 +6,7 @@
 #include "metronome.hpp"
 #include "audio_load.hpp"
 #include "live_monitor.hpp"
+#include "ay_preview.hpp"
 #include "src/devices/meter_queue.hpp"
 #include <QIODevice>
 #include <QAudioSink>
@@ -48,7 +49,8 @@ class Sound final : public QIODevice {
         ayaori::Meter meter;
         Live(ayaori::Plan p,const ayaori::Meter& signatures)
             :plan(std::move(p)),player(plan),meter(signatures){
-            if(plan.rack.hasRouting() && std::any_of(plan.usesVst.begin(),plan.usesVst.end(),[](bool v){return v;}))
+            if(plan.rack.hasRouting() && (std::any_of(plan.usesVst.begin(),plan.usesVst.end(),[](bool v){return v;}) ||
+                    std::any_of(plan.usesAy.begin(),plan.usesAy.end(),[](bool v){return v;})))
                 monitorGraph=std::make_unique<ayaori::devices::Player>(plan,true);
         }
     };
@@ -83,7 +85,7 @@ class Sound final : public QIODevice {
     std::array<char,8> fragment{};
     int pendingBytes=0;
     QByteArray outputId;
-    int bufferFrames=1024;
+    int bufferFrames=256;
     std::atomic<int> seekTo{-1},cursor{0},peak{0};
     std::atomic<bool> running{},repeat{true};
     int age=0;
@@ -95,6 +97,7 @@ public:
     Monitor monitor;
     std::atomic<bool> editorMetersWanted{};
     LiveMonitor liveKeys;
+    native::Audition ayKeys;
     explicit Sound(bool test,bool testFloat=false);
     ~Sound() override;
     bool isSequential() const override{return true;}
@@ -106,7 +109,7 @@ public:
     }
     void metronome(bool on){clickOn.store(on);}
     bool metronome()const{return clickOn.load();}
-    void collect(){plans.collect();previews.collect();hits.collect();}
+    void collect(){plans.collect();previews.collect();hits.collect();ayKeys.collect();}
     ayaori::devices::Meters meters(){return levels->meters();}
     void seek(int frame){seekTo.store(frame);}
     int position() const {auto at=seekTo.load();return at<0?cursor.load():at;}
@@ -118,8 +121,8 @@ public:
     bool previewSample(ayaori::SamplePtr sample);
     bool previewClip(ayaori::AudioPlaybackPtr clip,bool repeat);
     unsigned previewGeneration() const{return previewEpoch.load(std::memory_order_relaxed);}
-    void stopPreview(){previewEpoch.fetch_add(1,std::memory_order_relaxed);previewWanted.store(0);previewFrame.store(-1);}
-    bool previewing() const{return previewWanted.load()!=0;}
+    void stopPreview(){ayKeys.stop();previewEpoch.fetch_add(1,std::memory_order_relaxed);previewWanted.store(0);previewFrame.store(-1);}
+    bool previewing() const{return previewWanted.load()!=0 || ayKeys.active();}
     int previewPosition() const{return previewing()?previewFrame.load():-1;}
     void pause(){running.store(false);}
     void stopAudition(){wantedHit.store(0);}

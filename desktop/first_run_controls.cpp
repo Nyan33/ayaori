@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "first_run_controls.hpp"
 #include "hardware.hpp"
+#include "startup.hpp"
 #include <QApplication>
 #include <QButtonGroup>
 #include <QGridLayout>
@@ -359,9 +360,10 @@ Shell::Shell(QWidget* parent,bool updater):QDialog(parent,Qt::Dialog|Qt::Framele
     auto* all=new QVBoxLayout(this);all->setSizeConstraint(QLayout::SetNoConstraint);
     all->setContentsMargins(18,13,18,10);all->setSpacing(8);
     auto* toolbar=new QWidget;toolbar->setFixedHeight(48);all->addWidget(toolbar);
-    header=new QHBoxLayout(toolbar);header->setContentsMargins(0,0,0,0);header->addSpacing(66);
+    header=new QHBoxLayout(toolbar);header->setContentsMargins(66,0,0,0);
     brand=copy("Ayaori Studio",21,true);brand->setWordWrap(false);
     brand->setSizePolicy(QSizePolicy::Preferred,QSizePolicy::Preferred);
+    brand->setAlignment(Qt::AlignLeft|Qt::AlignVCenter);
     brand->setObjectName("setupBrand");
     rotor=assembledMark();
     header->addWidget(brand);header->addStretch();
@@ -412,8 +414,11 @@ void Shell::resizeEvent(QResizeEvent* e){
     rail->setVisible(!small&&size.height()>=506);
     display->setVisible((page==Page::Welcome || page==Page::Done) && size.height()>=490);
     brand->setVisible(size.width()>600);
+    const auto mark=setupMarkRect(size);
     const int edge=small?5:18;
-    layout()->setContentsMargins(edge,small?5:13,edge,small?1:10);
+    layout()->setContentsMargins(edge,mark.y(),edge,small?1:10);
+    header->parentWidget()->setFixedHeight(mark.height());
+    header->setContentsMargins(mark.x()-edge+mark.width()+4,0,0,0);
     frame->setContentsMargins(small?17:24,small?15:22,small?24:32,small?22:31);
     title->setFont(face(small?24:32,true));description->setFont(face(small?14:16));
 }
@@ -424,8 +429,7 @@ void Shell::paintEvent(QPaintEvent*){
         card=backdrop(colors);cardTone=colors.window().color();cardAccent=colors.highlight().color();
     }
     p.fillRect(rect(),colors.button());
-    p.drawPixmap(rect(),card,card.rect().adjusted(53,51,-53,-51));
-    auto diameter=width()<730?48:64;
-    p.drawPixmap(QRect(width()<730?9:18,width()<730?4:13,diameter,diameter),rotor);
+    drawStartupCard(p,size(),card);
+    p.drawPixmap(setupMarkRect(size()),rotor);
 }
 }

@@ -6,7 +6,7 @@ The reference is the task, not the skin. No external icons, samples or UI assets
 | --- | --- |
 | [FL Studio: Playlist](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/playlist.htm) and [Piano roll](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/pianoroll.htm) | Start with an empty grid. Create an instrument at the track header, then double-click a slot or use F7 for a dedicated note editor. A meter marker changes counting, never the positions of notes. |
 | [FL Studio: Automation clips](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/playlist_automationclip.htm) | A right-click on a control creates a curve in the arrangement. Non-overlapping clips can address the same parameter. Make the automated state visible at the control. No competing tempo window. |
-| [Live: Arrangement](https://www.ableton.com/en/live-manual/12/arrangement-view/) | Drag the ruler to set a loop; move the brace or trim its ends independently of pattern repetition. |
+| [Live: Arrangement](https://www.ableton.com/en/live-manual/12/arrangement-view/) | Click or drag the ruler to seek. Ctrl-drag to set a loop; move the brace or trim its ends independently of pattern repetition. |
 | [Live: Browser](https://www.ableton.com/en/live-manual/12/working-with-the-browser/) | Drop below tracks to create a channel. Over a track, name the replacement target; ask before changing its source. Enter in the general sound list creates a track. |
 | [Live: Editing MIDI](https://www.ableton.com/en/live-manual/12/editing-midi/) | Separate key highlighting from edit-time pitch snapping. Choosing a scale is not a destructive quantize command. |
 | [FL Studio: Mixer effect slots](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/mixer_plugin.htm) | An empty slot opens the picker. Click an occupied name to open its editor. In Studio a second click focuses it instead of closing it. The bypass and blend stay in the mixer. |
@@ -44,7 +44,8 @@ colour. One undo restores the entire edit. Short notes show their group
 on hover. Keyboard focus can move around the 4×4 palette with the arrow
 keys. Enter chooses, Shift+Enter also applies, Escape cancels.
 
-Press **S** on a supported instrument and draw a slide in the same colour
+Click the triangle or press **S** to toggle Slide on supported instruments.
+Draw a slide in the same colour
 as the held notes. The triangle sits in the lower-right corner. Its start
 sets when the movement begins; its length is the transition time. A slide
 is a separate, silent note. Drag to move it, resize its right edge,

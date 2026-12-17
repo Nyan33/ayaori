@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "selector.hpp"
+#include "curve_view.hpp"
+#include <QMouseEvent>
 #include "../project_assets.hpp"
 #include "control_lane.hpp"
 #include <QDoubleSpinBox>
@@ -29,6 +31,117 @@ QColor color(Target t){
     const int bus=bound(t)?t.key.bus():t.owner-1;
     return bus<0 || bus>=MaxTracks ? amber : trackColor[bus%(std::size(trackColor)-1)];
 }
+// Owns only a gesture. The dialog owns the draft and commits it once.
+class CurvePlot final:public QWidget{
+    Automation& clip;
+    const bool touch;
+    int dragIndex=-1,original=0;
+    bool bending=false;
+    QPoint start;
+    QRect plot() const{return rect().adjusted(13,13,-13,-13);}
+    QPointF position(const Key& key) const{
+        const auto* d=describe(clip.target);const auto r=plot();
+        return {r.left()+double(key.tick-clip.first)*(r.width()-1)/(clip.end-clip.first),
+                r.bottom()-double(key.value-d->min)*(r.height()-1)/(d->max-d->min)};
+    }
+    int hit(QPoint point) const{
+        int index=-1;
+        double best=touch?15:8;
+        for(int i=0;i<int(clip.keys.size());++i){
+            const auto distance=QLineF(point,position(clip.keys[i])).length();
+            if(distance<best){best=distance;index=i;}
+        }
+        return index;
+    }
+    int bendAt(QPoint point) const{
+        return curves::hitBend(clip,point,touch,[&](const Key& k){return position(k);});
+    }
+    int time(QPoint p,bool fine) const{
+        const int unit=fine?1:Step;
+        const double x=double(p.x()-plot().left())/(plot().width()-1);
+        return clip.first+unit*int(std::lround(x*(clip.end-clip.first)/unit));
+    }
+    void moveHandle(QMouseEvent* e){
+        if(dragIndex<0)return;
+        auto& k=clip.keys[dragIndex];
+        const QPoint pos=e->position().toPoint();
+        const bool fine=e->modifiers().testFlag(Qt::ShiftModifier);
+        if(bending){
+            k.tension=original;
+            k.tension=curves::bend(clip,dragIndex,pos.y()-start.y(),fine);
+        }else{
+            const auto* d=describe(clip.target);
+            const double level=std::clamp(double(plot().bottom()-pos.y())/(plot().height()-1),0.,1.);
+            k.value=d->min+int(std::lround(level*(d->max-d->min)));
+            if(bound(clip.target) && clip.info.steps)k.value=clip.info.encode(clip.info.native(k.value));
+            if(dragIndex>0 && dragIndex+1<int(clip.keys.size()))
+                k.tick=std::clamp(time(pos,fine),clip.keys[dragIndex-1].tick+1,clip.keys[dragIndex+1].tick-1);
+        }
+        update();
+    }
+    void mousePressEvent(QMouseEvent* e) override{
+        if(dragIndex>=0 || (e->button()!=Qt::LeftButton && e->button()!=Qt::RightButton) || !canEdit())return;
+        start=e->position().toPoint();
+        int i=hit(start);
+        const int bend=i<0?bendAt(start):-1;
+        if(e->button()==Qt::RightButton){
+            if(i>0 && i+1<int(clip.keys.size())){
+                clip.keys.erase(clip.keys.begin()+i);changed(i-1);
+            }else if(bend>=0){clip.keys[bend].tension=0;changed(bend);}
+            return;
+        }
+        bending=bend>=0;
+        if(bending){i=bend;original=clip.keys[i].tension;}
+        else if(i<0){
+            const int tick=time(start,e->modifiers().testFlag(Qt::ShiftModifier));
+            if(tick<=clip.first || tick>=clip.end)return;
+            auto it=std::lower_bound(clip.keys.begin(),clip.keys.end(),tick,
+                [](const Key& k,int v){return k.tick<v;});
+            i=int(it-clip.keys.begin());
+            if(it->tick!=tick){
+                if(clip.keys.size()>=256)return;
+                clip.keys.insert(it,{tick,0,describe(clip.target)->stepped});
+            }
+            dragIndex=i;moveHandle(e);
+        }
+        dragIndex=selected=i;update();
+    }
+    void mouseMoveEvent(QMouseEvent* e) override{
+        const auto pos=e->position().toPoint();
+        if(dragIndex>=0)moveHandle(e);
+        else setCursor(hit(pos)>=0?Qt::OpenHandCursor:bendAt(pos)>=0?Qt::SizeVerCursor:Qt::CrossCursor);
+    }
+    void mouseReleaseEvent(QMouseEvent* e) override{
+        if(dragIndex<0 || e->button()!=Qt::LeftButton)return;
+        if(start!=e->position().toPoint())moveHandle(e);
+        dragIndex=-1;changed(selected);
+    }
+    void paintEvent(QPaintEvent*) override{
+        QPainter p(this);p.fillRect(rect(),floorInk);
+        const auto r=plot();
+        p.setPen(grid);
+        for(int i=0;i<=4;++i){
+            const int y=r.bottom()-(r.height()-1)*i/4;
+            p.drawLine(r.left(),y,r.right(),y);
+        }
+        int unit=Step;
+        while(double(unit)*(r.width()-1)/(clip.end-clip.first)<12.)unit*=2;
+        for(int tick=clip.first;tick<=clip.end;tick+=unit){
+            const int x=int(position({tick,0,false}).x());
+            p.setPen(tick%PPQ?bed:grid);p.drawLine(x,r.top(),x,r.bottom());
+        }
+        curves::draw(p,clip,[this](const Key& k){return position(k);},color(clip.target),r.bottom(),touch,selected);
+    }
+public:
+    int selected=0;
+    std::function<bool()> canEdit;
+    std::function<void(int)> changed;
+    CurvePlot(Automation& clip,bool touch):clip(clip),touch(touch){
+        setObjectName("automationPlot");setAccessibleName("Automation curve");
+        setMouseTracking(true);setMinimumHeight(touch?142:120);
+        setToolTip("Click to add. Drag circles to move or diamonds to bend. Shift for fine adjustment. Right-click removes a point or resets a bend.");
+    }
+};
 class NativeValue final:public QDoubleSpinBox{
     QString textFromValue(double input)const override{
         // Full stored precision without displaying e.g. 25.000000000.
@@ -152,7 +265,11 @@ void Window::editAutomation(int id,int point){
     QDialog d(this);d.setWindowTitle("Automation • "+title(*this,t));d.setMinimumWidth(580);
     auto v=column(&d,16,10);
     label(v,title(*this,t),color(t),16,true);
-    auto list=new QListWidget;list->setObjectName("points");list->setMinimumHeight(155);v->addWidget(list,1);
+    auto* plot=new CurvePlot(a,prefs.touch);
+    v->addWidget(plot,2);
+    label(v,def->stepped?"Click to add · Drag a point · Right-click to remove · Shift for fine timing":
+        "Click to add · Drag circles to move, diamonds to bend · Shift for fine control",dim);
+    auto list=new QListWidget;list->setObjectName("points");list->setMinimumHeight(75);v->addWidget(list,1);
     auto h=row(bar(v,38),0,8);
     auto positionField=[&](QString id,int lo,int hi){
         auto spin=new QSpinBox;spin->setObjectName(id);spin->setAccessibleName(id);
@@ -175,8 +292,10 @@ void Window::editAutomation(int id,int point){
         value=new QSpinBox;value->setRange(def->min,def->max);value->setObjectName("value");h->addWidget(value,1);
         value->setSuffix(t==Tempo?" BPM":def->stepped?"":t.param==Param::Cutoff?" Hz":" %");value->setAccessibleName(title(*this,t));
     }
-    auto mode=new Selector;mode->addItems({"Linear","Hold"});mode->setEnabled(!def->stepped);
+    auto mode=new Selector;mode->addItems({"Linear","Hold","Bend"});mode->setEnabled(!def->stepped);
     mode->setAccessibleName("Curve to next point");mode->setObjectName("curve");h->addWidget(mode);
+    auto tension=positionField("bend",-100,100);
+    tension->setSuffix("%");tension->setToolTip("Negative: late rise or fall. Positive: early.");
     auto actions=row(bar(v,34),0,7);
     auto add=new QPushButton("Add point"),update=new QPushButton("Update"),remove=new QPushButton("Remove");
     add->setObjectName("add");update->setObjectName("update");
@@ -193,7 +312,10 @@ void Window::editAutomation(int id,int point){
         barNumber->setValue(p.bar);beat->setValue(p.beat);ticks->setValue(p.part);
         if(native)native->setValue(a.info.native(k.value));
         else value->setValue(k.value);
-        mode->setCurrentIndex(int(k.hold));
+        mode->setCurrentIndex(k.tension?2:int(k.hold));
+        mode->setEnabled(!def->stepped && k.tick!=a.end);
+        tension->setValue(k.tension);tension->setEnabled(k.tension!=0);
+        plot->selected=i;plot->update();
         remove->setEnabled(i!=0 && i+1<int(a.keys.size()));
         list->setCurrentRow(i);
         filling=false;dirty=false;
@@ -204,7 +326,8 @@ void Window::editAutomation(int id,int point){
             auto pos=song.meter.position(k.tick);
             list->addItem(QString("%1:%2:%3      ·      %4      ·      %5")
             .arg(pos.bar).arg(pos.beat).arg(pos.part,3,10,QChar('0'))
-            .arg(native?boundValue(a.info,k.value):valueText(t,k.value)).arg(k.tick==a.end?"End":k.hold?"Hold":"Linear"));
+            .arg(native?boundValue(a.info,k.value):valueText(t,k.value))
+            .arg(k.tick==a.end?"End":k.hold?"Hold":k.tension?QString("Bend %1%").arg(k.tension):"Linear"));
         }
         fill(i);
     };
@@ -217,7 +340,9 @@ void Window::editAutomation(int id,int point){
             [](auto& k,int v){return k.tick<v;});
         int i=int(it-copy.keys.begin());
         const int next=native?a.info.encode(native->value()):value->value();
-        copy.keys.insert(it,{time,next,def->stepped||bool(mode->currentIndex())});
+        const bool hold=def->stepped || mode->currentIndex()==1;
+        const int amount=mode->currentIndex()==2 && time<a.end?tension->value():0;
+        copy.keys.insert(it,{time,next,hold,amount});
         if(!copy.valid() || !song.accepts(copy)){
             hint->setText("Keep both ends, unique positions and at most 256 points.");return false;
         }
@@ -228,7 +353,14 @@ void Window::editAutomation(int id,int point){
     connect(ticks,&QSpinBox::valueChanged,&d,mark);
     if(native)connect(native,&QDoubleSpinBox::valueChanged,&d,mark);
     else connect(value,&QSpinBox::valueChanged,&d,mark);
-    connect(mode,&QComboBox::currentIndexChanged,&d,mark);
+    connect(mode,&QComboBox::currentIndexChanged,&d,[&](int i){
+        if(filling)return;
+        tension->setEnabled(i==2);
+        tension->setValue(i==2?50:0);mark();
+    });
+    connect(tension,&QSpinBox::valueChanged,&d,mark);
+    plot->canEdit=[&]{return !dirty || put(false);};
+    plot->changed=[&](int i){rebuild(i);hint->setText("Press OK to apply the entire clip.");};
     connect(list,&QListWidget::currentRowChanged,&d,[&](int i){
         if(filling||i<0)return;
         if(dirty){QSignalBlocker b(list);list->setCurrentRow(index);hint->setText("Add or update the point first.");}

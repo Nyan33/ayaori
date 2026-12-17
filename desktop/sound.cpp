@@ -14,14 +14,14 @@ bool Sound::configure(QByteArray device,int frames){
     if(device==outputId && frames==bufferFrames)return false;
     liveKeys.stop();pause();stopPreview();wantedHit.store(0);
     if(sink){sink->stop();sink.reset();}
-    pendingBytes=0;load.idle();
+    pendingBytes=0;load.idle();liveKeys.resetPeriod();
     outputId=std::move(device);bufferFrames=frames;return true;
 }
 bool Sound::openOutput(){
     if(testing)return true;
     if(sink && sink->state()!=QAudio::StoppedState)return true;
     if(sink){sink->stop();sink.reset();}
-    pendingBytes=0;load.idle();
+    pendingBytes=0;load.idle();liveKeys.resetPeriod();
     auto device=QMediaDevices::defaultAudioOutput();
     if(!outputId.isEmpty()){
         device=QAudioDevice{};
@@ -36,8 +36,9 @@ bool Sound::openOutput(){
     floating=f.sampleFormat()==QAudioFormat::Float;
     sink=std::make_unique<QAudioSink>(device,f);
     connect(sink.get(),&QAudioSink::stateChanged,this,[this,device=sink.get()](QAudio::State state){
-        if(state==QAudio::StoppedState && sink.get()==device && device->error()!=QAudio::NoError)
-            liveKeys.stop();
+        if(state==QAudio::StoppedState && sink.get()==device && device->error()!=QAudio::NoError){
+            liveKeys.stop();stopPreview();
+        }
     },Qt::QueuedConnection);
     sink->setBufferSize(f.bytesForFrames(bufferFrames));
     sink->start(this);
@@ -55,6 +56,7 @@ bool Sound::audition(const Song& song,int track,int pitch,int velocity){
 }
 bool Sound::previewSample(SamplePtr sample) {
     if(!sample || !sample->valid() || !openOutput())return false;
+    ayKeys.stop();
     previewEpoch.fetch_add(1,std::memory_order_relaxed);
     if(++nextSerial==0)++nextSerial;
     previews.publish({std::move(sample),nextSerial});
@@ -63,6 +65,7 @@ bool Sound::previewSample(SamplePtr sample) {
 }
 bool Sound::previewClip(AudioPlaybackPtr clip,bool repeat){
     if(!clip || !audioRange(*clip).valid() || !openOutput())return false;
+    ayKeys.stop();
     previewEpoch.fetch_add(1,std::memory_order_relaxed);
     if(++nextSerial==0)++nextSerial;
     previews.publish({{},nextSerial,std::move(clip),repeat});
@@ -171,6 +174,7 @@ void Sound::pull(float* out,int frames) noexcept {
         if(previewWanted.load()==preview->serial)previewFrame.store(previewAge);
     }
     if(liveKeys.mix(out,frames,now?&now->plan:nullptr,now?now->monitorGraph.get():nullptr,pos)>0)processing=true;
+    if(ayKeys.mix(out,frames,now?&now->plan:nullptr,now?now->monitorGraph.get():nullptr,pos))processing=true;
     float top=0.f;
     for(int i=0;i<frames*2;++i)top=std::max(top,std::abs(out[i]));
     int value=int(std::min(top,2.f)*10000);
@@ -183,6 +187,7 @@ qint64 Sound::readData(char* bytes,qint64 count) {
     int width=floating ? 8 : 4;
     if(count<=0)return 0;
     const auto requested=count;
+    liveKeys.observeRequest(int(std::min<qint64>(4096,(count-1)/width+1)));
     // The device request is the deadline. Account for all 512-frame
     // chunks, sample conversion and copies once, not as separate calls.
     const auto started=AudioLoad::now();

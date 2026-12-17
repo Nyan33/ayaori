@@ -6,7 +6,7 @@
 #include <ostream>
 
 namespace ayaori::assets {
-inline void write(std::ostream& out,const Song& s){
+inline void write(std::ostream& out,const Song& s,bool fine){
     auto field=[&](std::optional<int> x){
         out<<',';
         if(x)out<<*x;else out<<"null";
@@ -62,7 +62,9 @@ inline void write(std::ostream& out,const Song& s){
         for(const auto& k:a.keys){
             if(more)out<<',';
             more=true;
-            out<<'['<<k.tick<<','<<k.value<<','<<int(k.hold)<<']';
+            out<<'['<<k.tick<<','<<k.value<<','<<int(k.hold);
+            if(fine)out<<','<<k.tension;
+            out<<']';
         }
         out<<"]]";
     }
@@ -86,7 +88,7 @@ inline void write(std::ostream& out,const Song& s){
 }
 
 template<class Token,class Number,class Signed,class Optional,class Peek>
-void read(Song& s,std::string_view& in,Token token,Number number,Signed signedNumber,Optional optional,Peek starts){
+void read(Song& s,std::string_view& in,Token token,Number number,Signed signedNumber,Optional optional,Peek starts,bool fine){
     auto require=[](bool ok){if(!ok)throw std::runtime_error("Invalid project assets");};
     auto flag=[&]{int n=number();require(n<2);return bool(n);};
     auto list=[&](int limit,auto entry){
@@ -144,7 +146,9 @@ void read(Song& s,std::string_view& in,Token token,Number number,Signed signedNu
         token(",");
         list(256,[&]{
             auto& k=a.keys.emplace_back();
-            token("[");k.tick=number();token(",");k.value=number();token(",");k.hold=flag();token("]");
+            token("[");k.tick=number();token(",");k.value=number();token(",");k.hold=flag();
+            if(fine){token(",");k.tension=signedNumber();}
+            token("]");
         });
         token("]");
         boundCurves|=bound(a.target);

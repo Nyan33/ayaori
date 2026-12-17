@@ -89,13 +89,13 @@ void Window::buildTools(QBoxLayout* box){
         return group->keys;
     };
     auto* editKeys=bank("pianoEditBank");
-    selectTool=button(editKeys,G::Select,"Select / move notes · Drag empty space for a box selection\tV",[this]{roll->changeTool(Roll::Select);});
+    selectTool=button(editKeys,G::Select,"Select / move notes · Ctrl-click toggles · Drag a box · Shift adds\tV",[this]{roll->changeTool(Roll::Select);});
     pencil=button(editKeys,G::Draw,"Draw and move notes · Right-click to erase · Ctrl-drag empty space to select\tB",[this]{roll->changeTool(Roll::Draw);});
     rubber=button(editKeys,G::Erase,"Erase notes\tE",[this]{roll->changeTool(Roll::Erase);});
     for(auto button:{selectTool,pencil,rubber})button->setCheckable(true);
 #ifdef AYAORI_HAS_NOTE_SLIDES
-    slide=button(editKeys,G::Glide,"Slide notes in the same colour group\tS",[this]{roll->changeTool(Roll::Glide);});
-    slide->setCheckable(true);slide->setObjectName("slide");
+    slide=button(editKeys,G::Glide,"Slide notes in the same colour group\tS",[this]{roll->changeTool(roll->tool==Roll::Glide?Roll::Draw:Roll::Glide);},70);
+    slide->setAccessibleName("Slide note (S)");slide->setCheckable(true);slide->setObjectName("slide");
 #endif
     addGroupKey(editKeys);
     tools->addSpacing(10);
@@ -110,10 +110,10 @@ void Window::buildTools(QBoxLayout* box){
         gridKeys->addWidget(field);
         return field;
     };
-    gridSnap=combo("gridSnap","Time grid",64);
-    gridSnap->addItems({"1/16","1/8","1/4","1/2"});
-    connect(gridSnap,&QComboBox::activated,this,[this](int i){
-        roll->step=1<<i;roll->update();roll->setFocus();
+    gridSnap=combo("gridSnap","Snap · None or hold Alt for free timing. Double-click a note for exact ticks.",64);
+    gridSnap->addItems(timeGrids);
+    connect(gridSnap,&QComboBox::activated,this,[this](int){
+        roll->update();roll->setFocus();
     });
     gridKeys->addSpacing(2);
     scaleRoot=combo("scaleRoot","Root note",52);
@@ -148,7 +148,7 @@ void Window::buildTools(QBoxLayout* box){
         roll->ghost=ghost->isChecked();roll->update();roll->setFocus();
     });
     ghost->setCheckable(true);ghost->setChecked(true);
-    keyButton=button(viewKeys,G::Keyboard,"Play VST3 on typing keyboard\tCtrl+K",[this]{toggleKeys();});
+    keyButton=button(viewKeys,G::Keyboard,"Play the instrument on the typing keyboard\tCtrl+K",[this]{toggleKeys();});
     keyButton->setObjectName("liveVstKeyboard");
     keyButton->setCheckable(true);
     auto back=button(viewKeys,G::Return,"Return to arrangement\tF7",[this]{changeView(View::Arrange);});

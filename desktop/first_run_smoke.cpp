@@ -61,7 +61,7 @@ struct Probe {
     Ports ports;
     QString root,checkedRoot,installationRoot;
     QStringList ids;
-    int chooses=0,checks=0,installs=0,cancels=0;
+    int chooses=0,checks=0,installs=0,cancels=0,exits=0;
     bool cancelPicker=false;
     updates::Done checked,installed;
     updates::Progress progress;
@@ -78,6 +78,7 @@ struct Probe {
             return true;
         };
         ports.cancel=[this]{++cancels;};
+        ports.exitStartup=[this]{++exits;};
     }
     void commit(Result result){
         std::exchange(installed,{})(std::move(result));events();
@@ -129,6 +130,42 @@ int smoke(const QString& dir){
     qApp->setQuitOnLastWindowClosed(false);
     CHECK(State::read(path).autoOpen());
     {
+        QTemporaryDir fresh;CHECK(fresh.isValid());
+        const auto local=fresh.filePath("preferences.json");
+        Probe quiet(fresh.path());
+        for(int pass=0;pass<4;++pass){
+            Run run(local,quiet);
+            auto* wizard=run.dialog();
+            CHECK(wizard && !run.enters && !run.studio.isVisible());
+            if(!pass){
+                CHECK(click(wizard,"setupNext") && click(wizard,"setupUpdates"));
+                CHECK(click(wizard,"setupNext") && click(wizard,"setupTheme-sakura-milk"));
+                CHECK(click(wizard,"setupExit"));
+            }else{
+                CHECK(button(wizard,"setupTheme-sakura-milk")->isChecked());
+                if(pass==1)wizard->close(); // Native close request, as with Alt+F4.
+                if(pass==2)key(*wizard,Qt::Key_Escape);
+                if(pass==3)CHECK(click(wizard,"setupLater"));
+                events();
+            }
+            const auto draft=State::read(local);
+            CHECK(!run.dialog() && !quiet.checks && !quiet.installs && !quiet.chooses);
+            CHECK(draft.page==Page::Themes && draft.updates && !draft.checkOnLaunch());
+            if(pass==3){
+                CHECK(quiet.exits==3 && run.enters==1 && run.studio.isVisible());
+                CHECK(draft.status==Status::Later && !draft.autoOpen());
+                CHECK(action(run.studio,"studioSetupAction"));
+                CHECK(run.dialog() && !button(run.dialog(),"setupExit"));
+                run.dialog()->close();events();
+                CHECK(!run.dialog() && quiet.exits==3 && run.studio.isVisible());
+            }else{
+                CHECK(quiet.exits==pass+1 && !run.enters && !run.studio.isVisible());
+                CHECK(draft.status==Status::Started && draft.autoOpen());
+                CHECK(!QFileInfo::exists(local));
+            }
+        }
+    }
+    {
         Run run(path,probe);
         auto* wizard=run.dialog();
         CHECK(wizard && !run.studio.isVisible() && !run.splash.isVisible());
@@ -138,6 +175,26 @@ int smoke(const QString& dir){
         CHECK(!button(wizard,"setupBack")->isVisible());
         CHECK(wizard->findChild<QLabel*>("setupTitle")->text()=="Welcome to Ayaori Studio");
         CHECK(button(wizard,"setupNext")->text()=="Continue");
+        auto headerFits=[&]{
+            events();
+            auto* brand=wizard->findChild<QLabel*>("setupBrand");
+            auto* exitKey=button(wizard,"setupExit");
+            auto* skip=button(wizard,"setupLater");
+            if(!brand || !exitKey || !skip)return false;
+            const auto mark=setupMarkRect(wizard->size());
+            const auto box=[&](QWidget* w){return QRect(w->mapTo(wizard,QPoint()),w->size());};
+            if(!wizard->rect().contains(box(exitKey)) || box(skip).intersects(box(exitKey)) ||
+               std::abs(box(exitKey).center().y()-mark.center().y())>1)return false;
+            return !brand->isVisible() ||
+                (box(brand).left()>mark.right() && box(brand).right()<box(skip).left() &&
+                 std::abs(box(brand).center().y()-mark.center().y())<=1 &&
+                 brand->width()>=brand->fontMetrics().horizontalAdvance(brand->text()));
+        };
+        for(auto size:{QSize(1024,768),QSize(640,512),QSize(512,384),QSize(1366,728)}){
+            wizard->resize(size);CHECK(headerFits());
+        }
+        wizard->showMaximized();CHECK(headerFits());
+        wizard->showNormal();CHECK(headerFits());
         wizard->resize(1080,690);events();
         CHECK(snapshot(wizard,"Welcome"));
         key(*button(wizard,"setupNext"),Qt::Key_Space);

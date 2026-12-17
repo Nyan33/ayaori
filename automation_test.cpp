@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "project.hpp"
+#include "project_assets.hpp"
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -68,5 +69,31 @@ int main() {
         // Verify both linear interpolation and a hard mute on sustained audio.
         check(std::abs(plan.gains[2][Step/2].gain-.25f)<1e-6f);
     }
+    // Zero tension keeps older files byte-compatible. A nonzero bend must
+    // survive detaching a clip into the project browser and reopening.
+    int schema=0;
+    const auto linearWire=encode(song);
+    check(decode(linearWire,&schema)==song && schema<18);
+    const auto linear=song;
+    song.automation[0].keys.front().tension=-60;
+    song.automation[1].keys.front().tension=75;
+    const auto bentWire=encode(song);
+    check(decode(bentWire,&schema)==song && schema==18);
+    check(encode(decode(bentWire))==bentWire);
+    check(song.automation[1].at(Step)==80);
+    check(song.value(Tempo,SongTicks/2)<150);
+    const auto plan=compile(song);
+    check(plan.frames>compile(linear).frames);
+    // At Step the mute lane overrides the 80% gain target. Probe the
+    // audible quarter of this bent segment as well as that exact boundary.
+    check(std::abs(plan.gains[2][Step/2].gain-4.f/7.f)<1e-6f);
+    check(plan.gains[2][Step].gain==0.f);
+    checkBlocks(plan);
+    auto corrupt=song;corrupt.automation[1].keys.front().tension=-101;check(!corrupt.valid());
+    corrupt=song;corrupt.automation[1].keys.back().tension=1;check(!corrupt.valid());
+    corrupt=song;corrupt.automation[2].keys.front().tension=50;check(!corrupt.valid());
+    check(assets::detachAutomation(song,song.automation[1].id));
+    song.automation[0].keys.front().tension=0;
+    check(decode(encode(song),&schema)==song && schema==18);
     std::cout << "v1 migration, ownership, ramp, mute, seek, loop, and partition checks passed\n";
 }

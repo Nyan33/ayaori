@@ -51,6 +51,12 @@ int fixture(const QString& mode) {
         keys::Request req;
         if(std::fread(&req,1,sizeof req,stdin)!=sizeof req)return 1;
         if(req.op==keys::Op::Close)return 0;
+        if(mode=="burst" && req.sequence==8){
+            // Receipt of request nine proves the first eight replies have
+            // reached the ring. Do not rely on a fixed sleep on a busy CI VM.
+            QFile marker(QCoreApplication::arguments().at(4)+".ready");
+            CHECK(marker.open(QIODevice::WriteOnly|QIODevice::NewOnly));
+        }
         if(mode=="stall"){QThread::sleep(8);return 1;}
         if(mode=="truncate"){send(req.sequence);return 1;}
         keys::Packet packet;
@@ -138,7 +144,8 @@ void faults() {
     pull(sound,out);CHECK(!audible(out));
     song.tracks[2].mute=false;
     sound.publish(compile(song));
-    CHECK(sound.configure({},256) && live.state()==State::Off);
+    CHECK(sound.requestedBuffer()==256);
+    CHECK(sound.configure({},512) && live.state()==State::Off);
     pull(sound,out);CHECK(!audible(out));
     const auto missed=live.missedPulls(),late=live.lateBlocks();
     start("late");
@@ -181,6 +188,24 @@ void faults() {
         CHECK(std::all_of(bytes.begin(),bytes.end(),[](char c){return c==0;}));
     }
     std::cout<<"Partial PCM16 and float32 stereo sink reads passed\n";
+
+    // A real driver may ask for eight packets at once even though the
+    // requested buffer was just one. Do not pad the last five with silence.
+    CHECK(sound.configure({},256));
+    std::array<float,2048*2> burst{};
+    auto readBurst=[&]{
+        CHECK(sound.read(reinterpret_cast<char*>(burst.data()),sizeof(burst))==qint64(sizeof(burst)));
+    };
+    readBurst();
+    const auto before=live.missedPulls();
+    start("burst");
+    CHECK(live.note(60,100));
+    waitFor([&]{return QFileInfo::exists(dir.filePath("burst.ready"));});
+    readBurst();
+    CHECK(live.missedPulls()==before);
+    CHECK(std::all_of(burst.begin(),burst.end(),[](float v){return v>0.f;}));
+    sound.stop();
+    std::cout<<"256 requested, 2048 pulled: no missing VST3 frames\n";
 }
 
 void dexed(const QString& worker,const QString& bundle,const QString& project) {

@@ -32,7 +32,16 @@ class CaptureBar final : public QWidget {
         arm->setAccessibleName(hint);arm->setToolTip(hint);
         caption->setText(on?"Move a control  ·  Esc":"Automation");
         caption->setToolTip(hint);
+        update();
         if(onArm)onArm(on);
+    }
+    void paintEvent(QPaintEvent*) override{
+        // Part of the host chrome, never a floating pair of keycaps.
+        QPainter p(this);
+        QLinearGradient fill(0,0,0,height());
+        fill.setColorAt(0,slab);fill.setColorAt(1,bed);
+        p.fillRect(rect(),fill);
+        line(p,0,height()-1,width()-1,height()-1,armed()?amber:seam);
     }
     void hideEvent(QHideEvent* e) override{
         ++epoch;cancel();QWidget::hideEvent(e);
@@ -41,14 +50,18 @@ public:
     std::function<void(bool)> onArm;
     explicit CaptureBar(QWidget* parent,bool touch):QWidget(parent){
         setObjectName("captureBar");
-        auto* row=new QHBoxLayout(this);row->setContentsMargins(0,0,0,0);row->setSpacing(6);
+        setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Fixed);
+        setFixedHeight(touch?50:38);
+        auto* row=new QHBoxLayout(this);row->setContentsMargins(8,3,8,3);row->setSpacing(6);
         arm=new Button(G::Capture,"Create automation from next control",true);
         arm->setObjectName("captureArm");arm->setCheckable(true);arm->setEnabled(false);
         row->addWidget(arm);
         caption=new QLabel;caption->setObjectName("captureHint");caption->setTextFormat(Qt::PlainText);
-        row->addWidget(caption,1);
+        caption->setFont(type(12,true));
+        row->addWidget(caption);
         list=new Button(G::More,"Choose an automatable parameter",true);
         list->setObjectName("captureList");list->setEnabled(false);row->addWidget(list);
+        row->addStretch(1);
         for(auto* b:{arm,list})b->setFixedSize(touch?44:34,touch?44:32);
         menu=new QMenu(this);menu->setObjectName("automationCandidates");
         connect(list,&QToolButton::clicked,this,[this]{

@@ -7,7 +7,7 @@
 #include "ay_editor_media_v1.h"
 #include "aycheck_editor_bank_v1.h"
 #include <cmath>
-#include <QScreen>
+#include <QStackedWidget>
 #include <QComboBox>
 #include <QDialog>
 #include <QDir>
@@ -72,6 +72,7 @@ struct Editor final:Panel,std::enable_shared_from_this<Editor> {
     uint64_t armAtBegin=0;
     CaptureBar* capture=nullptr;
     QTimer* companionWatch=nullptr;
+    QPointer<QStackedWidget> dock;
     QPointer<QDialog> generic;
     QMap<uint32_t,QWidget*> widgets;
 #ifndef _WIN32
@@ -102,6 +103,7 @@ struct Editor final:Panel,std::enable_shared_from_this<Editor> {
         // is torn down. It must not write into a replacement track.
         closing=true;
         if(generic)for(auto* field:widgets)field->blockSignals(true);
+        undock();
         delete generic.data();generic.clear();
         if(handle){api->close(handle);api->destroy(handle);}
         if(lifetime)owner.endPreview(track);
@@ -154,18 +156,18 @@ struct Editor final:Panel,std::enable_shared_from_this<Editor> {
     }
     void present() override{
         if(handle){
-            // ABI 2.1 owns its own native window. Keep host controls in a
-            // labelled tool window rather than modifying the plug-in surface.
-            // Some window systems ignore WA_ShowWithoutActivating. Show
-            // the host tools first so the editor still gets keyboard focus.
-            if(generic){
-                generic->setAttribute(Qt::WA_ShowWithoutActivating);
-                generic->show();companionWatch->start();
-            }
+            // The plug-in owns its native top-level. Never reparent its
+            // HWND or show another top-level to host two Studio buttons.
             if(!api->show(handle)){
-                if(generic){generic->hide();companionWatch->stop();}
-                throw std::runtime_error("Editor could not be opened");
+                undock();throw std::runtime_error("Editor could not be opened");
             }
+            auto* selector=dock->parentWidget()->findChild<QComboBox*>("ayCaptureSource");
+            if(dock->indexOf(generic)<0){
+                dock->addWidget(generic);
+                selector->addItem(generic->windowTitle());
+            }
+            selector->setCurrentIndex(dock->indexOf(generic));
+            dock->parentWidget()->show();companionWatch->start();
             return;
         }
         generic->showNormal();generic->raise();generic->activateWindow();
@@ -212,23 +214,45 @@ struct Editor final:Panel,std::enable_shared_from_this<Editor> {
         }
         capture->seal();
     }
+    void undock(){
+        if(!dock || !generic)return;
+        const int index=dock->indexOf(generic);
+        if(index<0)return;
+        capture->cancel();companionWatch->stop();
+        auto* strip=dock->parentWidget();
+        auto* selector=strip->findChild<QComboBox*>("ayCaptureSource");
+        dock->removeWidget(generic);generic->hide();
+        selector->removeItem(index);
+        dock->setCurrentIndex(selector->currentIndex());
+        if(!dock->count())strip->hide();
+    }
     void companionHeader(){
-        generic=new QDialog(&owner.w,Qt::Tool|Qt::WindowTitleHint|Qt::WindowCloseButtonHint);
+        auto& studio=owner.w;
+        dock=studio.findChild<QStackedWidget*>("ayCaptureStack");
+        if(!dock){
+            auto* strip=new QWidget(&studio);strip->hide();
+            auto* row=new QHBoxLayout(strip);row->setContentsMargins(6,0,0,0);
+            auto* selector=new Selector(strip);
+            selector->setObjectName("ayCaptureSource");
+            selector->setAccessibleName("Editor to automate");
+            selector->setFixedWidth(235);
+            row->addWidget(selector);
+            dock=new QStackedWidget(strip);dock->setObjectName("ayCaptureStack");
+            row->addWidget(dock,1);
+            QObject::connect(selector,&QComboBox::currentIndexChanged,dock.data(),&QStackedWidget::setCurrentIndex);
+            auto* column=static_cast<QVBoxLayout*>(studio.layout());
+            column->insertWidget(column->indexOf(studio.body),strip);
+        }
+        generic=new QDialog(dock.data());
+        generic->setWindowFlags(Qt::Widget);
         generic->setObjectName("ayAutomation");
         generic->setProperty("ayTrack",track);
-        generic->setWindowTitle(QString("%1 · %2 · %3").arg(track+1).arg(owner.w.trackTitle(track),code->pkg.name));
-        auto* layout=new QVBoxLayout(generic.data());setupCapture(layout);
-        generic->setFixedSize(300,generic->sizeHint().height());
-        const QRect available=owner.w.screen()->availableGeometry();
-        const int offset=track%6;
-        const auto point=owner.w.mapToGlobal(QPoint(15+track/6*305,80+offset*(generic->height()+38)));
-        generic->move(std::clamp(point.x(),available.left(),std::max(available.left(),available.right()-300)),
-                      std::clamp(point.y(),available.top()+30,std::max(available.top()+30,available.bottom()-generic->height())));
+        generic->setWindowTitle(QString("%1 · %2 · %3").arg(track+1).arg(studio.trackTitle(track),code->pkg.name));
+        auto* layout=new QVBoxLayout(generic.data());layout->setContentsMargins(0,0,0,0);
+        setupCapture(layout);
         companionWatch=new QTimer(generic.data());companionWatch->setInterval(120);
         QObject::connect(companionWatch,&QTimer::timeout,generic.data(),[this]{
-            if(!api->visible(handle) || !generic->isVisible()){
-                capture->cancel();generic->hide();companionWatch->stop();
-            }
+            if(!api->visible(handle))undock();
         });
     }
     bool commit(uint32_t param,float value,bool fromEditor=false){

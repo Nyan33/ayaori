@@ -17,7 +17,9 @@
 
 namespace ui {
 bool Roll::canGlide() const {
-    return !w.song.tracks[w.track].sample.data && supportsSlides(w.song,w.track);
+    // A pitched sampler uses Tone::glide just like a native oscillator.
+    // A placed audio region is not a sampler instrument.
+    return !w.song.tracks[w.track].isAudio() && supportsSlides(w.song,w.track);
 }
 static int pitchThrough(const Note& n,int i){
     while(i>=0 && n.slides[i].pitch<0)--i;
@@ -66,7 +68,7 @@ bool Roll::startSlide(QPoint point,bool remove){
     // Do not erase an unrelated source because the user missed the target.
     if(remove)return true;
     if(hit(point)>=0)return false;
-    int tick=cellAt(point.x())*Step;
+    const int tick=noteTickAt(point.x());
     for(auto& n:clip.notes)if(n.id==selected && !n.slideNote && tick>=n.tick && tick<n.tick+n.length){
         if(scale().command(n.pitch) || scale().command(pitchAt(point))){
             w.status->setText("Command notes cannot take a pitch slide.");return true;
@@ -85,7 +87,7 @@ void Roll::updateSlide(QPoint point){
     const auto& original=d.anchor;
     auto g=gridRect();
     auto offset=[&](int x){
-        return std::clamp(cellAt(x)*Step-original.tick,0,original.length-Step);
+        return std::clamp(noteTickAt(x)-original.tick,0,original.length-1);
     };
     for(auto& n:d.draft.notes)if(n.id==original.id){
         n.slides=original.slides;
@@ -96,14 +98,17 @@ void Roll::updateSlide(QPoint point){
                 [](const auto& s,int t){return s.offset<t;})-n.slides.begin());
             int lo=i?n.slides[i-1].offset+n.slides[i-1].length:0;
             int hi=i<int(n.slides.size())?n.slides[i].offset:n.length;
-            b=std::clamp(b,lo,hi-Step);
-            n.slides.insert(n.slides.begin()+i,Slide{std::min(a,b),std::abs(a-b)+Step,scale().nearest(pitchAt(point))});
+            if(a<lo || a>=hi)return;
+            b=std::clamp(b,lo,hi-1);
+            const int end=std::min(hi,std::max(a,b)+std::min(Step,snapTicks(n.tick+a)));
+            n.slides.insert(n.slides.begin()+i,Slide{std::min(a,b),end-std::min(a,b),scale().nearest(pitchAt(point))});
         }else{
             int lo=i?n.slides[i-1].offset+n.slides[i-1].length:0;
             int hi=i+1<int(n.slides.size())?n.slides[i+1].offset:n.length;
-            int delta=int(std::lround((point.x()-d.press.x())*double(spanTicks()/Step)/g.width()/step))*step*Step;
+            const int unit=snapTicks(original.tick);
+            int delta=int(std::lround((point.x()-d.press.x())*double(spanTicks())/g.width()/unit))*unit;
             auto& target=n.slides[i];
-            if(d.slideOp==Drag::Resize)target.length=std::clamp(target.length+delta,Step,hi-target.offset);
+            if(d.slideOp==Drag::Resize)target.length=std::clamp(target.length+delta,std::min({Step,unit,target.length}),hi-target.offset);
             else{
                 target.offset=std::clamp(target.offset+delta,lo,hi-target.length);
                 int transpose=pitchAt(point)-pitchAt(d.press);
@@ -136,9 +141,26 @@ void editNote(Roll& roll,int index){
         auto* n=new QSpinBox;n->setObjectName(id);n->setAccessibleName(label);n->setRange(low,high);
         n->setSuffix(unit);n->setValue(value);form->addRow(label,n);return n;
     };
-    int minimum=Step;
+    int minimum=1;
     for(const auto& slide:original.slides)minimum=std::max(minimum,slide.offset+slide.length);
-    auto* length=number("Length","noteLength",original.length/Step,minimum/Step,(MaxSongTicks-original.tick)/Step," / 16");
+    auto* length=number("Length","noteLength",original.length,minimum,MaxSongTicks-original.tick," ticks");
+    length->setToolTip("960 ticks = quarter · 1920 = half · 3840 = whole");
+    auto* quick=new Selector;
+    quick->setObjectName("noteDuration");
+    quick->addItem("Custom",0);
+    for(int denominator:{1,2,4,8,16,32,64,128}){
+        const int ticks=4*PPQ/denominator;
+        if(ticks>=minimum && ticks<=length->maximum())
+            quick->addItem(QString("1/%1").arg(denominator),ticks);
+    }
+    const auto refresh=[=](int n){quick->setCurrentIndex(std::max(0,quick->findData(n)));};
+    refresh(length->value());
+    QObject::connect(length,&QSpinBox::valueChanged,quick,refresh);
+    QObject::connect(quick,&QComboBox::activated,length,[=](int index){
+        if(index>0)length->setValue(quick->itemData(index).toInt());
+        else {length->setFocus();length->selectAll();}
+    });
+    form->addRow("Note value",quick);
     const auto caps=slideCapabilities(w.song,track);
     auto* velocity=original.slideNote && !caps.volume?nullptr:
         number(original.slideNote?"Target level":"Velocity","noteVelocity",original.velocity,original.slideNote?0:1,127);
@@ -153,7 +175,7 @@ void editNote(Roll& roll,int index){
     // to a different placement after an asynchronous project change.
     if(panel.exec()!=QDialog::Accepted || w.track!=track || w.slot!=slot || w.clip()!=source)return;
     auto next=original;
-    next.pitch=pitch->currentData().toInt();next.length=length->value()*Step;
+    next.pitch=pitch->currentData().toInt();next.length=length->value();
     if(velocity)next.velocity=velocity->value();
     if(pan)next.pan=pan->value();
     if(fine)next.fine=fine->value();
@@ -194,8 +216,8 @@ void Roll::slideProperties(int k,int i){
     d.setObjectName("slideProperties");d.setWindowTitle("Slide properties");
     auto box=column(&d,20,13);
     label(box,QString("Slide from %1").arg(pitchName(pitchThrough(n,i-1))),ink,17,true);
-    auto note=QString("Held note  %1     ·     Start  +%2/16     ·     Length  %3/16")
-        .arg(pitchName(n.pitch)).arg(original.offset/Step).arg(original.length/Step);
+    auto note=QString("Held note  %1     ·     Start  +%2 ticks     ·     Length  %3 ticks")
+        .arg(pitchName(n.pitch)).arg(original.offset).arg(original.length);
     label(box,note,dim,12);
     auto grid=new QGridLayout;grid->setHorizontalSpacing(14);grid->setVerticalSpacing(9);
     grid->setColumnStretch(1,1);box->addLayout(grid);

@@ -57,11 +57,13 @@ inline void paintGroupNote(QPainter& p,QRect r,int group0,const QString& pitch,
     p.save();p.setClipRect(r,Qt::IntersectClip);
     const int w=r.width(),h=r.height();
     const bool small=w<8||h<8;
-    const QColor fill=noteGroupColor(group0);
+    const QColor group=noteGroupColor(group0);
+    const QColor fill=selected?group.lighter(132):group;
     p.setPen(Qt::NoPen);p.setBrush(fill);
     if(small)p.fillRect(r,fill);
     else{p.setRenderHint(QPainter::Antialiasing);p.drawRoundedRect(QRectF(r),2,2);}
     if(selected){
+        if(w>=5 && h>=6)p.fillRect(r.left(),r.top(),std::min(w,3),h,amber);
         if(small||h<11)p.fillRect(r.x(),r.y(),w,1,QColor("#fffdf8"));
         else{
             p.setBrush(Qt::NoBrush);

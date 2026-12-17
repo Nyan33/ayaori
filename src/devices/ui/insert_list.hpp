@@ -16,6 +16,9 @@ public:
     explicit InsertList(Edits, QWidget* parent=nullptr);
     void sync(FxBus* model,int id,int heightBudget);
     void reveal(int id);
+    void showVacancies(Button* next,std::function<void(int,QPoint)> open);
+    void touchRows(bool touch){rowSize=touch?44:34;}
+    std::function<void(int,int)> moveToRow;
     QRect bounds(int id,Part part) const;
     // Arrow keys and the handle select a row. Only a deliberate name
     // click or Return invokes the optional host editor.
@@ -30,6 +33,10 @@ private:
     Part dragging=Name;
     QPoint origin, last;
     QScrollBar* bar;
+    std::array<Button*,MaxFx> vacant{};
+    int rowSize=Row;
+    void layoutVacancies();
+    int position(int index) const;
     QTimer scroll;
     QPixmap dial,on,off,onDown,offDown;
     int right() const;

@@ -25,20 +25,31 @@ std::vector<uint8_t> state(const sdk::Module& module,const devices::Neptunia& p,
     return control.save();
 }
 }
-void Host::attachEffect(const Entry& e,int bus,int anchor,bool replace) try {
-    if(e.ayId!=identity || bus<0 || bus>=devices::BusCount || !channelVisible(w.song,bus) ||
+void Host::attachEffect(const Entry& e,int bus,int anchor,bool replace,int position) try {
+    if(e.device!=Device::Ayplug || e.role!=Role::Effect || !e.available() || e.ayId!=identity || bus<0 || bus>=devices::BusCount || !channelVisible(w.song,bus) ||
        (bus<devices::Master && w.song.rack.instruments[bus].midiPort))
         throw std::runtime_error("Select a receiving channel and a supported external effect.");
     auto pkg=inspect(e.location,e.ayId,e.ayPin);
     const auto old=grants.value(grantKey(pkg.pin));
     auto previous=std::make_unique<Song>(w.song);
-    if(!old.code){
+    // A project reload clears the live module, not the user's saved grant.
+    // Still compare the full install, not just the DSP hash.
+    if(old.pkg==pkg && pkg.editor.isEmpty()){
+        if(old.code)old.code->checkInstallation();
+        else{
+            auto code=std::make_shared<Program>(pkg);
+            state(*code->module,{},Rate);
+            grants.insert(grantKey(pkg.pin),Grant{pkg,old.remember,code});
+        }
+    }else{
         QMessageBox consent(QMessageBox::Question,"External Neptunia",{},QMessageBox::Yes|QMessageBox::Cancel,&w);
         consent.setObjectName("ayEffectTrust");
         consent.setDefaultButton(QMessageBox::Cancel);
         consent.setTextFormat(Qt::PlainText);
         consent.setText("Allow this Neptunia processor to run inside Studio?");
-        consent.setInformativeText(QDir::toNativeSeparators(pkg.path)+"\nSHA-256: "+pkg.pin);
+        consent.setInformativeText(QDir::toNativeSeparators(pkg.path)+"\nVersion: "+pkg.version+"\nSHA-256: "+pkg.pin+
+            (!old.pkg.id.isEmpty() && old.pkg.version.isEmpty()?
+                "\nOlder approval without a version. Please review this installation once.":""));
         auto* rememberBox=new QCheckBox("Remember this exact installation", &consent);
         rememberBox->setEnabled(!w.settingsPath.isEmpty());
         consent.setCheckBox(rememberBox);
@@ -61,10 +72,11 @@ void Host::attachEffect(const Entry& e,int bus,int anchor,bool replace) try {
         }
     }
     const int id=replace?rack.replace(anchor,devices::Fx::Neptunia):
+        position>=0?rack.insertAtRow(position,devices::Fx::Neptunia):
         rack.insert(anchor?rack.index(anchor):rack.count,devices::Fx::Neptunia);
     if(!id)throw std::runtime_error("Cannot insert another effect.");
     rack.get<devices::Neptunia>(id).binarySha=pkg.pin.toStdString();
-    if(w.commit(*previous))w.editEffect(bus,id);
+    if(w.commit(*previous)){w.mixer->inspect(bus,id);w.editEffect(bus,id);}
 } catch(const std::exception& failure){w.error(QString::fromUtf8(failure.what()));}
 
 bool Host::effectReady(const std::string& pin) const {

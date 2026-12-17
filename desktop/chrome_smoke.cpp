@@ -381,7 +381,7 @@ int chromeSmoke(const QString& dir){
     auto* output=w.findChild<QSlider*>("gain"+QString::number(Master));
     auto* monitor=w.findChild<QWidget*>("emptyMasterMonitor");
     CHECK(rack && list && add && output && monitor);
-    CHECK(rack->selectedBus()==Master && add->isVisible() && !list->isVisible() && monitor->isVisible());
+    CHECK(rack->selectedBus()==Master && add->isVisible() && list->isVisible() && monitor->isVisible());
     CHECK(output->isVisible() && output->cursor().shape()==Qt::SizeVerCursor);
     auto& fx=w.song.rack.bus[Master];
     CHECK(!fx.count && w.sound.start());

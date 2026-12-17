@@ -62,6 +62,18 @@ std::filesystem::path audioPath(const QString& path){
 }
 }
 
+QRect setupMarkRect(QSize size){
+    return size.width()<730?QRect(9,5,48,48):QRect(18,13,64,64);
+}
+void drawStartupCard(QPainter& p,QSize size,const QPixmap& card,qreal travel){
+    if(card.isNull() || size.isEmpty())return;
+    const auto crop=QRectF(card.rect()).adjusted(53*travel,51*travel,-53*travel,-51*travel);
+    // Cover the available desktop without stretching the grain or bevels.
+    QRectF source(QPointF(),QSizeF(size).scaled(crop.size(),Qt::KeepAspectRatio));
+    source.moveCenter(crop.center());
+    p.drawPixmap(QRectF(QPointF(),QSizeF(size)),card,source);
+}
+
 StartupSplash::StartupSplash(bool reducedMotion)
     :QWidget(nullptr,Qt::SplashScreen|Qt::FramelessWindowHint|Qt::WindowDoesNotAcceptFocus),
      card(art("card.png")),base(art("A-Base.png")),shuttle(art("A-Shuttle.png")),
@@ -133,20 +145,27 @@ void StartupSplash::intoSetup(const QRect& screen,std::function<void()> finished
 void StartupSplash::paintEvent(QPaintEvent*){
     QPainter p(this);
     p.setRenderHints(QPainter::Antialiasing|QPainter::SmoothPixmapTransform|QPainter::TextAntialiasing);
-    p.scale(qreal(width())/W,qreal(height())/H);
-    p.fillRect(QRect(0,0,W,H),QColor("#0c0e11"));
+    if(width()<=0 || height()<=0)return;
     const auto travel=smooth(expansion,.25,1.);
-    const int dx=qRound(53*travel),dy=qRound(51*travel);
-    p.drawPixmap(QRect(0,0,W,H),card,card.rect().adjusted(dx,dy,-dx,-dy));
+    p.fillRect(rect(),QColor("#0c0e11"));
+    drawStartupCard(p,size(),card,travel);
+    // Qt reports logical pixels. A single scale keeps the emblem circular
+    // and the wordmark centered on the same 16:9 artboard at fractional DPI.
+    const auto scale=std::min(qreal(width())/W,qreal(height())/H);
+    const QPointF origin((width()-W*scale)*.5,(height()-H*scale)*.5);
+    p.translate(origin);
+    p.scale(scale,scale);
     const auto t=reduced?1.55:std::max(clock.elapsed()*.001,expansion*1.55);
     const auto rise=settle(t,0,.72),lit=smooth(t,.72,1.34);
     const auto impact=std::exp(-std::pow((t-1.34)/.23,2.0));
     p.save();
-    const auto x=371*(1-travel)+50.*W/width()*travel;
-    const auto y=(336+28*(rise-1))*(1-travel)+45.*H/height()*travel;
+    const QRectF dock=setupMarkRect(size());
+    const auto endpoint=(dock.center()-origin)/scale;
+    const auto x=371*(1-travel)+endpoint.x()*travel;
+    const auto y=(336+28*(rise-1))*(1-travel)+endpoint.y()*travel;
     p.translate(x,y);p.rotate((rise-1)*3.2*(1-travel));
-    const auto zoom=(465./640)*(1.12-rise*.12)*(1-travel);
-    p.scale(zoom+64.*W/width()/640*travel,zoom+64.*H/height()/640*travel);
+    const auto zoom=(465./640)*(1.12-rise*.12)*(1-travel)+dock.width()/scale/640*travel;
+    p.scale(zoom,zoom);
     p.translate(-320,-320);
     p.drawPixmap(0,0,base);p.drawPixmap(0,0,darkLight);
     auto blade=[&](const QPixmap& image,qreal delay,qreal x,qreal y){
@@ -173,7 +192,10 @@ void StartupSplash::paintEvent(QPaintEvent*){
         p.fillRect(QRect(136,115,322,290),halo);
     }
     p.restore();
-    p.setOpacity(1-smooth(expansion,.12,.58));
+    // Finish fading the title before the native window begins to expand.
+    // Otherwise an asymmetric work area makes it slide underneath the logo.
+    if(expansion>=.25)return;
+    p.setOpacity(1-smooth(expansion,0,.25));
     QPainterPath name;
     name.setFillRule(Qt::WindingFill);
     name.addText(690,359,face(manrope,166,true,-8),"Ayaori");
@@ -182,7 +204,7 @@ void StartupSplash::paintEvent(QPaintEvent*){
     chrome.setColorAt(0,QColor("#fafaf8"));chrome.setColorAt(.56,QColor("#edeff0"));chrome.setColorAt(1,QColor("#bec4cb"));
     p.fillPath(name,chrome);
     p.setPen(QColor("#b1bac8"));p.setFont(face(manrope,34,true,12));p.drawText(703,452,"STUDIO");
-    p.setOpacity(1-smooth(expansion,0,.39));
+    p.setOpacity(1-smooth(expansion,0,.25));
     auto bar=[&](QRectF bounds,int radius,const QBrush& brush){p.setPen(Qt::NoPen);p.setBrush(brush);p.drawRoundedRect(bounds,radius,radius);};
     bar(QRectF(116,625,1208,15),7,QColor("#525962"));
     bar(QRectF(116,624,1208,15),7,QColor("#0c0d0f"));

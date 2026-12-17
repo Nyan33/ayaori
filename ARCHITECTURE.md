@@ -24,6 +24,14 @@ companion editor lives on the UI thread. The core only stores portable
 state and reads sample blocks. No installed plug-ins or SDK are needed
 to read a project. This is separate from the optional VST3 process.
 
+Piano Roll and live AYPLUG notes use a separate instance of the approved
+ABI 2 instrument. The control thread prepares its state, pins media and
+publishes up to 64 ordered events to one audio reader. The callback
+processes bounded blocks with the SDK's real-time `process` and `reset`
+operations. A hazard slot protects the active instance during a pull;
+the control thread reclaims retired instances. A stop or full queue
+revokes the preview without affecting the scheduled performance.
+
 `-DAYAORI_DESKTOP=ON` selects a Qt Widgets test host; it is not the proposed
 Qt Quick Android client. The widget tree is disposable: clip, placement,
 mix, meter and embedded sample data belong to Song and use one History.
@@ -142,7 +150,7 @@ are outstanding.
 local VST3 bundles. Neither project loading nor folder scans activate plugins.
 Track bindings store class ID, a binary fingerprint and bounded processor
 state, not an absolute machine path. Cached dry instrument and wet insert
-audio are immutable; the real-time callback never calls plugins, blocks on
+audio are immutable; the real-time callback never calls VST3, blocks on
 IPC, or spawns processes. Missing/stale caches cannot silently appear
 as valid audio exports. See [the fixture and limitations](experiments/vst3-host/README.md).
 
@@ -160,7 +168,10 @@ and feeds a fixed single-producer/single-consumer queue. Only the audio pull
 can advance its partial read cursor. Missing frames contribute silence;
 a session token invalidates queued audio immediately on stop. The consumer
 counts short pulls during held notes and drops packets older than the
-look-ahead allowance using its frame clock. The monitor applies static track
+look-ahead allowance using its frame clock. Look-ahead covers the larger
+of the requested buffer and the largest observed device read (up to 4096
+frames), plus two packets. Reopening the device resets the observation.
+The monitor applies static track
 gain, balance, mute and master gain and mixes after the normal player like
 an audition cue. It does not run the insert chain again or enter exports.
 

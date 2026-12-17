@@ -40,7 +40,8 @@
   names the track and linked passage. With **B**, click to add and hear,
   drag to move, drag the edge for length, or right-click to erase. **V**
   selects without adding or erasing. **E** erases. Double-click a note for
-  its properties. Ctrl-drag empty space to select, or Ctrl-drag selected
+  its properties, including musical length and exact ticks. Hold **Alt**
+  for free timing. Ctrl-drag empty space to select, or Ctrl-drag selected
   notes to copy them. **Ctrl+D** repeats the selected phrase and selects the
   copy. **Ctrl+Shift+D** copies the entire pattern into the free slot.
   The scale selector changes the guide; pitch snap affects new pitches only
@@ -70,7 +71,7 @@
   loop range and source lengths remain independent. See
   [arranging a longer song](../desktop/PLAYLIST.md#arrange-a-longer-song).
 - **Project settings** changes the minimum duration and initial meter. Right-click the arrangement
-  ruler for a marker. Drag the ruler to select the playback loop; drag
+  ruler for a marker. Click or drag to seek. **Ctrl+drag** to set a loop; drag
   its edges to trim, or double-click the ruler to reset. **F8** returns
   to the arrangement and locates automation. Double-click a curve there
   for detailed point values.

@@ -140,7 +140,7 @@ Player::Player(const Plan& plan,bool inputOnly):gates(plan.midi),rate(plan.rate)
     topology=graph.outputs;
     dryTracks=!inputOnly && !plan.rack.hasRouting();
     auto source=[&](int t) {
-        return t<Master ? plan.active[t] && (!inputOnly || plan.usesVst[t]) && !plan.rack.instruments[t].midiPort : graph.exists(t);
+        return t<Master ? plan.active[t] && (!inputOnly || plan.usesVst[t] || plan.usesAy[t]) && !plan.rack.instruments[t].midiPort : graph.exists(t);
     };
     for(int t=0;t<BusCount;++t) {
         if(!source(t))continue;
@@ -311,7 +311,7 @@ void Player::finishMix(const Plan& plan,int position,int frames,const Destinatio
 
 void Player::monitor(const Plan& plan,int t,int position,const float* audio,int frames,
                      float* stereo,unsigned session) noexcept {
-    if(t<0 || t>=Master || !plan.usesVst[t] || !session)return;
+    if(t<0 || t>=Master || (!plan.usesVst[t] && !plan.usesAy[t]) || !session)return;
     if(monitorSession!=session) {
         if(monitorSession)resetChains();
         monitorSession=session;

@@ -18,7 +18,7 @@ struct Meters {
 class Player {
 public:
     explicit Player(const Plan& plan,bool inputOnly=false);
-    // A separate prepared monitor graph handles unscheduled VST key packets
+    // A separate prepared monitor graph handles unscheduled VST and AyPlug keys
     // while transport is stopped. It never advances a song or borrows tails.
     void monitor(const Plan&,int track,int position,const float* input,int frames,
                  float* stereo,unsigned session) noexcept;

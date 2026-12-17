@@ -19,6 +19,19 @@
 | 15 | One or more external ABI 2 instruments, alongside the full piano range and existing rack. |
 | 16 | Routing graph, submix chains and independent Master pan; the ayplug array may be empty. |
 | 17 | Wide song layout plus nonempty, ordered extensions. Nondefault note groups, standalone slides, bound automation, audio clips, project folders and retained sources use this layout. |
+| 18 | Same layout as 17, including an empty extensions object if necessary; used only for note/slide timing finer than a sixteenth, a bent automation segment or non-contiguous FX slots. |
+
+Automation keys in schema 18, including retained clips under projectAssets,
+are `[tick,value,hold,tension]`. Earlier schemas omit tension, which defaults
+to zero. Tension is an integer from −100 (late) to +100 (early), zero on
+held segments and the last key. For normalized segment time u and k equal
+to 0.04 times the absolute tension, late progression is u/(1+k(1−u)),
+early progression is u(1+k)/(1+ku). The clock and MIDI tempo writer use
+the same at-most-48 linear steps per bent ramp. Earlier readers must not
+silently flatten a bent segment. A sparse FX chain appends a final
+`{"slotMask":bits}` item to its ordered effects, with one bit per occupied
+row (bit 0 = first slot). Dense chains omit it. The bit count must equal the
+number of effects. Removing the last v18 feature allows the older wire again.
 
 A non-default routing graph, including a change to Master pan alone,
 selects rack schema 16. The first 16 chains still belong to track slots;

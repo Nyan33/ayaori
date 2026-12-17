@@ -54,7 +54,8 @@ browser, never send a parameter edit.
 * **AyPlug:** a compatible instrument's global, editable `AY_AUTOMATE`
   parameters with a valid range. In the generic editor, right-click
   the field or arm and edit it. A native ABI 2.1 editor owns its window;
-  use its matching track-labelled automation tool window. Only gestures
+  choose its track in the Automation strip below Studio’s transport.
+  This strip disappears when the last companion window closes. Only gestures
   reported to the host are visible. Per-voice lanes and UI-only controls
   are not global parameters.
 * **VST3:** in a worker-enabled build open **Project → VST3 → Instrument

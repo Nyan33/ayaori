@@ -6,6 +6,7 @@
 #include <QMouseEvent>
 #include <QPointer>
 #include <QSpinBox>
+#include <QShortcut>
 #include <QWheelEvent>
 #include <cmath>
 
@@ -25,7 +26,7 @@ InsertList::InsertList(Edits changes,QWidget* parent)
         "QScrollBar::handle:vertical:hover{background:palette(highlight);}"
         "QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0;}"
         "QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{background:none;}");
-    connect(bar,&QScrollBar::valueChanged,this,[this](int value){first=value;update();});
+    connect(bar,&QScrollBar::valueChanged,this,[this](int value){first=value;layoutVacancies();update();});
     scroll.setInterval(95);
     connect(&scroll,&QTimer::timeout,this,[this] {
         if (held && dragging==Grip) {
@@ -33,6 +34,51 @@ InsertList::InsertList(Edits changes,QWidget* parent)
             trackMove(last);
         }
     });
+}
+// Real child buttons keep empty slots keyboard accessible without creating
+// phantom processors. Reuse the first vacancy for the rack's append key.
+void InsertList::showVacancies(Button* next,std::function<void(int,QPoint)> open){
+    if(vacant.front())return;
+    vacant.front()=next;
+    next->setParent(this);
+    for(int i=1;i<MaxFx;++i){
+        auto* button=vacant[i]=new Button({},Button::Available,this);
+        button->setObjectName("emptyInsert"+QString::number(i+1));
+        connect(button,&Button::clicked,this,[this,open,button]{
+            const int pos=button->property("fxRow").toInt();
+            if(bus && button->isVisible() && !bus->full() && bus->atRow(pos)<0)
+                open(pos,button->mapToGlobal(QPoint(0,button->height())));
+        });
+        for(auto key:{Qt::Key_Return,Qt::Key_Enter}){
+            auto* hotkey=new QShortcut(QKeySequence(key),button);
+            hotkey->setContext(Qt::WidgetShortcut);hotkey->setAutoRepeat(false);
+            connect(hotkey,&QShortcut::activated,button,&Button::click);
+        }
+    }
+    for(auto* button:vacant)button->hide();
+    touchRows(false);
+}
+int InsertList::position(int index) const {
+    return vacant.front()?bus->row(index):index;
+}
+void InsertList::layoutVacancies(){
+    if(!vacant.front())return;
+    int n=0;
+    for(int pos=first;bus && pos<first+rows;++pos){
+        if(bus->atRow(pos)>=0)continue;
+        auto* button=vacant[n++];
+        if(!button->property("fxRow").isValid() || button->property("fxRow").toInt()!=pos){
+            button->setProperty("fxRow",pos);
+            button->setText(QString("%1").arg(pos+1,2,10,QChar('0')));
+            button->setAccessibleName("Slot "+button->text()+" · Add effect");
+            button->setToolTip(button->accessibleName());
+        }
+        button->setEnabled(!bus->full());
+        button->setFixedHeight(rowSize);
+        button->setGeometry(0,(pos-first)*rowSize,right(),rowSize);
+        button->show();
+    }
+    while(n<MaxFx)vacant[n++]->hide();
 }
 void InsertList::sync(FxBus* model,int id,int budget) {
     const bool switched=model!=bus;
@@ -47,19 +93,28 @@ void InsertList::sync(FxBus* model,int id,int budget) {
     active=id;
     bus=model;
     const int oldRows=rows;
-    rows=bus?std::min(bus->count,std::max(1,budget/Row)):0;
-    setFixedHeight(Row*rows);
+    int total=bus?bus->count:0;
+    if(vacant.front() && bus)
+        total=std::max({10,bus->row(bus->count-1)+1,std::min(MaxFx,bus->count+1)});
+    rows=std::min(total,std::max(1,budget/rowSize));
+    setFixedHeight(rowSize*rows);
     setVisible(rows>0);
-    bar->setRange(0,bus?bus->count-rows:0);
+    bar->setRange(0,total-rows);
     bar->setPageStep(rows);
     bar->setVisible(bar->maximum()>0);
     if (switched) bar->setValue(0);
-    if (rows && (revealSelection || rows!=oldRows)) reveal(active);
+    if (rows && (revealSelection || rows!=oldRows)){
+        reveal(active);
+        // Keep the append button reachable at the end of a packed chain.
+        if(vacant.front() && !bus->slotMask && bus->count>=rows &&
+           bus->index(id)==bus->count-1 && !bus->full())bar->setValue(bus->count-rows+1);
+    }
+    layoutVacancies();
     update();
 }
 void InsertList::reveal(int id) {
     if (!bus || !rows) return;
-    const int row=bus->index(id);
+    const int row=position(bus->index(id));
     if (row>=0) bar->setValue(std::clamp(first,row-rows+1,row));
 }
 int InsertList::right() const { return width()-(bar->maximum()>0 ? 12 : 0); }
@@ -67,25 +122,25 @@ int InsertList::current() const {
     return bus && bus->count ? std::max(0,bus->index(active)) : -1;
 }
 int InsertList::at(QPoint pos) const {
-    if (!bus || pos.x()<0 || pos.x()>=right() || pos.y()<0 || pos.y()>=rows*Row) return -1;
-    const int row=first+pos.y()/Row;
-    return row<bus->count ? row : -1;
+    if (!bus || pos.x()<0 || pos.x()>=right() || pos.y()<0 || pos.y()>=rows*rowSize) return -1;
+    const int row=first+pos.y()/rowSize;
+    return vacant.front()?bus->atRow(row):(row<bus->count?row:-1);
 }
 QRect InsertList::bounds(int id,Part part) const {
     if (!bus) return {};
-    const int i=bus->index(id);
+    const int i=position(bus->index(id));
     if (i<first || i>=first+rows) return {};
-    const int y=(i-first)*Row, end=right(), legend=width()>=465 ? 30 : 0;
+    const int y=(i-first)*rowSize, end=right(), legend=width()>=465 ? 30 : 0;
     switch(part) {
-    case Grip: return {0,y,44,Row};
-    case Power: return {44,y,39,Row};
-    case Name: return {83,y,end-207-legend,Row};
-    case Mix: return {end-124-legend,y,90+legend,Row};
-    case Menu: return {end-34,y,34,Row};
+    case Grip: return {0,y,44,rowSize};
+    case Power: return {44,y,39,rowSize};
+    case Name: return {83,y,end-207-legend,rowSize};
+    case Mix: return {end-124-legend,y,90+legend,rowSize};
+    case Menu: return {end-34,y,34,rowSize};
     }
     return {};
 }
-void InsertList::resizeEvent(QResizeEvent*) { bar->setGeometry(width()-12,0,12,height()); }
+void InsertList::resizeEvent(QResizeEvent*) { bar->setGeometry(width()-12,0,12,height());layoutVacancies(); }
 void InsertList::paintEvent(QPaintEvent*) {
     QPainter p(this);
     p.setRenderHints(QPainter::Antialiasing|QPainter::SmoothPixmapTransform);
@@ -100,24 +155,27 @@ void InsertList::paintEvent(QPaintEvent*) {
         background.greenF()*.88f+accent.greenF()*.12f,background.blueF()*.88f+accent.blueF()*.12f);
     p.fillRect(rect(),light?colors.window().color():recess);
     if (!bus) return;
-    for (int i=first;i<std::min(bus->count,first+rows);++i) {
+    for (int i=0;i<bus->count;++i) {
+        const int pos=position(i);
+        if(pos<first || pos>=first+rows)continue;
         const auto& s=bus->entries[i];
         const auto grip=bounds(s.id,Grip);
         const int legend=width()>=465 ? 30 : 0;
         const auto name=bounds(s.id,Name);
         const auto mix=bounds(s.id,Mix).adjusted(legend,0,0,0);
-        const int y=grip.y()+Row/2;
+        const int y=grip.y()+rowSize/2;
         const bool selected=s.id==active, enabled=s.enabled();
-        p.fillRect(0,grip.top(),right(),Row-1,selected?selection:hover==i?hoverFace:background);
-        if (selected) p.fillRect(0,grip.top()+1,3,Row-3,accent);
+        p.fillRect(0,grip.top(),right(),rowSize-1,selected?selection:hover==i?hoverFace:background);
+        if (selected) p.fillRect(0,grip.top()+1,3,rowSize-3,accent);
         p.setPen(Qt::NoPen);
         p.setBrush(light?captionTone:hover==i?muted:QColor("#636d78"));
         for (int j=-1;j<2;++j) for (int x : {10,15}) p.drawEllipse(QPointF(x,y+5*j),1.25,1.25);
-        label(p,grip.adjusted(20,0,0,0),QString("%1").arg(i+1,2,10,QChar('0')),selected?accent:captionTone,12,
+        label(p,grip.adjusted(20,0,0,0),QString("%1").arg(pos+1,2,10,QChar('0')),selected?accent:captionTone,12,
               Qt::AlignCenter,QFont::Medium,true);
         const bool down=held==s.id && dragging==Power && bounds(s.id,Power).contains(last);
         const auto& original=down?(enabled?onDown:offDown):(enabled?on:off);
-        p.drawPixmap(bounds(s.id,Power).adjusted(2,3,-1,-3),switchArt(true,enabled,down,original));
+        const int side=std::min(36,rowSize-4);
+        p.drawPixmap(QRect(63-side/2,y-side/2,side,side),switchArt(true,enabled,down,original));
         const auto* info=describeFx(s.type());
         QString title=QString::fromUtf8(info->name.data(),qsizetype(info->name.size()));
         int matches=0;
@@ -129,19 +187,19 @@ void InsertList::paintEvent(QPaintEvent*) {
         const auto shown=QFontMetrics(font).elidedText(title,Qt::ElideRight,name.width()-10);
         label(p,name.adjusted(5,0,0,0),shown,!enabled?captionTone:selected?accent:lettering,14,
               Qt::AlignLeft|Qt::AlignVCenter,QFont::DemiBold);
-        if (legend) label(p,QRect(name.right(),grip.top(),legend,Row),"Mix",captionTone,11);
+        if (legend) label(p,QRect(name.right(),grip.top(),legend,rowSize),"Mix",captionTone,11);
         p.save();
         if (!enabled) p.setOpacity(.53);
         const int f=qRound(s.mix*.6);
-        p.drawPixmap(mix.adjusted(2,3,-52,-3),finishArt("dial.png",dial),QRect(f%8*128,f/8*128,128,128));
+        p.drawPixmap(QRect(mix.left()+20-side/2,y-side/2,side,side),finishArt("dial.png",dial),QRect(f%8*128,f/8*128,128,128));
         label(p,mix.adjusted(36,0,-3,0),QString::number(s.mix)+"%",s.mix==100?lettering:accent,12,
               Qt::AlignCenter,QFont::DemiBold,true);
         p.restore();
         p.setBrush(captionTone);
         p.setPen(Qt::NoPen);
         for (int k=-1;k<=1;++k) p.drawEllipse(QPointF(right()-18+6*k,y),1.65,1.65);
-        if (held && dragging==Grip && i==target) {
-            const int edge=target>bus->index(held)?grip.bottom()-2:grip.top();
+        if (held && dragging==Grip && pos==target) {
+            const int edge=target>position(bus->index(held))?grip.bottom()-2:grip.top();
             p.fillRect(3,edge,right()-5,3,accent);
         }
     }
@@ -204,7 +262,7 @@ void InsertList::mousePressEvent(QMouseEvent* e) {
 }
 void InsertList::trackMove(QPoint pos) {
     last=pos;
-    target=first+std::clamp(pos.y()/Row,0,rows-1);
+    target=first+std::clamp(pos.y()/rowSize,0,rows-1);
     if (pos.y()<0 || pos.y()>=height()) {
         if (!scroll.isActive()) scroll.start();
     } else scroll.stop();
@@ -261,7 +319,10 @@ void InsertList::drop(bool apply) {
         if (apply) edit.commit(); else edit.cancel();
     } else if (dragging==Power) {
         if (apply && bounds(id,Power).contains(last)) power(id);
-    } else if (apply && dragging==Grip) reorder(id,destination);
+    } else if (apply && dragging==Grip) {
+        if(moveToRow)moveToRow(id,destination);
+        else reorder(id,destination);
+    }
     else if (apply && (origin-last).manhattanLength()<QApplication::startDragDistance()) {
         // Hit-test both ends, including a release delivered with no move.
         // Let the name and grip move an insert, never pop an editor on drag.
@@ -293,7 +354,7 @@ void InsertList::wheelEvent(QWheelEvent* e) {
     const int d=n>0?1:-1;
     const auto pt=e->position().toPoint();
     int row=at(pt);
-    if (row<0) return;
+    if (row<0) {bar->setValue(first-d);return;}
     auto& s=bus->entries[row];
     if (e->modifiers()&Qt::ShiftModifier) reorder(s.id,row-d);
     else if (bounds(s.id,Mix).contains(pt)) single(s.id,s.mix+d);

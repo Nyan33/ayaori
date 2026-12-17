@@ -15,11 +15,25 @@ pre-filled session instead, choose **File → Open demo**.
    trimmed edge to repeat only the visible part instead. `Ctrl+D` in Arrangement (`Ctrl+Shift+D` in Piano Roll) puts an independent copy of the
    source after it, only if the other slot is free. Trimming a placement
    does not overwrite its source length.
-3. Drag the arrangement ruler in either direction to select and enable a
-   playback loop. Move the short bar above the ruler or drag its ends.
-   Click the ruler to seek, double-click to return to the whole song.
+3. Click or drag the ruler to move the playhead. **Ctrl+drag** the ruler
+   in either direction to set and enable a loop. Move the short brace
+   above the ruler or drag its ends. Double-click to clear the loop range.
    The transport loop button toggles playback repetition without clearing
    the selection. This is separate from the pattern's own repeat length.
+
+## Select and move clips
+
+Drag a box from empty space or **Ctrl+drag** over existing clips.
+The Select tool in the upper-left corner also starts a box on a clip.
+**Shift+drag** adds to the selection. **Ctrl+click** or **Shift+click**
+toggles an individual clip. **Ctrl+A** selects arrangement clips while
+the timeline has focus. Automation points stay in their own lanes.
+
+Drag a selected body, not its edge, to move the group. Drop audio on
+audio tracks and patterns on instrument tracks with a free slot.
+A forbidden pointer means the group will not fit; no clip is moved.
+**Esc** cancels the gesture, **Ctrl+Z** undoes a move, and **Delete**
+removes the placements, retaining the sources in the project browser.
 
 ## Edit recorded audio
 
@@ -192,7 +206,15 @@ stay in place. Dropping onto an automation lane does nothing.
   independently of the timing grid. Press Escape to cancel a drag.
 - Use the arrow (`V`) to select without adding notes on empty space or
   erasing on right-click. Delete removes a selection. The eraser (`E`)
-  works without a secondary mouse button.
+  works without a secondary mouse button. **Ctrl+click** toggles a note.
+  **Ctrl+drag** empty space to select a group in Draw mode. **Shift+drag**
+  from empty space in Select mode adds to the selection.
+- Snap covers whole, half, quarter and smaller notes down to 1/128, plus
+  the current **Beat** and **Bar**. Choose **None** or hold **Alt** to
+  draw, move or resize without the grid. In note properties, choose a
+  **Note value** (e.g. 1/2) or enter **Length** in ticks (960 per quarter).
+- Toggle **Slide** with the triangle button or **S**. Only instruments
+  supporting per-note pitch motion enable it; see [slide notes](INTERACTION.md#per-note-slides-and-colour-groups).
 - Double-click a note to edit pitch, duration and velocity. Pan and fine
   pitch appear on instruments that support them. The **Velocity** label
   folds the lower lane. Other tracks' outlined notes are read-only.
@@ -240,8 +262,12 @@ appears directly below the track. `F8` reveals existing automation.
   edits that would merge points are rejected.
 - Right-click an empty spot inside the curve to add a point. Drag to edit;
   hold Shift for fine timing. Right-click a point to change its outgoing
-  segment or remove an interior point. Double-click the clip for numeric
-  editing. Delete removes a selected automation clip.
+  segment or remove an interior point. Drag the diamond between two
+  different levels vertically to bend a ramp. Shift gives fine control;
+  right-click a bent diamond to reset it. Double-click the clip for a
+  larger graph and exact values. Click the graph to add a point, drag
+  circles to move or diamonds to bend, and press OK to apply the entire
+  clip as one edit. Switches always hold. Delete removes a selected clip.
 
 The initial value applies before the first clip. Each ending value holds
 until the next clip starts. For mixer strips, insert slots, instrument

@@ -139,7 +139,7 @@ int sessionSmoke(const QString& dir){
         key(w,Qt::Key_F7);
     }
     auto at=[&](int q){return QPoint(a->xAt(q*PPQ),27);};
-    drag(a,at(2),at(10));CHECK((w.song.cycle==Cycle{2*PPQ,10*PPQ}) && w.sound.looping());
+    drag(a,at(2),at(10),Qt::ControlModifier);CHECK((w.song.cycle==Cycle{2*PPQ,10*PPQ}) && w.sound.looping());
     tap(a,a->cell(0,0).center());
     bool selected=false;
     QTimer::singleShot(0,&w,[&]{

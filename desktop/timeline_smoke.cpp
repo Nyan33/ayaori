@@ -706,6 +706,63 @@ int motifSelection(Window& w,const QString& dir){
     w.newProject();refocus(w);
     return 0;
 }
+int editSelections(Window& w,const QString& dir){
+    using workflow::pump;
+    auto fixture=Song::blank();
+    CHECK(fixture.activate(0)&&fixture.activate(1)&&fixture.activate(2));
+    for(int t=0;t<2;++t){
+        auto& tr=fixture.tracks[t];
+        tr.placements[0]={measure,measure,PPQ};
+        tr.clips[0].notes.push_back({fixture.nextId++,0,Step,44+t,90});
+    }
+    w.load(fixture);refocus(w);
+    auto* a=w.arrange;
+    CHECK(w.mode==View::Arrange && a->isVisible() && a->selectClips->isVisible());
+    const auto at=[&](int t,int beat){return QPoint(a->xAt(beat*PPQ),a->band(a->rowFor(t)).center().y());};
+    auto p=at(0,2),q=at(1,2);
+    tap(a,p);
+    CHECK(a->clips.size()==1 && !w.history.canUndo());
+    drag(a,q,q,Qt::ControlModifier);
+    CHECK(a->clips.size()==2 && !w.history.canUndo());
+    drag(a,p,p,Qt::ShiftModifier);
+    CHECK(a->clips.size()==1 && a->clips[0].track==1);
+    drag(a,p,at(1,4),Qt::ControlModifier);
+    CHECK(a->clips.size()==2 && !w.history.canUndo());
+    CHECK(w.grab().save(dir+"/Arrangement-selection.png"));
+    // The entire group moves as one transaction, including across tracks.
+    drag(a,p,at(0,4));
+    CHECK(w.song.tracks[0].start(0)==3*PPQ && w.song.tracks[1].start(0)==3*PPQ);
+    CHECK(a->clips.size()==2 && w.history.canUndo());
+    key(*a,Qt::Key_Z,Qt::ControlModifier);CHECK(w.song==fixture && !w.history.canUndo());
+    tap(a,at(1,8));CHECK(a->clips.empty());
+    tap(a->selectClips,a->selectClips->rect().center());
+    CHECK(a->selectClips->isChecked());
+    drag(a,at(0,0),at(1,6));CHECK(a->clips.size()==2);
+    drag(a,p,at(1,3));
+    CHECK(w.song.tracks[0].clips[0].notes.empty());
+    for(int t=1;t<=2;++t){
+        CHECK(w.song.tracks[t].start(0)==2*PPQ);
+        CHECK(w.song.tracks[t].clips[0]==fixture.tracks[t-1].clips[0]);
+    }
+    key(*a,Qt::Key_Z,Qt::ControlModifier);CHECK(w.song==fixture && !w.history.canUndo());
+    key(*a,Qt::Key_A,Qt::ControlModifier);CHECK(a->clips.size()==2);
+    sendMouse(a,p,QEvent::MouseButtonPress);sendMouse(a,at(1,5),QEvent::MouseMove);
+    CHECK(a->groupMove && w.song==fixture);
+    key(*a,Qt::Key_Escape);sendMouse(a,q,QEvent::MouseButtonRelease);
+    CHECK(!a->groupMove && w.song==fixture && !w.history.canUndo());
+    key(*a,Qt::Key_A,Qt::ControlModifier);
+    key(*a,Qt::Key_Delete);
+    CHECK(w.song.tracks[0].clips[0].notes.empty() && w.song.tracks[1].clips[0].notes.empty());
+    CHECK(w.song.retainedPatterns.size()==2);
+    key(*a,Qt::Key_Z,Qt::ControlModifier);CHECK(w.song==fixture && !w.history.canUndo());
+    tap(a->selectClips,a->selectClips->rect().center());CHECK(!a->selectClips->isChecked());
+    tap(a,at(1,8));
+    drag(a,p,at(2,3));
+    CHECK(w.song.tracks[0].clips[0].notes.empty() && w.song.tracks[2].clips[0]==fixture.tracks[0].clips[0]);
+    CHECK(w.song.tracks[2].start(0)==2*PPQ);
+    key(*a,Qt::Key_Z,Qt::ControlModifier);CHECK(w.song==fixture && !w.history.canUndo());
+    w.newProject();refocus(w);return 0;
+}
 int fineGridDrums(Window& w){
     auto song=Song::blank();
     CHECK(song.activate(0)&&song.activate(1));
@@ -728,7 +785,59 @@ int fineGridDrums(Window& w){
         r->setFocus();workflow::pump();
         return !list->isVisible() && field->currentIndex()==index;
     };
-    CHECK(grid(0) && r->step==1);
+    // The popup is the actual desktop selector. Beat/bar and whole/half
+    // values are independent from fine drag and exact event durations.
+    CHECK(grid(2) && r->snapTicks()==PPQ);
+    CHECK(grid(3) && r->snapTicks()==2*PPQ);
+    tap(r,stepAt(9));
+    CHECK(w.clip().notes.size()==1 && w.clip().notes.back().tick==8*Step && w.clip().notes.back().length==2*PPQ);
+    CHECK(grid(4) && r->snapTicks()==4*PPQ);
+    CHECK(grid(5) && r->snapTicks()==PPQ);
+    CHECK(grid(6) && r->snapTicks()==measure);
+    CHECK(grid(7) && r->snapTicks()==Step/2);
+    CHECK(grid(8) && r->snapTicks()==Step/4);
+    CHECK(grid(9) && r->snapTicks()==Step/8);
+    CHECK(grid(10) && r->snapTicks()==1);
+    const auto free=stepAt(20,44)+QPoint(2,0);
+    tap(r,free);
+    CHECK(w.clip().notes.size()==2 && w.clip().notes.back().tick%Step!=0);
+    const auto freeNote=w.clip().notes.back();
+    const auto rect=r->noteRect(freeNote);
+    const QPoint trim(rect.right()-1,rect.center().y());
+    CHECK(grid(0));
+    drag(r,trim,trim+QPoint(5,0),Qt::AltModifier);
+    CHECK(w.clip().notes.back().length>freeNote.length && w.clip().notes.back().length%Step!=0);
+    int schema=0;CHECK(decode(encode(w.song),&schema)==w.song && schema==18);
+    // Exact lengths can be set without changing snap, and do not round-trip
+    // through grid columns. Ctrl-click adds/removes without duplicating.
+    const auto edit=[&](int ticks){
+        bool found=false;
+        QTimer::singleShot(0,r,[&]{
+            auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if(!dialog)return;
+            auto* length=dialog->findChild<QSpinBox*>("noteLength");
+            auto* quick=dialog->findChild<QComboBox*>("noteDuration");
+            if(!length || !quick){dialog->reject();return;}
+            if(int index=quick->findData(ticks);index>0){
+                quick->setCurrentIndex(index);quick->activated(index);
+            }else length->setValue(ticks);
+            found=length->value()==ticks;dialog->accept();
+        });
+        sendMouse(r,r->noteRect(w.clip().notes.back()).center(),QEvent::MouseButtonDblClick);
+        workflow::pump();return found && w.clip().notes.back().length==ticks;
+    };
+    CHECK(edit(PPQ*2) && edit(137) && r->snapTicks()==Step);
+    CHECK(decode(encode(w.song),&schema)==w.song && schema==18);
+    const auto firstNote=r->noteRect(w.clip().notes.front()).center();
+    const auto lastNote=r->noteRect(w.clip().notes.back()).center();
+    tap(r,firstNote);
+    drag(r,lastNote,lastNote,Qt::ControlModifier);
+    CHECK(r->chosenNotes().size()==2 && w.clip().notes.size()==2);
+    drag(r,firstNote,firstNote,Qt::ControlModifier);
+    CHECK(r->chosenNotes().size()==1 && w.clip().notes.size()==2);
+    auto fresh=Song::blank();CHECK(fresh.activate(0)&&fresh.activate(1));
+    w.load(std::move(fresh));refocus(w);key(w,Qt::Key_F7);key(*r,Qt::Key_B);
+    CHECK(grid(0) && r->snapTicks()==Step);
     for(int i=0;i<8;++i){
         tap(r,stepAt(2*i));
         CHECK(w.clip().notes.size()==size_t(i+1));
@@ -736,9 +845,9 @@ int fineGridDrums(Window& w){
         CHECK(n.tick==2*i*Step && n.pitch==42 && n.length==Step);
     }
     CHECK(!checkNoteRender(w,8,2*Step));
-    CHECK(grid(1) && r->step==2);
+    CHECK(grid(1) && r->snapTicks()==2*Step);
     tap(r,stepAt(16));CHECK(w.clip().notes.back().length==2*Step);
-    CHECK(grid(0) && r->step==1);
+    CHECK(grid(0) && r->snapTicks()==Step);
     const auto tail=r->noteRect(w.clip().notes.back());
     const auto handle=QPoint(tail.right()-1,tail.center().y());
     drag(r,handle,handle+QPoint(r->xAt(3*Step)-r->xAt(0),0));
@@ -1024,6 +1133,7 @@ int timelineSmoke(const QString& dir){
     auto owner=std::make_unique<Window>(true,tmp.filePath("local.json"),folder);
     auto& w=*owner;auto* a=w.arrange;auto* r=w.roll;
     w.resize(1440,900);w.show();refocus(w);
+    CHECK(!editSelections(w,dir));
     CHECK(!selectionBoundary(w));
     CHECK(!viewControls(w,dir));
     CHECK(!groupedEvents());
@@ -1086,7 +1196,7 @@ int timelineSmoke(const QString& dir){
     CHECK(openAt(start(134)) && r->passage().origin==start(133) && r->passage().index==2);
     key(w,Qt::Key_F7);
     auto ruler=[&](int t){return QPoint(a->xAt(t),a->head()-8);};
-    drag(a,ruler(start(129)),ruler(start(131)));
+    drag(a,ruler(start(129)),ruler(start(131)),Qt::ControlModifier);
     CHECK((w.song.cycle==Cycle{start(129),start(131)}) && w.sound.looping() && w.tick()==start(129));
     int id=w.placeAutomation({Param::Gain,1},0,start(129),start(137));
     CHECK(id && w.song.endTick()==136*measure);

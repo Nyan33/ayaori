@@ -53,6 +53,24 @@ static bool widePiano(const Song& s) {
     }
     return false;
 }
+// Keep the exact older wire unless at least one clip actually needs v18.
+static bool requiresV18(const Song& song){
+    // A non-dense rack is an extended wire. Reject it in older files;
+    // a v17 reader must never silently collapse gaps in the mixer.
+    for(const auto& bus:song.rack.bus)if(bus.slotMask)return true;
+    auto fine=[](const auto& clip){
+        for(const auto& n:clip.notes){
+            if(n.tick%Step || n.length%Step)return true;
+            for(const auto& slide:n.slides)if(slide.offset%Step || slide.length%Step)return true;
+        }
+        return false;
+    };
+    for(const auto& track:song.tracks)for(const auto& clip:track.clips)if(fine(clip))return true;
+    for(const auto& pattern:song.retainedPatterns)if(fine(pattern.clip))return true;
+    for(const auto* curves:{&song.automation,&song.retainedAutomation})
+        for(const auto& clip:*curves)for(const auto& key:clip.keys)if(key.tension)return true;
+    return false;
+}
 std::string encode(const Song& s) {
     check(s.valid());
     std::ostringstream o;
@@ -87,7 +105,8 @@ std::string encode(const Song& s) {
             nativeFx=true;
     const AudioReferences media(s);
     const bool audioLanes=audioLanesNeeded(s);
-    const bool extensions=noteGroups || automationBindings || nativeMedia || nativeFx ||
+    const bool extendedWire=requiresV18(s);
+    const bool extensions=extendedWire || noteGroups || automationBindings || nativeMedia || nativeFx ||
         !s.info.empty() || media.needed || audioLanes || s.storage.folder || assets::needed(s);
     const bool wide=extensions || routing || native || piano || routed || s.minimumTicks!=SongTicks || s.cycle.end>SongTicks ||
         s.cycle==Cycle{0,SongTicks} || s.endTick()>SongTicks ||
@@ -111,7 +130,7 @@ std::string encode(const Song& s) {
     extended|=s.rack.hasKinu();
     const bool hybrid=s.rack.hasExtendedKinu() || std::any_of(s.automation.begin(),s.automation.end(),
         [](const auto& clip){return isMacro(clip.target.param);});
-    const int version = extensions ? 17 : routing ? 16 : native ? 15 : piano ? 14 : routed ? (s.rack.hasVoiceKey()?13:12) : wide ? 11 : playlist ? 10 : external ? 9 : hybrid ? 8 : s.rack.hasKinu() ? 7 : devicesPresent ? (extended ? 5 : 6) : (extended ? 3 : 2);
+    const int version = extendedWire ? 18 : extensions ? 17 : routing ? 16 : native ? 15 : piano ? 14 : routed ? (s.rack.hasVoiceKey()?13:12) : wide ? 11 : playlist ? 10 : external ? 9 : hybrid ? 8 : s.rack.hasKinu() ? 7 : devicesPresent ? (extended ? 5 : 6) : (extended ? 3 : 2);
     const int count=wireTracks(version);
     const auto tracks=std::span(s.tracks).first(count);
     auto first=s.meter.points.front();
@@ -150,7 +169,9 @@ std::string encode(const Song& s) {
         for (auto& k : a.keys) {
             if (comma) o << ',';
             comma=true;
-            o << '[' << k.tick << ',' << k.value << ',' << int(k.hold) << ']';
+            o << '[' << k.tick << ',' << k.value << ',' << int(k.hold);
+            if(extendedWire)o << ',' << k.tension;
+            o << ']';
         }
         o << "]]";
     }
@@ -312,7 +333,7 @@ std::string encode(const Song& s) {
         if(media.needed)section("audioClips",[&]{media.write(o,s);});
         if(audioLanes)section("audioLanes",[&]{writeAudioLanes(o,s);});
         if(s.storage.folder)section("projectStorage",[&]{writeStorage(o,s.storage);});
-        if(assets::needed(s))section("projectAssets",[&]{assets::write(o,s);});
+        if(assets::needed(s))section("projectAssets",[&]{assets::write(o,s,extendedWire);});
         o << '}';
     }
     o << "}\n";
@@ -348,7 +369,7 @@ static Song parseSong(std::string_view in, int* schema, const fs::path* path) {
         return {};
     };
     Song s;
-    token("{\"schema\":"); int version=number(); check(version>=1 && version<=17);
+    token("{\"schema\":"); int version=number(); check(version>=1 && version<=18);
     check(version>=8 || bytes<=LegacyMax);
     check(version>=10 || bytes<=HybridMax);
     const int count=wireTracks(version);
@@ -408,8 +429,11 @@ static Song parseSong(std::string_view in, int* schema, const fs::path* path) {
                 if (!a.keys.empty()) token(",");
                 check(a.keys.size()<256);
                 token("["); int tick=number(); token(","); int value=number(); token(",");
-                int hold=number(); check(hold<=1); token("]"); space();
-                a.keys.push_back({tick,value,hold!=0});
+                int hold=number(); check(hold<=1);
+                int tension=0;
+                if(version>=18){token(",");tension=signedNumber();}
+                token("]"); space();
+                a.keys.push_back({tick,value,hold!=0,tension});
             }
             token("]]"); space();
             s.automation.push_back(std::move(a));
@@ -676,9 +700,9 @@ static Song parseSong(std::string_view in, int* schema, const fs::path* path) {
         });
         section("\"projectStorage\":",[&]{space();s.storage=readStorage(in);});
         section("\"projectAssets\":",[&]{
-            assets::read(s,in,token,number,signedNumber,target,[&](char c){space();return in.starts_with(c);});
+            assets::read(s,in,token,number,signedNumber,target,[&](char c){space();return in.starts_with(c);},version>=18);
         });
-        check(seen);token("}");
+        check(seen || version>=18);token("}");
     }
     token("}"); space(); check(in.empty() && s.valid());
     if(!s.storage.folder){
@@ -686,6 +710,7 @@ static Song parseSong(std::string_view in, int* schema, const fs::path* path) {
         for(const auto& i:s.rack.instruments)check(!i.font || !i.font->missing());
     }else if(path){storage::resolve(s,*path);check(s.valid());}
     if(version==14)check(widePiano(s));
+    check((version>=18)==requiresV18(s));
     if (schema) *schema=version;
     return s;
 }

@@ -20,8 +20,8 @@ the download does not bundle third-party plug-ins.
 1. **Start with sound.** Open **File → Open demo** to hear an example, drag a WAV
    from the browser, or add an installed instrument with **Add → Add Plug-in…**
    (**Ctrl+Shift+T**). You can also drag an instrument onto the arrangement.
-2. **Write and arrange.** Double-click the grid to write in Piano Roll. Drag
-   across the Arrangement ruler to loop a range. Extend a trimmed pattern to
+2. **Write and arrange.** Double-click the grid to write in Piano Roll. Click
+   or drag the Arrangement ruler to seek; **Ctrl+drag** to loop a range. Extend a trimmed pattern to
    reveal the hidden notes; keep dragging to loop the source. **Shift+drag**
    repeats only the visible section. The opening eight-bar view is not a song
    length limit.

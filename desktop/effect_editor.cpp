@@ -144,7 +144,7 @@ public:
         box->setContentsMargins(0,0,0,0);
         box->setSpacing(0);
         addCapture(box);
-        box->addWidget(panel);
+        box->addWidget(panel,1);
         if(bus<devices::Master)draft.song.activate(bus);
         if(bus>devices::Master)draft.song.rack.routing.groups[bus-devices::FirstBus].name="Bus";
         value()=*live();
@@ -205,7 +205,16 @@ devices::Slot* EffectEditor::live() const {
 void EffectEditor::addCapture(QVBoxLayout* box){
     using namespace ayaori::devices;
     capture=new CaptureBar(this,w.prefs.touch);
-    capture->layout()->setContentsMargins(8,3,8,3);
+    auto* label=new QLabel(capture);
+    label->setTextFormat(Qt::PlainText);
+    label->setAlignment(Qt::AlignRight|Qt::AlignVCenter);
+    label->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+    label->setMinimumWidth(80);
+    label->setFont(type(12,true));
+    static_cast<QHBoxLayout*>(capture->layout())->addWidget(label,2);
+    connect(this,&QWidget::windowTitleChanged,label,[label](const QString& name){
+        label->setText(name);label->setToolTip(name);
+    });
     box->addWidget(capture);
     auto item=[&](Native field){
         const auto key=insertKey(bus,*live(),field);

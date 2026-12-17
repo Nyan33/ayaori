@@ -32,7 +32,8 @@ SoundSource decode(const Entry& e){
 void Window::picker(bool effects,int target,int anchor,bool replace,bool vstOnly){
     if(target<0 || target>=int(song.rack.bus.size()) || (!effects&&target>=devices::Master))return;
     if(effects&&!channelVisible(song,target)){error("Add an instrument track first.");return;}
-    const bool external=target<devices::Master && !replace && !anchor;
+    const bool external=target<devices::Master && !replace && !anchor &&
+                        (!effects || !song.tracks[target].ay.binding);
     const bool relink=vstOnly && external && bool(effects?song.tracks[target].externalFx.source.binding:
                                                          song.tracks[target].external.binding);
     auto d=new QDialog(this);

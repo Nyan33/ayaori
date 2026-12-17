@@ -66,7 +66,7 @@ Problems missing(const Window& w){
         for(int i=0;i<bus.count;++i){
             const auto& slot=bus.entries[i];
             if(auto* fx=offlineFx(w,slot))
-                out.push_back({Kind::Effect,t,"AyPlug FX","Neptunia",where+" · "+QString::number(i+1),{},slot.id,QString::fromStdString(fx->binarySha)});
+                out.push_back({Kind::Effect,t,"AyPlug FX","Neptunia",where+" · "+QString::number(bus.row(i)+1),{},slot.id,QString::fromStdString(fx->binarySha)});
         }
         if(t>=MaxTracks)continue;
         const auto& track=w.song.tracks[t];

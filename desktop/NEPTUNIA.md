@@ -1,11 +1,17 @@
 # Neptunia + MIDI Out
 
-Studio does not install Neptunia. This build supports the separately
+Neptunia is an optional download. This build supports the separately
 released **Neptunia 1.0.0 ABI 2** as an explicit external effect on a track
 or mixer bus. Add its downloaded `.ayplug` directory to a configured
-plugin folder, rescan, and choose **Neptunia** from the mixer's effects
-picker. Compare the package fingerprint to a trusted distribution before
-authorizing its processor. It must not appear in the instrument picker.
+plug-in folder and rescan. Select the track, group or Master, click any
+empty numbered slot and choose **Neptunia**. You can also search via
+**+ Plug-in**. It is not an instrument or a MIDI Out insert.
+
+Check the package fingerprint against a trusted distribution before
+authorizing the processor. Reusing the same installation reuses the
+permission for this session. Choose **Remember this exact installation**
+to keep it after restarting Studio. A changed package or folder needs
+a new approval.
 
 The stable slot keeps Mix, power, ordering, eight pitch/formant settings,
 MIDI In port and the exact binary hash in the project. The installed

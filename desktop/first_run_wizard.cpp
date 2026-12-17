@@ -8,7 +8,6 @@
 #include <QButtonGroup>
 #include <QKeyEvent>
 #include <utility>
-#include <QCloseEvent>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFileDialog>
@@ -57,6 +56,7 @@ class Setup final : public Shell {
     Callback enter;
     QPointer<QDialog> details;
     bool busy=false,leaving=false;
+    Key *exitKey=nullptr;
     Key *later,*previous,*next,*optIn,*directory,*install,*stopTransfer,*openFolder;
     QWidget *plugList;
     Finishes* finishes;
@@ -75,8 +75,8 @@ class Setup final : public Shell {
     void lock(bool);
     bool save(Status);
     void leave();
+    void skip();
     void reject() override;
-    void closeEvent(QCloseEvent* e) override {e->ignore();reject();}
     void keyPressEvent(QKeyEvent* e) override;
 public:
     Setup(Host&,State state,Callback showStudio,const Result* update=nullptr);
@@ -98,6 +98,7 @@ Host::Host(Window& w,bool reduce,Ports* fixtures)
             return service.install(ids,root,std::move(done),std::move(progress));
         };
         ports.cancel=[this]{service.cancel();};
+        ports.exitStartup=[]{QCoreApplication::quit();};
         ports.chooseDirectory=[](QWidget* dialog,QString folder){
             return QFileDialog::getExistingDirectory(dialog,"Choose your Ayaori plug-in folder",folder,
                                                      QFileDialog::ShowDirsOnly);
@@ -119,7 +120,12 @@ void Host::open(bool first,Callback enter){
     actions(false);
     prompt=new Setup(*this,std::move(profile),std::move(enter));
     const auto screen=screenFor(studio);
-    if(first)prompt->setGeometry(screen);
+    if(first){
+        prompt->setGeometry(screen);
+        // The parent Studio window is still hidden. Closing a transient
+        // dialog alone need not trigger Qt's last-window shutdown.
+        connect(prompt,&QDialog::rejected,this,ports.exitStartup);
+    }
     else {
         QSize size=QSize(990,690).boundedTo(screen.size());
         prompt->resize(size);prompt->move(screen.center()-prompt->rect().center());
@@ -163,7 +169,16 @@ Setup::Setup(Host& host,State state,Callback showStudio,const Result* update)
     later=new Key("setupLater",updater?"Later":"Skip setup");
     later->setToolTip(updater?"Leave everything as it is":"Continue in Studio. Resume from Options → Studio setup.");
     header->addWidget(later);
-    connect(later,&QPushButton::clicked,this,[this]{reject();});
+    connect(later,&QPushButton::clicked,this,[this]{skip();});
+    if(enter){
+        exitKey=new Key("setupExit","×");
+        exitKey->setFont(face(22,true));
+        exitKey->setFixedWidth(46);
+        exitKey->setAccessibleName("Exit Studio");
+        exitKey->setToolTip("Exit Studio and resume setup next time");
+        header->addWidget(exitKey);
+        connect(exitKey,&QPushButton::clicked,this,[this]{reject();});
+    }
 
     optIn=new Key("setupUpdates","Check at startup");
     optIn->asSwitch(draft.updates);
@@ -394,6 +409,7 @@ void Setup::advance(){
 }
 void Setup::lock(bool state){
     busy=state;
+    if(exitKey)exitKey->setEnabled(!state);
     for(auto* key:{later,next,previous,directory,install})key->setEnabled(!state);
     plugList->setEnabled(!state);
     directory->setVisible(!state && !updater);
@@ -492,6 +508,16 @@ void Setup::leave(){
     out->start(QAbstractAnimation::DeleteWhenStopped);
 }
 void Setup::reject(){
+    if(busy||leaving||details)return;
+    if(!enter){skip();return;} // Options and updates belong to a running Studio.
+    // Every unfinished page already has a resumable draft. X, Alt+F4 and
+    // Escape must not opt in, record Skip, or invoke the workspace callback.
+    leaving=true;
+    enter={};
+    applyTheme(studio.prefs.theme,studio.prefs.accent);
+    QDialog::reject();
+}
+void Setup::skip(){
     if(busy||leaving||details)return;
     if(!updater && page!=Page::Done && draft.status!=Status::Complete && !save(Status::Later))
         studio.status->setText("Setup could not be saved. Check access to your preferences folder.");

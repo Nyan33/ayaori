@@ -181,6 +181,9 @@ int keyedVoiceSmoke(Window& w,const QString& dir){
     tap(automatic,automatic->rect().center());pump();
     CHECK(voice().chromatic);
     auto* dialog=panel->window();
+    auto* capture=dialog->findChild<QWidget*>("captureBar");
+    CHECK(capture && capture->isVisible() && capture->window()==panel->window());
+    CHECK(capture->height()<=50 && capture->geometry().bottom()+1==panel->geometry().top());
     w.stop();w.sound.collect();w.sound.loop(false);CHECK(w.sound.start());
     const int latency=int(::neptunia::Engine::latencyFor(Rate));
     std::array<float,1024> live{};
@@ -302,7 +305,7 @@ int voiceSmoke(const QString& dir,const QString& pkg,const QString& pin){
     const auto stem=render("MIDI-Out",Bus(1));
     CHECK(stem && silent(*stem));
     key(w,Qt::Key_F7);pump();CHECK(a->isVisible());
-    drag(a,{a->xAt(0),27},{a->xAt(4*PPQ),27});
+    drag(a,{a->xAt(0),27},{a->xAt(4*PPQ),27},Qt::ControlModifier);
     CHECK((w.song.cycle==Cycle{0,4*PPQ}) && w.sound.looping());
     tap(a,a->cell(0,0).center());
     CHECK(w.grab().save(dir+"/Routing.png"));
@@ -312,7 +315,12 @@ int voiceSmoke(const QString& dir,const QString& pkg,const QString& pin){
     auto* keys=w.findChild<QWidget*>("midiKeys1");
     CHECK(route && route->isVisible() && route->text()=="Port 17" && keys && keys->isVisible());
     auto chooseEffect=[&](bool effect){
-        w.picker(effect,0);pump();
+        if(effect){
+            auto* opener=w.mixer->findChild<QAbstractButton*>("mixerAddPlugin");
+            if(!opener || !opener->isVisible())return false;
+            tap(opener,opener->rect().center());
+        }else w.picker(false,0);
+        pump();
         auto* picker=qobject_cast<QDialog*>(QApplication::activeModalWidget());
         if(!picker)return false;
         auto* query=picker->findChild<QLineEdit*>("catalogSearch");
@@ -398,20 +406,57 @@ int voiceSmoke(const QString& dir,const QString& pkg,const QString& pin){
         const auto across=render("Different-Port");
         CHECK(across && std::abs(fundamental(*across,0)-220.)<1.);
         in->setValue(17);pump();reopened->close();pump();
-        CHECK(effect(true));CHECK(w.song.rack.bus[0].count==2);
+        auto chooseSlot=[&](Window& studio,int position){
+            QAbstractButton* button=nullptr;
+            for(auto* candidate:studio.mixer->findChildren<QAbstractButton*>())
+                if(candidate->isVisible() && candidate->property("fxRow").isValid() &&
+                   candidate->property("fxRow").toInt()==position)button=candidate;
+            if(!button)return false;
+            tap(button,button->rect().center());pump();
+            auto* menu=qobject_cast<QMenu*>(QApplication::activePopupWidget());
+            auto* item=menu?menu->findChild<QAction*>("insert_org.ayaori.neptunia"):nullptr;
+            if(!item || !item->isEnabled() || menu->findChild<QAction*>("add_neptunia"))return false;
+            // Do not hang on a repeated prompt: fail by refusing it.
+            QObject lifetime;
+            QTimer::singleShot(0,&lifetime,[]{
+                if(auto* box=qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+                   box && box->objectName()=="ayEffectTrust")box->reject();
+            });
+            menu->close();item->trigger();pump();return true;
+        };
+        CHECK(chooseSlot(w,6));
+        CHECK(w.song.rack.bus[0].count==2 && w.song.rack.bus[0].row(1)==6);
+        auto* duplicate=effectDialog(w,0,2);CHECK(duplicate && duplicate->isWindow() && !duplicate->isModal());
+        duplicate->close();pump();
         w.edit([&]{w.song.rack.bus[0].entries[1].mix=0;});
         const auto stacked=render("Stacked");
         CHECK(stacked && stacked->pcm==raised->pcm);
         w.edit([&]{w.song.rack.bus[0].entries[1].power(false);});
         const auto bypass=render("Bypass-second");
         CHECK(bypass && bypass->pcm==raised->pcm);
-        const auto save=dir+"/External-Neptunia.ayaori";
+        const auto save=root.filePath("External-Neptunia.ayaori");
         CHECK(w.saveAs(save));
         auto reload=std::make_unique<Song>(readSong(pathOf(save)));
         CHECK(reload->rack.bus[0]==w.song.rack.bus[0]);
         w.openFile(save);pump();
         const auto replay=render("Reopened");
         CHECK(replay && replay->pcm==raised->pcm);
+        // Existing permission, but no project or running instance.
+        {
+            auto again=std::make_unique<Window>(true,root.filePath("studio.json"),folder);
+            again->resize(1440,900);again->show();again->activateWindow();pump();
+            Folders paths;paths.systemVst3=false;
+            CHECK(paths.add(Source::Plugins,pkg)==FolderResult::Added);
+            again->library->scan(paths);
+            QElapsedTimer scanner;scanner.start();
+            while(again->library->scanning() && scanner.elapsed()<5000)QApplication::processEvents(QEventLoop::AllEvents,20);
+            CHECK(!again->library->scanning());
+            key(*again,Qt::Key_F9);pump();again->mixer->inspect(devices::Master);pump();
+            CHECK(!again->ay->effectReady(pin.toStdString()) && chooseSlot(*again,6));
+            auto& master=again->song.rack.bus[devices::Master];
+            CHECK(master.count==1 && master.row(0)==6 && again->ay->effectReady(pin.toStdString()));
+            CHECK(effectDialog(*again,devices::Master,1));
+        }
         // A fresh user profile is not authorized by the saved project.
         auto cleanOwner=std::make_unique<Window>(true,root.filePath("no-grants.json"),folder);
         auto& clean=*cleanOwner;clean.resize(1440,900);clean.show();pump();

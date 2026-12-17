@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "window.hpp"
+#include "curve_view.hpp"
 #include "../project_assets.hpp"
 #include "audio_clip_view.hpp"
 #include "audio_editor.hpp"
@@ -152,6 +153,14 @@ Arrangement::Arrangement(Window& owner):TimelinePane(owner){
     addCurve->setParent(this);
     addCurve->setObjectName("addAutomationClip");
     connect(addCurve,&QToolButton::clicked,this,[this]{chooseAutomation(w.track);});
+    selectClips=new Button(G::Select,"Select clips · Drag a box · Ctrl-click toggles · Shift adds",true);
+    selectClips->setObjectName("selectClips");
+    selectClips->setParent(this);
+    selectClips->setCheckable(true);
+    connect(selectClips,&QToolButton::clicked,this,[this]{
+        cancel();setFocus();
+        w.status->setText("Drag a box to select. Drag a selected clip to move the group. Ctrl-click toggles.");
+    });
     installViewMenu();
     scroll=new QScrollBar(Qt::Vertical,this);
     scroll->hide();bindTimeline();
@@ -173,7 +182,7 @@ Arrangement::Arrangement(Window& owner):TimelinePane(owner){
     });
     setMinimumWidth(350);
 }
-int Arrangement::left() const{return width()<820?148:176;}
+int Arrangement::left() const{return w.prefs.touch?200:width()<820?148:176;}
 int Arrangement::head() const{return w.prefs.touch?54:42;}
 int Arrangement::lineHeight() const{return (w.prefs.touch?92:72)+rowZoom*12;}
 int Arrangement::span() const{return std::max(1,width()-left()-(scroll->isHidden()?0:scroll->width()));}
@@ -230,13 +239,19 @@ void Arrangement::sync(){
     addRows(-1); // unassigned song automation, e.g. a legacy tempo map
     for(int i=0;i<int(w.song.tracks.size());++i)if(w.song.tracks[i].active)addRows(i);
     if(selectedId && !w.song.clipById(selectedId))selectedId=0;
+    std::erase_if(clips,[&](const auto& c){
+        const auto& tr=w.song.tracks[c.track];
+        return !tr.active || c.audio!=tr.isAudio() || tr.clips[c.audio?0:c.index].id!=c.id ||
+            (c.audio?c.index>=tr.audioCount():tr.clips[c.index].notes.empty());
+    });
     const int h=head(),size=w.prefs.touch?44:32;
-    const int inset=std::min(12,(left()-3*size-8)/2);
+    const int inset=std::min(12,(left()-4*size-12)/2);
     addTrack->setFixedSize(size,size);addTrack->move(inset,(h-size)/2);
     addTrack->setEnabled(w.freeTrack()>=0);
     addTrack->setToolTip(addTrack->isEnabled()?"Add instrument track   Ctrl+Shift+T":
         QString("All %1 instrument tracks are in use.").arg(w.song.tracks.size()));
     addCurve->setFixedSize(size,size);addCurve->move(inset+size+4,(h-size)/2);
+    selectClips->setFixedSize(size,size);selectClips->move(inset+2*(size+4),(h-size)/2);
     viewKey->setFixedSize(size,size);viewKey->move(left()-size-inset,(h-size)/2);
     const int available=std::max(1,bottom()-h);
     scroll->setGeometry(width()-12,h,12,available);
@@ -251,6 +266,7 @@ void Arrangement::sync(){
 void Arrangement::resizeEvent(QResizeEvent*){sync();}
 void Arrangement::reveal(int track,int id){
     selectedId=id;
+    if(id)clips.clear();
     const auto* clip=w.song.clipById(id);
     int row=clip?rowFor(ownerRow(*clip),clip->target):rowFor(track);
     if(row<0)return;
@@ -266,7 +282,8 @@ void Arrangement::cancel(){
     cancelHand();
     if(dropEntry>=0)w.browser->catalog->previewDrop(false);
     dropRow=dropEntry=-1;
-    if(audioDrag || (curve && curve->kind==CurveDrag::Point))QToolTip::hideText();
+    if(audioDrag || (curve && (curve->kind==CurveDrag::Point || curve->kind==CurveDrag::Bend)))QToolTip::hideText();
+    scrub=false;clipBox.reset();groupMove.reset();
     range.reset();curve.reset();block.reset();audioDrag.reset();unsetCursor();update();
 }
 void Arrangement::drawRuler(QPainter& p){
@@ -372,18 +389,7 @@ void Arrangement::drawAutomation(QPainter& p,const Automation& a,QRect box){
         line(p,x,box.top()+4,x,box.top()+title-4,handle);
     p.setRenderHint(QPainter::Antialiasing);
     auto pointFor=[&](const Key& k){return QPointF(curveX(box,xAt(k.tick)),curveY(w,box,a.target,k.value));};
-    QPainterPath path;
-    path.moveTo(pointFor(a.keys.front()));
-    for(size_t i=1;i<a.keys.size();++i){
-        auto next=pointFor(a.keys[i]);
-        if(a.keys[i-1].hold)path.lineTo(next.x(),pointFor(a.keys[i-1]).y());
-        path.lineTo(next);
-    }
-    p.setPen(QPen(color,1.8));p.drawPath(path);
-    path.lineTo(box.right(),box.bottom());path.lineTo(box.left(),box.bottom());path.closeSubpath();
-    QColor wash=color;wash.setAlpha(48);p.fillPath(path,wash);
-    p.setBrush(floorInk);
-    for(const auto& k:a.keys)p.drawEllipse(pointFor(k),3.25,3.25);
+    curves::draw(p,a,pointFor,color,box.bottom(),w.prefs.touch);
     p.restore();
 }
 void Arrangement::paintEvent(QPaintEvent* event){
@@ -504,6 +510,7 @@ void Arrangement::paintEvent(QPaintEvent* event){
             text(p,label.adjusted(8,0,-8,0),caption,color,size,true,Qt::AlignLeft|Qt::AlignVCenter);
         }
     }
+    drawSelection(p);
     p.restore();
     drawRuler(p);
     cursorLine(p,QRect(left(),braceHeight(w),span(),bottom()-braceHeight(w)),page.first,page.length,w.tick());
@@ -650,9 +657,6 @@ void Arrangement::trackMenu(int t,int first,QPoint screen){
     }
     menu.exec(screen);
 }
-void Arrangement::removeSelected(){
-    if(selectedId)w.removeAutomation(selectedId);
-}
 int Arrangement::hitPoint(const Automation& a,QPoint point) const{
     auto radius=w.prefs.touch?14.:8.;
     int result=-1;
@@ -661,6 +665,9 @@ int Arrangement::hitPoint(const Automation& a,QPoint point) const{
         if(dist<radius){result=i;radius=dist;}
     }
     return result;
+}
+int Arrangement::hitBend(const Automation& clip,QPoint pos) const{
+    return curves::hitBend(clip,pos,w.prefs.touch,[&](const Key& k){return automationPoint(clip.id,k);});
 }
 void Arrangement::changePoint(Automation& a,int index,QPoint position,Qt::KeyboardModifiers mods) const{
     const auto* def=describe(a.target);
@@ -700,9 +707,17 @@ void Arrangement::curveMenu(const Automation& a,QPoint pos){
             });
         }
     }else{
-        if(index+1<int(selected.keys.size()) && !describe(a.target)->stepped)
-            menu.addAction(selected.keys[index].hold?"Linear to next point":"Hold to next point",this,
-                [&,index]{selected.keys[index].hold=!selected.keys[index].hold;apply();});
+        if(index+1<int(selected.keys.size()) && !describe(a.target)->stepped){
+            auto segment=[&](QString text,int tension,bool hold=false){
+                menu.addAction(text,this,[&,index,tension,hold]{
+                    selected.keys[index].hold=hold;selected.keys[index].tension=tension;apply();
+                });
+            };
+            segment("Linear to next point",0);
+            segment("Ease in · late",-50);
+            segment("Ease out · early",50);
+            segment("Hold to next point",0,true);
+        }
         if(index>0 && index+1<int(selected.keys.size()))
             menu.addAction("Remove point",this,[&,index]{selected.keys.erase(selected.keys.begin()+index);apply();});
     }
@@ -714,13 +729,15 @@ void Arrangement::curveMenu(const Automation& a,QPoint pos){
 void Arrangement::beginCurve(const Automation& a,QPoint pos){
     selectedId=a.id;
     auto r=automationRect(a.id);
-    const auto index=hitPoint(a,pos);
+    auto index=hitPoint(a,pos);
     auto kind=CurveDrag::Move;
     if(index>=0)kind=CurveDrag::Point;
+    else if((index=hitBend(a,pos))>=0)kind=CurveDrag::Bend;
     else if(handle(w,pos.x(),r.left(),r.right()+1)<0)kind=CurveDrag::Start;
     else if(handle(w,pos.x(),r.left(),r.right()+1)>0)kind=CurveDrag::End;
     curve=CurveDrag{kind,a,a,tickAt(pos.x()),index};
-    setCursor(kind==CurveDrag::Start || kind==CurveDrag::End?Qt::SizeHorCursor:Qt::ArrowCursor);
+    if(kind==CurveDrag::Bend)setCursor(Qt::SizeVerCursor);
+    else setCursor(kind==CurveDrag::Start || kind==CurveDrag::End?Qt::SizeHorCursor:Qt::ArrowCursor);
     update();
 }
 void Arrangement::updateDraft(QPoint pos,Qt::KeyboardModifiers mods){
@@ -748,7 +765,11 @@ void Arrangement::updateDraft(QPoint pos,Qt::KeyboardModifiers mods){
     if(curve){
         auto& d=*curve;
         d.allowed=true;
-        if(d.kind==CurveDrag::Point){
+        if(d.kind==CurveDrag::Bend){
+            const int amount=curves::bend(d.original,d.point,pos.y()-press.y(),mods.testFlag(Qt::ShiftModifier));
+            d.draft.keys[d.point].tension=amount;
+            QToolTip::showText(mapToGlobal(pos+QPoint(10,-22)),QString("Bend %1%").arg(amount),this);
+        }else if(d.kind==CurveDrag::Point){
             if(pos==press && d.draft.keys.size()==d.original.keys.size()){
                 d.draft=d.original;d.moved=false;unsetCursor();QToolTip::hideText();update();return;
             }
@@ -775,6 +796,7 @@ void Arrangement::updateDraft(QPoint pos,Qt::KeyboardModifiers mods){
         d.moved=d.draft!=d.original;
         if(!d.allowed)setCursor(Qt::ForbiddenCursor);
         else if(d.kind==CurveDrag::Start || d.kind==CurveDrag::End)setCursor(Qt::SizeHorCursor);
+        else if(d.kind==CurveDrag::Bend)setCursor(Qt::SizeVerCursor);
         else if(d.kind==CurveDrag::Point)
             setCursor(d.moved && (pos-press).manhattanLength()>=QApplication::startDragDistance()
                       ?Qt::ClosedHandCursor:Qt::ArrowCursor);
@@ -811,18 +833,42 @@ void Arrangement::updateDraft(QPoint pos,Qt::KeyboardModifiers mods){
 }
 bool Arrangement::event(QEvent* e){
     const auto kind=e->type();
-    const bool captured=range || curve || block || audioDrag;
+    const bool captured=range || curve || block || audioDrag || selectionGesture();
     if(panEvent(e,captured || dropRow>=0))return true;
     if(hand)return QWidget::event(e);
+    if((kind==QEvent::ShortcutOverride || kind==QEvent::KeyPress) && !captured &&
+            static_cast<QKeyEvent*>(e)->matches(QKeySequence::SelectAll)){
+        if(kind==QEvent::KeyPress){
+            selectedId=0;
+            clips=clipsIn({xAt(0),-scroll->maximum(),xAt(MaxSongTicks)-xAt(0),scroll->maximum()*2+height()});
+            update();
+        }
+        e->accept();return true;
+    }
     if(kind==QEvent::ToolTip && !captured){
         auto* help=static_cast<QHelpEvent*>(e);
         const auto pos=help->pos();
         const int row=rowAt(pos.y());
+        if(pos.x()>=left() && pos.y()<head()){
+            QToolTip::showText(help->globalPos(),"Click or drag to seek · Ctrl-drag to loop · Double-click to clear range",this);
+            return true;
+        }
         if(row>=0 && !rows[row].target && pos.x()<left() && w.missingTrack(rows[row].track)){
             const auto title=w.trackTitle(rows[row].track).toHtmlEscaped();
             const auto tip="<span>"+title+"</span><br>Missing file or plug-in. Right-click to relink.";
             QToolTip::showText(help->globalPos(),tip,this,QRect(0,band(row).y(),left(),band(row).height()));
             return true;
+        }
+        if(row>=0 && rows[row].target && pos.x()>=left()){
+            for(const auto& clip:w.song.automation){
+                const auto box=automationRect(clip.id);
+                if(!box.contains(pos))continue;
+                QString hint=caption(w,clip.target,ownerRow(clip)).toHtmlEscaped();
+                hint+=hitBend(clip,pos)>=0?"<br>Drag vertically to bend. Shift: fine. Right-click: reset.":
+                    "<br>Right-click to add a point. Drag circles to move points. Double-click to edit.";
+                QToolTip::showText(help->globalPos(),hint,this,QRect(pos-QPoint(2,2),QSize(5,5)));
+                return true;
+            }
         }
         if(row>=0 && rows[row].target && bound(*rows[row].target)){
             const auto target=*rows[row].target;
@@ -886,6 +932,13 @@ bool Arrangement::event(QEvent* e){
 }
 void Arrangement::mouseMoveEvent(QMouseEvent* e){
     const auto pos=e->position().toPoint();
+    if(selectionGesture()){selectionDraft(pos);return;}
+    const bool body=(block && !block->resize) || (audioDrag && audioDrag->hit.kind==AudioHit::Body);
+    if(body && clips.size()==1 && pos.y()>=head() && rowAt(pos.y())>=0 &&
+       rowAt(pos.y())!=rowAt(press.y()) && std::abs(pos.y()-press.y())>=lineHeight()/2){
+        groupMove=GroupMove{std::make_unique<Song>(w.song),block?block->anchor:audioDrag->anchor};
+        block.reset();audioDrag.reset();selectionDraft(pos);return;
+    }
     if(range || curve || block || audioDrag){
         updateDraft(pos,e->modifiers());return;
     }
@@ -898,7 +951,7 @@ void Arrangement::updatePointer(QPoint pos,Qt::KeyboardModifiers mods){
     if(pos.y()<head()){
         auto cycle=w.song.loopRange();
         int a=xAt(cycle.first),b=xAt(cycle.end);
-        if(pos.y()<braceHeight(w) && (w.song.cycle!=Cycle{} || w.sound.looping()) &&
+        if(pos.y()<braceHeight(w) && w.song.cycle!=Cycle{} &&
                 !mods.testFlag(Qt::ControlModifier)){
             if(handle(w,x,a,b)){setCursor(Qt::SizeHorCursor);return;}
             if(x>a && x<b && w.song.cycle!=Cycle{}){setCursor(Qt::ArrowCursor);return;}
@@ -913,6 +966,7 @@ void Arrangement::updatePointer(QPoint pos,Qt::KeyboardModifiers mods){
             const auto r=automationRect(clip.id);
             if(!r.contains(pos))continue;
             if(hitPoint(clip,pos)>=0){setCursor(Qt::ArrowCursor);return;}
+            if(hitBend(clip,pos)>=0){setCursor(Qt::SizeVerCursor);return;}
             if(handle(w,x,r.left(),r.right()+1)){setCursor(Qt::SizeHorCursor);return;}
             setCursor(Qt::ArrowCursor);return;
         }
@@ -928,7 +982,7 @@ void Arrangement::updatePointer(QPoint pos,Qt::KeyboardModifiers mods){
     }
     for(int s=0;s<int(track.clips.size());++s){
         auto r=cell(line.track,s);
-        if(!track.clips[s].notes.empty() && r.contains(pos) && r.right()-x<grip(w)){
+        if(!track.clips[s].notes.empty() && r.contains(pos) && r.right()-x<std::min(grip(w),r.width()/3)){
             setCursor(Qt::SizeHorCursor);return;
         }
     }
@@ -939,6 +993,7 @@ void Arrangement::mousePressEvent(QMouseEvent* e){
     const auto pos=e->position().toPoint();
     const int x=pos.x(),y=pos.y(),tick=tickAt(x);
     const bool right=e->button()==Qt::RightButton;
+    if(selectionGesture())return;
     press=pos;
     setFocus();
     if(y<head()){
@@ -946,17 +1001,24 @@ void Arrangement::mousePressEvent(QMouseEvent* e){
         auto cycle=w.song.loopRange();
         int start=xAt(cycle.first),end=xAt(cycle.end);
         auto kind=RangeDrag::Select;
-        if(y<braceHeight(w) && (w.song.cycle!=Cycle{} || w.sound.looping()) &&
+        if(y<braceHeight(w) && w.song.cycle!=Cycle{} &&
                 !right && !(e->modifiers()&Qt::ControlModifier)){
             if(handle(w,x,start,end)<0)kind=RangeDrag::Start;
             else if(handle(w,x,start,end)>0)kind=RangeDrag::End;
             else if(w.song.cycle!=Cycle{} && x>=start && x<end)kind=RangeDrag::Move;
+        }
+        // The entire lower ruler is a scrub surface. Ordinary mouse jitter
+        // cannot arm looping or put a range edit in the undo stack.
+        if(!right && !e->modifiers().testFlag(Qt::ControlModifier) && kind==RangeDrag::Select){
+            scrub=true;selectionDraft(pos);return;
         }
         range=RangeDrag{kind,tick,cycle,e->button()};
         setCursor(kind==RangeDrag::Start || kind==RangeDrag::End?Qt::SizeHorCursor:Qt::ArrowCursor);
         return;
     }
     const int row=rowAt(y);
+    if(!right && selectionPress(pos,e->modifiers()))return;
+    if(x<left() || (row>=0 && rows[row].target))clips.clear();
     if(row<0){
         selectedId=0;
         if(right)trackMenu(-1,x<left()?-1:std::min(tick,MaxSongTicks-Step),e->globalPosition().toPoint());
@@ -970,6 +1032,14 @@ void Arrangement::mousePressEvent(QMouseEvent* e){
             selectedId=clip.id;
             const auto body=automationRect(clip.id);
             const int point=hitPoint(clip,pos);
+            if(right && point<0){
+                const int bend=hitBend(clip,pos);
+                if(bend>=0 && clip.keys[bend].tension){
+                    const int id=clip.id;
+                    w.edit([&]{for(auto& c:w.song.automation)if(c.id==id)c.keys[bend].tension=0;});
+                    return;
+                }
+            }
             if((right || e->modifiers().testFlag(Qt::ControlModifier)) && point<0 &&
                     y>=body.top()+titleHeight(w) && clip.keys.size()<256){
                 // Add a node in place. One press-drag-release, one history entry.
@@ -1022,12 +1092,17 @@ void Arrangement::mousePressEvent(QMouseEvent* e){
     w.select(t,s<0?w.slot:s);
     if(s>=0 && !w.song.tracks[t].clips[s].notes.empty()){
         const auto p=w.song.tracks[t].placements[s];
-        const bool resize=cell(t,s).right()-x<grip(w);
+        const auto body=cell(t,s);
+        const bool resize=body.right()-x<std::min(grip(w),body.width()/3);
         block=PlacementDrag{t,s,tick,p,p,resize};
         if(resize)setCursor(Qt::SizeHorCursor);
     }
 }
 void Arrangement::mouseReleaseEvent(QMouseEvent* e){
+    if(selectionGesture()){
+        if(e->button()==Qt::LeftButton)selectionRelease(e->position().toPoint());
+        return;
+    }
     // A coalesced mouse/touch stream may deliver the final position only on release.
     if(range || block || curve || audioDrag)updateDraft(e->position().toPoint(),e->modifiers());
     if(audioDrag){
@@ -1047,7 +1122,7 @@ void Arrangement::mouseReleaseEvent(QMouseEvent* e){
     if(curve){
         auto d=std::move(*curve);
         curve.reset();unsetCursor();update();
-        if(d.kind==CurveDrag::Point)QToolTip::hideText();
+        if(d.kind==CurveDrag::Point || d.kind==CurveDrag::Bend)QToolTip::hideText();
         if(d.allowed && d.moved)for(auto& clip:w.song.automation)if(clip==d.original){
             w.edit([&]{clip=d.draft;});
             reveal(w.track,d.draft.id);break;
@@ -1068,7 +1143,7 @@ void Arrangement::mouseDoubleClickEvent(QMouseEvent* e){
     const auto pos=e->position().toPoint();
     cancel();
     if(pos.y()<head()){
-        if(pos.x()>=left())editCycle({});
+        if(pos.x()>=left() && w.song.cycle!=Cycle{})editCycle({});
         return;
     }
     const auto i=rowAt(pos.y());

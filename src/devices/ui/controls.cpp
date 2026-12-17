@@ -124,8 +124,13 @@ void Button::paintEvent(QPaintEvent*) {
         p.setPen(QPen(color,1.8,Qt::SolidLine,Qt::RoundCap));
         p.drawLine(centre-QPoint(6,0),centre+QPoint(6,0));
         p.drawLine(centre-QPoint(0,6),centre+QPoint(0,6));
-        label(p,QRect(88,0,width()-94,height()),property("mixerTools").toBool()?"Mixer tools…":"Add effect…",color,14,
-              Qt::AlignVCenter|Qt::AlignLeft,QFont::DemiBold);
+        const bool numbered=property("fxRow").isValid();
+        label(p,QRect(88,0,width()-120,height()),numbered?"Empty slot":"Add effect…",color,13,
+              Qt::AlignVCenter|Qt::AlignLeft,QFont::Medium);
+        if(numbered){
+            const int x=width()-18,y=height()/2;
+            p.drawLine(x-4,y-2,x,y+2);p.drawLine(x,y+2,x+4,y-2);
+        }
     } else if (style == Tab) {
         p.fillRect(rect(),light ? (selected?colors.button().color():underMouse()
                     ?colors.base().color().darker(104):colors.base().color())

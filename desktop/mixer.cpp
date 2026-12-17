@@ -4,6 +4,7 @@
 #include "audio_editor.hpp"
 #include "audio_clip_view.hpp"
 #include "ay_host.hpp"
+#include "library.hpp"
 #include "channels.hpp"
 #include "control_lane.hpp"
 #include "effect_editor.hpp"
@@ -477,7 +478,7 @@ struct Mixer::Surface final:QWidget{
         plug=new MixerKey("+ Plug-in…");plug->setSizePolicy(QSizePolicy::Fixed,QSizePolicy::Fixed);plug->setFixedWidth(108);plug->setObjectName("mixerAddPlugin");
         info->addWidget(plug);
         connect(plug,&QPushButton::clicked,this,[this]{
-            if(focus<Master && !isMidi(focus) && !w.song.tracks[focus].ay.binding)w.picker(true,focus);
+            if(!isMidi(focus))w.picker(true,focus);
         });
         fxButton=new MixerKey("VST3…");fxButton->setSizePolicy(QSizePolicy::Fixed,QSizePolicy::Fixed);fxButton->setFixedWidth(82);fxButton->setObjectName("vstMixer");
         info->addWidget(fxButton);
@@ -505,6 +506,37 @@ struct Mixer::Surface final:QWidget{
         masterScope=new Analyzer;masterScope->setObjectName("emptyMasterMonitor");
         rack->setChainMonitor(masterScope);
         rack->setInsertOpener([this](int target,int id){w.editEffect(target,id);});
+        rack->setInstalledEffects([this](QMenu* menu,int bus,int anchor,bool replace,int position){
+            if(isMidi(bus))return;
+            // Only chain-compatible FX, never instruments, factory presets
+            // or an uninstalled legacy Neptunia. Capture a value: a rescan
+            // can replace every library entry while the menu is visible.
+            for(int i=0;i<w.library->rowCount();++i){
+                const auto* entry=w.library->entry(i);
+                if(!entry || entry->role!=Role::Effect || entry->device!=Device::Ayplug ||
+                   !pluginEntry(*entry))continue;
+                auto* item=menu->addAction(QString(entry->name).replace("&","&&"));
+                item->setObjectName("insert_"+entry->ayId);
+                item->setToolTip(Qt::convertFromPlainText(entry->location));
+                connect(item,&QAction::triggered,this,[this,bus,anchor,replace,position,e=*entry]{
+                    if(focus!=bus || !channelVisible(w.song,bus) || isMidi(bus))return;
+                    w.ay->attachEffect(e,bus,anchor,replace,position);
+                });
+            }
+            // VST3 has its own pre-rack operator in this engine. Never lie
+            // about insertion order, or let Replace destroy another slot.
+            if(!anchor && !replace && bus<Master && !w.song.tracks[bus].ay.binding){
+                auto* vst=menu->addAction("VST3 · Before slots…");
+                vst->setObjectName("chooseExternalVstFx");
+                connect(vst,&QAction::triggered,this,[this,bus]{
+                    if(focus==bus && channelVisible(w.song,bus) && !isMidi(bus))w.picker(true,bus,0,false,true);
+                });
+            }
+            auto* folders=menu->addAction("Plug-in folders…");
+            folders->setObjectName("effectFolders");
+            connect(folders,&QAction::triggered,this,[this]{w.settings(SettingsPage::Plugins);});
+            menu->addSeparator();
+        });
         rack->setSlotCapture([this](int target,int id,bool bypass,int amount)->std::function<void()>{
             for(auto* editor:std::as_const(w.effectEditors))
                 if(editor->matches(target,id))return editor->captureSlot(bypass,amount);
@@ -662,7 +694,7 @@ struct Mixer::Surface final:QWidget{
             for(int j=0;j<chain.count;j++){
                 const auto* voice=std::get_if<devices::Neptunia>(&chain.entries[j].settings);
                 if(voice && voice->enabled && voice->port==send.midiPort)
-                    names<<QString("%1 · Neptunia %2").arg(channelName(w.song,t)).arg(j+1);
+                    names<<QString("%1 · Neptunia %2").arg(channelName(w.song,t)).arg(chain.row(j)+1);
             }
         }
         receivers->setText(!send.enabled?"MIDI Out is off.":names.isEmpty()?"No receiver on this port.":names.join("\n"));
@@ -842,9 +874,9 @@ struct Mixer::Surface final:QWidget{
         section->setVisible(!analyzerOn);
         const bool track=focus<Master && !midiOnly;
         const bool external=track && w.song.tracks[focus].externalFx.source.binding;
-        const bool canLoad=track && !w.song.tracks[focus].ay.binding;
-        plug->setVisible(canLoad);
-        plug->setToolTip(external?"Replace the VST3 effect":"Choose an installed effect");
+        rack->setTouchRows(w.prefs.touch);
+        plug->setVisible(!midiOnly);
+        plug->setToolTip("Search installed effect plug-ins");
         fxButton->setVisible(external);
         if(external)fxButton->setToolTip(w.song.tracks[focus].externalFx.bypass?"VST3 · Bypassed":"VST3 effect options");
         const int cap=w.prefs.touch?44:34;

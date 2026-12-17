@@ -31,6 +31,7 @@ bool Automation::valid() const {
     for (auto& k : keys) {
         if (k.tick<=previous || k.value<d->min || k.value>d->max || (d->stepped && !k.hold))
             return false;
+        if(k.tension && (k.hold || k.tick==end || k.tension < -100 || k.tension>100))return false;
         if(bound(target) && d->stepped && info.encode(info.native(k.value))!=k.value)return false;
         previous=k.tick;
     }
@@ -58,6 +59,7 @@ double Automation::at(int tick) const {
     const auto& a=keyAt(*this,tick);
     if (a.hold || a.tick==tick) return a.value;
     const auto& b=*(&a+1);
+    if(a.tension)return a.value+(b.value-a.value)*a.progress(double(tick-a.tick)/(b.tick-a.tick));
     return a.value+double(b.value-a.value)*(tick-a.tick)/(b.tick-a.tick);
 }
 const Automation* Song::find(Target t) const {
@@ -195,10 +197,19 @@ ClockMap timelineRange(const Song& s,int rate,int horizon){
     for (size_t j=1;j<a->keys.size();++j) {
         auto from=a->keys[j-1], to=a->keys[j];
         if(from.tick==to.tick)continue;
-        const double slope=from.hold?0.:double(to.value-from.value)/(to.tick-from.tick);
-        TempoSegment k{from.tick,int(std::lround(origin)),origin,double(from.value),slope};
-        result.boundaries.push_back(k);
-        origin=k.at(to.tick,rate);
+        // Preserve the clock's closed-form inverse. Subdivide only bent
+        // ramps; the MIDI writer consumes these same clock segments.
+        const int length=to.tick-from.tick;
+        const int pieces=from.tension && from.value!=to.value?std::min(length,48):1;
+        double bpm=from.value;
+        int start=from.tick;
+        for(int i=1;i<=pieces;++i){
+            const int tick=from.tick+length*i/pieces;
+            const double next=from.hold?bpm:from.value+(to.value-from.value)*from.progress(double(tick-from.tick)/length);
+            TempoSegment k{start,int(std::lround(origin)),origin,bpm,(next-bpm)/(tick-start)};
+            result.boundaries.push_back(k);
+            origin=k.at(tick,rate);bpm=next;start=tick;
+        }
     }
     return result;
 }
@@ -210,6 +221,11 @@ static ControlTick sample(const std::vector<Key>& keys,int tick) noexcept {
     if(from.hold || after==keys.end())return {double(from.value),0.};
     const double change=after->value-from.value;
     const int span=after->tick-from.tick;
+    if(from.tension){
+        const auto initial=from.progress(double(tick-from.tick)/span);
+        const auto next=from.progress(double(tick-from.tick+1)/span);
+        return {from.value+change*initial,change*(next-initial)};
+    }
     return {from.value+change*(tick-from.tick)/span,change/span};
 }
 ControlTick MotionMap::operator[](int tick) const noexcept {

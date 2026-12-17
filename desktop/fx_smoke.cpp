@@ -171,7 +171,28 @@ int fxSmoke(const QString& dir){
     std::printf("Window %d x %d, rack %d x %d, list height %d, inspector visible %d\n",
                 w.width(),w.height(),rack->width(),rack->height(),list->height(),time && time->isVisible());
     CHECK(w.size()==QSize(1440,900) && time && time->isVisible());
-    CHECK(list->height()==InsertList::Row*10);
+    // Ten distinct populated slots plus the next empty slot, not the
+    // old inspector's fixed row pitch. Check all hit targets fit.
+    const auto tenPlusVacancy=[&]{
+        auto* next=list->findChild<QWidget*>("nextInsert");
+        if(!next || !next->isVisible() || !next->isEnabled() ||
+           next->property("fxRow").toInt()!=10 || !list->rect().contains(next->geometry()))return false;
+        const int pitch=next->height();
+        if(pitch<32 || next->y()!=10*pitch || list->height()!=11*pitch)return false;
+        std::array<bool,10> seen{};
+        for(int id=1;id<=10;++id){
+            const auto row=list->bounds(id,InsertList::Name);
+            if(!list->rect().contains(row) || row.height()!=pitch || row.y()%pitch!=0 ||
+               row.y()/pitch>=10 || seen[row.y()/pitch])return false;
+            seen[row.y()/pitch]=true;
+            for(auto part:{InsertList::Grip,InsertList::Power,InsertList::Mix,InsertList::Menu}){
+                const auto hit=list->bounds(id,part);
+                if(!list->rect().contains(hit) || hit.y()!=row.y() || hit.intersects(row))return false;
+            }
+        }
+        return true;
+    };
+    CHECK(tenPlusVacancy());
     if(w.sound.looping())w.loop->click();
     CHECK(!w.sound.looping() && click("play") && w.sound.playing());
     const auto plan=compile(w.song);
@@ -223,7 +244,7 @@ int fxSmoke(const QString& dir){
     std::printf("Play and File Export: %d PCM samples identical; %d differ from dry. Peak %d/32767\n",plan.frames*2,diff,peak);
     CHECK(diff>plan.frames && peak<32767);
     w.resize(1100,720);pump();CHECK(w.size()==QSize(1100,720));
-    CHECK(rack->width()<480 && rack->isVisible() && list->height()==10*InsertList::Row);
+    CHECK(rack->width()<480 && rack->isVisible() && tenPlusVacancy());
     CHECK(w.grab().save(dir+"/Studio-compact.png"));
     CHECK(click("showAnalysis") && click("showRack") && w.song==wanted);
     CHECK(click("fxView") && time->isVisible());

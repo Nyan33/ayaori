@@ -31,7 +31,7 @@ struct Host final:QObject {
     void menu(QMenu* project);
     void attach(const Entry&,int target,bool relink=false);
     void relink(int target);
-    void attachEffect(const Entry&,int bus,int anchor,bool replace);
+    void attachEffect(const Entry&,int bus,int anchor,bool replace,int position=-1);
     bool effectReady(const std::string& pin) const;
     devices::ExternalEffectFactory effects(const Song&,bool strict=false) const;
     void open(int target);
@@ -48,7 +48,7 @@ struct Host final:QObject {
     AyAudio snapshot(const Song&) const;
     Printer printer() const;
     uint32_t meters(int t,uint8_t*,uint32_t) const noexcept;
-    bool preview(int t,uint32_t id,int midi,float velocity,uint32_t parameter=0,int program=0);
+    bool preview(int t,uint64_t id,int midi,float velocity,uint32_t parameter=0,int program=0);
     Media bank(int t) const;
     int chooseBank(int t,bool relink,QWidget* dialogOwner=nullptr,
                    sdk::BankPtr generated={},std::function<bool()> stillCurrent={});
@@ -57,7 +57,13 @@ struct Host final:QObject {
     bool mediaReady(int t) const;
     void endPreview(int t,uint32_t id=0);
 private:
-    struct Grant { Package pkg;bool remember=false;Code code;QString error{}; };
+    struct Grant {
+        Package pkg;
+        bool remember=false;
+        Code code;
+        QString error{};
+        QString declinedCompanion{}; // recognition only; never authorizes an editor
+    };
     struct Lane {
         Code code;
         std::shared_ptr<const Song> input;
@@ -81,12 +87,11 @@ private:
     void findBank(int target);
     std::array<Lane,MaxTracks> lanes;
     int previewTrack=-1;
-    uint32_t previewId=0;
-    uint64_t previewTicket=0;
+    std::weak_ptr<const AyBinding> previewBinding;
     unsigned previewGeneration=0;
     bool playQueued=false;
     void consent(int target,const Package&,bool keep);
-    void accept(int target,Package,bool remember,bool keep);
+    void accept(int target,Package,bool remember,bool keep,QString declinedCompanion);
     void remember();
     void readGrants();
     void schedule(int target);

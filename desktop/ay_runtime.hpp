@@ -10,6 +10,7 @@ namespace ui::native {
 using namespace ayaori;
 struct Package {
     QString path,id,name,pin,module,editor,editorPin,asset,assetPin;
+    QString version{}; // Part of the local execution grant, not the project.
     bool operator==(const Package&) const=default;
 };
 // Inspection and pinning are passive. Opening an approved binary is separate.

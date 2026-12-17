@@ -77,7 +77,7 @@ public:
         box->setContentsMargins(0,0,0,0);
         box->setSpacing(0);
         addCapture(box);
-        box->addWidget(panel);
+        box->addWidget(panel,1);
         missing=new QLabel("External Neptunia unavailable. Reinstall and replace this slot to relink.",this);
         missing->setWordWrap(true);
         missing->hide();
@@ -117,9 +117,10 @@ public:
         };
         panel->onEndEdit=[this]{finish(true);};
         panel->onCancelEdit=[this]{finish(false);};
-        const auto room=w.screen()->availableSize()-QSize(40,70);
+        const QSize header(0,box->itemAt(0)->widget()->height());
+        const auto room=w.screen()->availableSize()-QSize(40,70)-header;
         const QSize panelSize(1000,570);
-        resize(panelSize.scaled(panelSize.boundedTo(room),Qt::KeepAspectRatio).expandedTo(QSize(720,410)));
+        resize(panelSize.scaled(panelSize.boundedTo(room),Qt::KeepAspectRatio).expandedTo(QSize(720,410))+header);
     }
     void syncPanel() override {
         auto* p=current();

@@ -85,7 +85,7 @@ Package inspect(const QString& path,const QString& id,const QString& expected){
             "Missing or incompatible ABI2 MIDI instrument");
     require(m.id==id.toStdString() && m.sha256==expected.toStdString(),"AYPLUG identity changed; rescan first");
     Package p;p.path=path;p.id=id;p.pin=expected;p.module=QString::fromStdString(m.module);
-    p.name=QString::fromStdString(m.name);
+    p.name=QString::fromStdString(m.name);p.version=QString::fromStdString(m.version);
     verifiedFile(QDir(path).filePath(p.module),p.pin);
     // An optional missing or invalid companion never confers execution rights.
     if(QFileInfo::exists(QDir(path).filePath("editor.json"))){
@@ -126,6 +126,8 @@ struct Image {
 };
 void Program::checkInstallation() const{
     const Package actual=inspect(pkg.path,pkg.id,pkg.pin);
+    require(!pkg.version.isEmpty() && pkg.version==actual.version,
+            "Version not approved. Use Relink / review trust to confirm this installation.");
     require(pkg.module==actual.module && pkg.name==actual.name &&
             (pkg.editor.isEmpty() || actual==pkg),"AYPLUG changed while approval was pending");
 }
@@ -135,6 +137,7 @@ Program::Program(const Package& approved):pkg(approved){
     module=std::make_shared<sdk::Module>(sdk::TrustedBuild{filePath(image->package),pkg.pin.toStdString()});
     const auto& api=module->api();
     require(module->metadata().id==pkg.id.toStdString() &&
+            module->metadata().version==pkg.version.toStdString() &&
             api.role==(pkg.id=="org.ayaori.neptunia"?AY_EFFECT_V2:AY_INSTRUMENT_V2) &&
             (api.flags&AY_MIDI_V2),"Unsupported AYPLUG instrument");
 }

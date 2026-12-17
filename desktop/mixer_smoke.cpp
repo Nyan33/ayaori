@@ -7,6 +7,7 @@
 #include <QContextMenuEvent>
 #include <QDir>
 #include <QInputDialog>
+#include <QLineEdit>
 #include <QMessageBox>
 #include <QPointer>
 #include <QScrollArea>
@@ -78,12 +79,61 @@ int mixerSmoke(const QString& dir){
     CHECK(w.song.trackCount()==0);
     focus();key(w,Qt::Key_Tab);pump();
     CHECK(w.mode==View::Mixer);CHECK(widget("bus16")->isVisible());CHECK(!widget("mixerBank")->isVisible());
-    CHECK(!widget("tab_instrument")->isVisible() && !widget("mixerAddPlugin")->isVisible());
+    CHECK(!widget("tab_instrument")->isVisible() && widget("mixerAddPlugin")->isVisible());
     CHECK(w.grab().save(dir+"/Blank.png"));
+    // Pick a real gap, not just the first append button. No placeholder
+    // processor may enter the chain, and the header must open this slot.
+    std::array<QAbstractButton*,10> vacancies{};
+    for(auto* child:w.mixer->findChildren<QAbstractButton*>()){
+        const auto row=child->property("fxRow");
+        if(!row.isValid() || !child->isVisible())continue;
+        CHECK(row.toInt()>=0 && row.toInt()<10 && !vacancies[row.toInt()]);
+        vacancies[row.toInt()]=child;
+    }
+    for(auto* slot:vacancies)CHECK(slot && slot->isEnabled() && slot->accessibleName().contains("Add effect"));
+    const auto rowHeight=vacancies[6]->height();
+    tap(vacancies[6],vacancies[6]->rect().center());pump();
+    CHECK(selectMixerTool("delay"));focus();
+    const auto& blankFx=w.song.rack.bus[Master];
+    CHECK(blankFx.count==1 && blankFx.row(0)==6);
+    auto* sparse=dynamic_cast<InsertList*>(widget("insertList"));CHECK(sparse);
+    const int firstId=blankFx.entries[0].id;
+    tap(sparse,sparse->bounds(firstId,InsertList::Name).center());pump();
+    auto* panel=effectDialog(w,Master,firstId);CHECK(panel && panel->isWindow() && !panel->isModal());
+    panel->close();pump();focus();
+    drag(sparse,sparse->bounds(firstId,InsertList::Grip).center(),QPoint(28,rowHeight+rowHeight/2));
+    CHECK(blankFx.row(0)==1 && blankFx.find(firstId));
+    w.undo();CHECK(blankFx.row(0)==6);
+    w.undo();CHECK(!blankFx.count);focus();
     key(w,Qt::Key_Tab);CHECK(w.mode==View::Arrange);
     // Tab on an input field or transport button remains focus navigation.
     w.tempo->setFocus();pump();key(*w.tempo,Qt::Key_Tab);CHECK(w.mode==View::Arrange);
     w.play->setFocus();pump();key(*w.play,Qt::Key_Tab);CHECK(w.mode==View::Arrange);
+    // Send Tab to the actual focused child, not artificially to Studio.
+    // A pressed channel header and a master fader both own keyboard focus.
+    for(const auto* name:{"bus16","gain16"}){
+        focus();key(w,Qt::Key_Tab);pump();CHECK(w.mode==View::Mixer);
+        auto* child=widget(name);CHECK(child && child->isVisible());
+        child->setFocus(Qt::MouseFocusReason);pump();CHECK(child->hasFocus());
+        QKeyEvent repeat(QEvent::KeyPress,Qt::Key_Tab,Qt::NoModifier,{},true);
+        QApplication::sendEvent(child,&repeat);CHECK(w.mode==View::Mixer);
+        key(*child,Qt::Key_Tab);CHECK(w.mode==View::Arrange);
+    }
+    focus();key(w,Qt::Key_Tab);pump();
+    auto* header=widget("bus16");CHECK(header);
+    header->setFocus(Qt::TabFocusReason);pump();key(*header,Qt::Key_Tab);
+    CHECK(w.mode==View::Mixer && !header->hasFocus());
+    {
+        QLineEdit field(w.mixer);field.show();field.setFocus(Qt::MouseFocusReason);pump();
+        CHECK(field.hasFocus());key(field,Qt::Key_Tab);CHECK(w.mode==View::Mixer);
+    }
+    {
+        QDialog dialog(w.mixer);
+        QPushButton child("Child",&dialog);
+        dialog.show();dialog.activateWindow();child.setFocus(Qt::MouseFocusReason);pump();
+        key(child,Qt::Key_Tab);CHECK(w.mode==View::Mixer);
+    }
+    focus();key(w,Qt::Key_Tab);CHECK(w.mode==View::Arrange);
     // An existing offline session is a real fixture, not a way to install
     // old instruments from the catalog.
     auto fixture=std::make_unique<Song>(demo());
@@ -159,7 +209,7 @@ int mixerSmoke(const QString& dir){
     }
     CHECK(click("bus17"));
     auto* add=w.mixer->findChild<QAbstractButton*>("nextInsert");
-    CHECK(add && add->isVisible() && !widget("mixerAddPlugin")->isVisible());
+    CHECK(add && add->isVisible() && widget("mixerAddPlugin")->isVisible());
     CHECK(choose(w,add,"utility") && choose(w,add,"eq"));
     CHECK(w.song.rack.bus[FirstBus].count==2);
     auto* list=dynamic_cast<InsertList*>(widget("insertList"));CHECK(list);

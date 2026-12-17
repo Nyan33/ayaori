@@ -7,6 +7,7 @@
 #include "midi_out.hpp"
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <string_view>
 #include <string>
 #include <stdexcept>
@@ -104,9 +105,26 @@ struct Slot {
 struct FxBus {
     std::array<Slot,MaxFx> entries{};
     int count{}, nextId=1;
+    // Keep entries dense and ordered for audio. Only the mixer needs to
+    // know where the visual gaps are. Zero is the original compact layout.
+    int slotMask{};
+    int positions() const noexcept { return slotMask ? slotMask : (1<<count)-1; }
+    void positions(int bits) noexcept { slotMask=bits==((1<<count)-1)?0:bits; }
+    int row(int index) const noexcept {
+        if(index<0 || index>=count)return -1;
+        auto bits=unsigned(positions());
+        while(index-->0)bits&=bits-1;
+        return std::countr_zero(bits);
+    }
+    int atRow(int position) const noexcept {
+        if(position<0 || position>=MaxFx || !(positions() & (1<<position)))return -1;
+        return std::popcount(unsigned(positions() & ((1<<position)-1)));
+    }
     bool full() const noexcept { return count>=MaxFx || nextId>=MaxFxId; }
     bool valid() const noexcept {
         if (count<0 || count>MaxFx || nextId<1 || nextId>MaxFxId) return false;
+        if (slotMask && (slotMask<0 || slotMask>=(1<<MaxFx) ||
+                         slotMask==((1<<count)-1) || std::popcount(unsigned(slotMask))!=count))return false;
         for (int i=0;i<count;++i) {
             const auto& s=entries[i];
             if (!s.valid() || s.id>=nextId) return false;
@@ -145,13 +163,28 @@ struct FxBus {
     int insert(int at, Parameters value, int mix=100) noexcept {
         Slot item{nextId,mix,std::move(value)};
         if (at<0 || at>count || full() || !item.valid()) return 0;
+        const int occupied=positions();
+        // Insert/duplicate next to the preceding insert. Shift only as far
+        // as the nearest free space, even with row 16 already occupied.
+        int gap=at?row(at-1)+1:0;
+        while(gap<MaxFx && (occupied&(1<<gap)))++gap;
+        if(gap==MaxFx)while(occupied&(1<<--gap)){}
         std::move_backward(entries.begin()+at,entries.begin()+count,entries.begin()+count+1);
         entries[at]=std::move(item); ++count;
+        positions(occupied|(1<<gap));
         return nextId++;
     }
     int insert(int at, Fx type) noexcept {
         const auto* info=describeFx(type);
         return info ? insert(at,info->make()) : 0;
+    }
+    int insertAtRow(int position,Fx type) noexcept {
+        if(position<0 || position>=MaxFx || atRow(position)>=0)return 0;
+        const int occupied=positions();
+        const int order=std::popcount(unsigned(occupied & ((1<<position)-1)));
+        const int id=insert(order,type);
+        if(id)positions(occupied|(1<<position));
+        return id;
     }
     int append(Fx type) noexcept { return insert(count,type); }
     int append(Parameters settings) noexcept { return insert(count,std::move(settings)); }
@@ -182,11 +215,13 @@ struct FxBus {
         *s={nextId,100,info->make()};
         return nextId++;
     }
-    bool remove(int id) noexcept {
+    bool remove(int id,bool keepGap=false) noexcept {
         const int i=index(id);
         if (i<0) return false;
+        const int remaining=positions() & ~(1<<row(i));
         std::move(entries.begin()+i+1,entries.begin()+count,entries.begin()+i);
         entries[--count]={};
+        if(keepGap || slotMask)positions(remaining);
         return true;
     }
     bool move(int id, int destination) noexcept {
@@ -195,6 +230,17 @@ struct FxBus {
         auto it=entries.begin();
         if (destination>from) std::rotate(it+from,it+from+1,it+destination+1);
         else std::rotate(it+destination,it+from,it+from+1);
+        return true;
+    }
+    bool moveToRow(int id,int position) noexcept {
+        const int from=index(id);
+        if(from<0 || position<0 || position>=MaxFx)return false;
+        const int to=atRow(position);
+        if(to>=0)return move(id,to);
+        const int occupied=positions() & ~(1<<row(from));
+        const int order=std::popcount(unsigned(occupied & ((1<<position)-1)));
+        if(order!=from && !move(id,order))return false;
+        positions(occupied|(1<<position));
         return true;
     }
     bool operator==(const FxBus&) const = default;

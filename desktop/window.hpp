@@ -78,13 +78,41 @@ struct Arrangement:TimelinePane {
         bool moved=false;
     };
     struct CurveDrag {
-        enum Kind {Move,Start,End,Point} kind;
+        enum Kind {Move,Start,End,Point,Bend} kind;
         Automation original,draft;
         int anchor,point;
         bool moved=false,allowed=true;
     };
     QPushButton* addTrack;
     Button* addCurve;
+    Button* selectClips;
+    struct ClipRef {
+        int track, index;
+        bool audio;
+        int id; // placement identity (track anchor for audio)
+        bool operator==(const ClipRef&) const=default;
+    };
+    using ClipSet=std::vector<ClipRef>;
+    ClipSet clips;
+    struct ClipBox {QPoint start,last; bool additive; std::optional<ClipRef> toggle={};};
+    std::optional<ClipBox> clipBox;
+    struct GroupMove {
+        std::unique_ptr<Song> before;
+        int anchor,delta=0;
+        bool valid=true;
+        int trackDelta=0;
+    };
+    std::optional<GroupMove> groupMove;
+    bool scrub=false;
+    bool selectionGesture() const {return scrub || groupMove || clipBox;}
+    bool clipSelected(const ClipRef&) const;
+    QRect clipBounds(const ClipRef&) const;
+    ClipSet clipsIn(QRect) const;
+    bool selectionPress(QPoint,Qt::KeyboardModifiers);
+    void selectionDraft(QPoint);
+    void selectionRelease(QPoint);
+    void drawSelection(QPainter&);
+    bool applySelection(Song&,int delta,int trackDelta,ClipSet* moved=nullptr) const;
     Button* viewKey=nullptr;
     int rowZoom=0;
     void installViewMenu();
@@ -183,6 +211,7 @@ private:
     void trackMenu(int track,int first,QPoint screen);
     void curveMenu(const Automation&,QPoint);
     int hitPoint(const Automation&,QPoint) const;
+    int hitBend(const Automation&,QPoint) const;
     void updateDraft(QPoint,Qt::KeyboardModifiers);
     void beginCurve(const Automation&,QPoint);
     void changePoint(Automation&,int,QPoint,Qt::KeyboardModifiers) const;
@@ -196,6 +225,7 @@ struct Roll:TimelinePane {
         std::array<int,13> typed{};
         std::array<unsigned char,128> owners{};
         std::shared_ptr<const VstBinding> binding;
+        std::shared_ptr<const AyBinding> nativeBinding;
         QString bundle;
         LiveMonitor::State state=LiveMonitor::State::Off;
     } keys;
@@ -237,7 +267,9 @@ struct Roll:TimelinePane {
     QString hoverText(QPoint) const;
     void drawEditHint(QPainter&) const;
     int activeSlide=-1;
-    int selected=-1,velocity=96,step=1;
+    int selected=-1,velocity=96;
+    int snapTicks(int local=0) const;
+    int noteTickAt(int x,bool freeTime=false) const;
     // Editing defaults belong to the phrase, not the last unrelated track.
     std::array<std::array<int,2>,devices::Master> lengths{};
     int referenceTick=-1;

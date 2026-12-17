@@ -5,6 +5,17 @@
 #include <set>
 using namespace ayaori::devices;
 int main() {
+    FxBus spaced;
+    const int last=spaced.insertAtRow(15,Fx::Delay);
+    const int middle=spaced.insertAtRow(6,Fx::Room);
+    CHECK(last==1 && middle==2 && !spaced.insertAtRow(6,Fx::Eq) && !spaced.insertAtRow(16,Fx::Eq));
+    CHECK(spaced.atRow(15)==1 && spaced.atRow(6)==0 && spaced.atRow(5)<0);
+    CHECK(spaced.moveToRow(last,2) && spaced.row(0)==2 && spaced.row(1)==6 && spaced.valid());
+    CHECK(spaced.moveToRow(last,6) && spaced.row(spaced.index(last))==6);
+    CHECK(spaced.remove(middle,true) && spaced.row(0)==6 && spaced.valid());
+    CHECK(spaced.moveToRow(last,15) && spaced.duplicate(last) && spaced.row(0)==14 && spaced.row(1)==15);
+    while(!spaced.full())CHECK(spaced.append(Fx::Eq) && spaced.valid());
+    CHECK(!spaced.slotMask);
     FxBus bus;
     CHECK(bus.valid() && !bus.find(0) && !bus.first(Fx::Eq));
     const auto one=bus.append(Fx::Delay);

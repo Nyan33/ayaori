@@ -18,6 +18,8 @@ public:
                std::shared_ptr<const ayaori::VstBinding> binding,int bufferFrames);
     void stop();
     bool note(int key,int velocity);
+    void observeRequest(int frames) noexcept {ring.observeRequest(frames);}
+    void resetPeriod() noexcept {ring.resetPeriod();}
     State state() const;
     QString error() const;
     unsigned missedPulls() const noexcept { return ring.misses(); }

@@ -52,9 +52,9 @@ if(AYAORI_TEST_IVORY_PACKAGE)
 endif()
 
 
-add_library(studio_sound STATIC sound.cpp live_monitor.cpp)
+add_library(studio_sound STATIC sound.cpp live_monitor.cpp ay_preview.cpp)
 target_include_directories(studio_sound PUBLIC ..)
-target_link_libraries(studio_sound PUBLIC ayaori_core Qt6::Multimedia)
+target_link_libraries(studio_sound PUBLIC ayaori_core Qt6::Multimedia PRIVATE studio_native)
 target_compile_definitions(studio_sound PUBLIC NOMINMAX)
 add_executable(studio_live_ring_test live_ring_test.cpp)
 target_link_libraries(studio_live_ring_test PRIVATE studio_sound)
@@ -236,7 +236,7 @@ add_test(NAME desktop_scales COMMAND studio_scale_test)
 add_test(NAME desktop_scale_workflow COMMAND AyaoriStudio --smoke-scale "${CMAKE_CURRENT_BINARY_DIR}/proof-scale")
 set_tests_properties(desktop_scale_workflow PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
 
-target_sources(AyaoriStudio PRIVATE playlist_smoke.cpp timeline.cpp timeline_smoke.cpp)
+target_sources(AyaoriStudio PRIVATE playlist_smoke.cpp timeline.cpp timeline_smoke.cpp clip_selection.cpp)
 target_sources(AyaoriStudio PRIVATE ay_host.cpp ay_host_effect.cpp ay_host_media.cpp ay_editor.cpp ay_smoke.cpp)
 add_executable(studio_playlist_test playlist_test.cpp)
 target_link_libraries(studio_playlist_test PRIVATE studio_sound)
@@ -276,6 +276,8 @@ if(WIN32 OR (CMAKE_SYSTEM_NAME STREQUAL "Linux"))
     else()
         set(ay_target linux-x86_64)
     endif()
+    add_executable(ay_preview_test ay_preview_test.cpp)
+    target_link_libraries(ay_preview_test PRIVATE studio_sound studio_native)
     add_library(ay_test_probe MODULE tests/ay_probe.cpp)
     target_include_directories(ay_test_probe PRIVATE ../third_party/ayplug/include/ayaori)
     set_target_properties(ay_test_probe PROPERTIES PREFIX "" OUTPUT_NAME "Probe"
@@ -283,6 +285,7 @@ if(WIN32 OR (CMAKE_SYSTEM_NAME STREQUAL "Linux"))
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/test-modules")
     add_test(NAME desktop_ayplug COMMAND "${CMAKE_COMMAND}"
         "-DMODULE=$<TARGET_FILE:ay_test_probe>" "-DCORE=$<TARGET_FILE:ay_runtime_test>"
+        "-DLIVE=$<TARGET_FILE:ay_preview_test>"
         "-DSTUDIO=$<TARGET_FILE:AyaoriStudio>" "-DTARGET=${ay_target}"
         "-DROOT=${CMAKE_CURRENT_BINARY_DIR}/proof-ayplug"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/ayplug.cmake")

@@ -13,8 +13,48 @@
 #include <QKeyEvent>
 #include <cmath>
 #include <memory>
+#include <numeric>
 
 namespace ui {
+namespace {
+QString durationText(int ticks){
+    const int divisor=std::gcd(ticks,4*PPQ);
+    if(4*PPQ/divisor<=128)return QString("%1/%2").arg(ticks/divisor).arg(4*PPQ/divisor);
+    return QString("%1 ticks").arg(ticks);
+}
+int resizeGrip(const Window& w,int width){
+    return width<3?0:std::max(1,std::min(w.prefs.touch?15:7,width/3));
+}
+}
+int Roll::snapTicks(int local) const {
+    const auto& sig=w.song.meter.at(passage().origin+local);
+    switch(w.gridSnap->currentIndex()){
+    case 1:return PPQ/2;
+    case 2:return PPQ;
+    case 3:return PPQ*2;
+    case 4:return PPQ*4;
+    case 5:return sig.beatTicks();
+    case 6:return sig.barTicks();
+    case 7:return PPQ/8;
+    case 8:return PPQ/16;
+    case 9:return PPQ/32;
+    case 10:return 1;
+    default:return Step;
+    }
+}
+int Roll::noteTickAt(int x,bool freeTime) const {
+    const auto g=gridRect();
+    const auto px=int64_t(std::clamp(x-g.left(),0,g.width()-1));
+    const int local=page.first+int(((px+1)*spanTicks()-1)/g.width());
+    const int unit=freeTime?1:snapTicks(local);
+    if(unit==1)return std::min(page.end()-1,page.first+int(std::lround(double(px)*spanTicks()/g.width())));
+    int origin=0;
+    if(w.gridSnap->currentIndex()==5 || w.gridSnap->currentIndex()==6){
+        const int base=passage().origin;
+        origin=w.song.meter.at(base+local).tick-base;
+    }
+    return std::max(0,origin+(local-origin)/unit*unit);
+}
 Scale Roll::scale() const {
     // A mapped percussion key is a voice ID, not a melodic suggestion.
     if(drumMap(w.song,w.track))return {0,0,false};
@@ -62,7 +102,7 @@ QString Roll::hoverText(QPoint pos) const {
 #ifdef AYAORI_HAS_NOTE_SLIDES
     if(auto h=hitSlide(pos)){
         const auto& n=w.clip().notes[h->note];const auto& target=n.slides[h->index];
-        return QString("Slide to %1 · Group %2 · %3/16").arg(target.pitch<0?"Hold":pitchName(target.pitch)).arg(n.colorGroup+1).arg(target.length/Step);
+        return QString("Slide to %1 · Group %2 · %3").arg(target.pitch<0?"Hold":pitchName(target.pitch)).arg(n.colorGroup+1).arg(durationText(target.length));
     }
 #endif
     const int index=hit(pos,pos.y()>g.bottom());
@@ -74,7 +114,7 @@ QString Roll::hoverText(QPoint pos) const {
         (lane==NoteLane::Velocity?"":" · Shift-drag for single steps");
     const auto amount=n.slideNote && !slideCapabilities(w.song,w.track).volume?
         QString("Pitch only"):QString("%1 %2").arg(level).arg(n.velocity);
-    return name+QString(" · Length %1/16 · %2").arg(n.length/Step).arg(amount);
+    return name+QString(" · Length %1 · %2").arg(durationText(n.length)).arg(amount);
 }
 void Roll::drawEditHint(QPainter& painter) const {
     if(!drag||drag->action==Action::Erase)return;
@@ -85,13 +125,13 @@ void Roll::drawEditHint(QPainter& painter) const {
         if(drag->action==Action::Slide && activeSlide>=0 && activeSlide<int(n.slides.size())){
             const auto& target=n.slides[activeSlide];
             anchor=slideRect(n,activeSlide);
-            hint=QString("%1  ·  %2/16").arg(target.pitch<0?"Hold":pitchName(target.pitch)).arg(target.length/Step);
+            hint=QString("%1  ·  %2").arg(target.pitch<0?"Hold":pitchName(target.pitch)).arg(durationText(target.length));
         }else
 #endif
         if(drag->action==Action::Velocity){
             anchor.moveTop(laneY(n));
             hint=pitchName(n.pitch)+" · "+(n.slideNote && lane==NoteLane::Velocity?"Target level":laneTitle())+" "+laneText(n);
-        }else hint=QString("%1  ·  %2/16").arg(pitchName(n.pitch)).arg(n.length/Step);
+        }else hint=QString("%1  ·  %2").arg(pitchName(n.pitch)).arg(durationText(n.length));
         hint+=QString(" · Group %1").arg(n.colorGroup+1);
         const auto font=type(12,true);
         const int tooltipWidth=QFontMetrics(font).horizontalAdvance(hint)+14;
@@ -203,7 +243,10 @@ void Roll::paintEvent(QPaintEvent*){
     eachGridMark(w.song.meter,pass.origin+page.first,spanTicks(),g.width(),[&](int tick,const Signature&,int){
         const int local=tick-pass.origin;
         auto pos=w.song.meter.position(tick);
-        if(local%(step*Step) && (pos.beat!=1 || pos.part))return;
+        const int unit=snapTicks(local);
+        if(w.gridSnap->currentIndex()==6 && (pos.beat!=1 || pos.part))return;
+        if(w.gridSnap->currentIndex()==5 && pos.part)return;
+        if(w.gridSnap->currentIndex()!=5 && unit>Step && local%unit && (pos.beat!=1 || pos.part))return;
         const int x=xAt(local);
         QColor c=pos.part?QColor("#2b2e34"):pos.beat==1?QColor("#545963"):grid;
         if(light){
@@ -212,6 +255,12 @@ void Roll::paintEvent(QPaintEvent*){
         }
         line(p,x,g.y(),x,g.bottom(),c);if(velocityLane)line(p,x,velY,x,height(),c);
     });
+    const int subdivision=snapTicks(page.first);
+    if(subdivision>1 && subdivision<Step && double(g.width())*subdivision/spanTicks()>=5){
+        auto faint=grid;faint.setAlpha(96);
+        for(int tick=(page.first+subdivision-1)/subdivision*subdivision;tick<page.end();tick+=subdivision)
+            if(tick%Step)line(p,xAt(tick),g.top(),xAt(tick),g.bottom(),faint);
+    }
     p.save();p.setClipRect(g);
     if(ghost)for(const auto& hint:guides){
         // Keep the fill in the background. A contrasting outline, no grab
@@ -370,7 +419,7 @@ void Roll::updatePointer(QPoint pos,Qt::KeyboardModifiers modifiers){
         if(int i=hit(pos);i>=0){
             auto r=noteRect(w.clip().notes[i]);
             if(!(modifiers&(Qt::ControlModifier|Qt::ShiftModifier)) &&
-               r.right()-pos.x()<std::min(w.prefs.touch?15:7,r.width()/3))
+               r.right()-pos.x()<resizeGrip(w,r.width()))
                 shape=Qt::SizeHorCursor;
         }
     }else if(pos.y()>g.bottom() && pos.x()>=g.x() && hit(pos,true)>=0)shape=Qt::SizeVerCursor;
@@ -398,7 +447,7 @@ void Roll::copySelected(bool cut){
 }
 void Roll::paste(){
     if(copied.empty() || gesture())return;
-    const int unit=step*Step;
+    const int unit=snapTicks(std::max(0,localTime()));
     const auto pass=passage();
     const int first=std::max((page.first+unit-1)/unit*unit,pass.first-pass.origin);
     const int at=localTime();
@@ -471,8 +520,8 @@ void Roll::keyPressEvent(QKeyEvent* e){
     case Qt::Key_E:changeTool(Erase);break;
     case Qt::Key_Up:changeSelected(0,pitch);break;
     case Qt::Key_Down:changeSelected(0,-pitch);break;
-    case Qt::Key_Left:changeSelected(-step*Step,0);break;
-    case Qt::Key_Right:changeSelected(step*Step,0);break;
+    case Qt::Key_Left:changeSelected(-snapTicks(std::max(0,localTime())),0);break;
+    case Qt::Key_Right:changeSelected(snapTicks(std::max(0,localTime())),0);break;
     default:QWidget::keyPressEvent(e);
     }
 }
@@ -569,8 +618,11 @@ void Roll::mouseMoveEvent(QMouseEvent* e){
     if(marquee){marquee->last=pos;update();return;}
     if(!drag)return;
     auto& d=*drag;
-    int unit=step*Step;
-    int dx=int(std::lround((pos.x()-d.press.x())*double(spanTicks())/g.width()/unit))*unit;
+    const int unit=e->modifiers().testFlag(Qt::AltModifier)?1:snapTicks(d.anchor.tick);
+    const double motion=(pos.x()-d.press.x())*double(spanTicks())/g.width()+page.first-d.pageOnPress;
+    int dx=int(std::lround(motion/unit))*unit;
+    // Do not turn normal click jitter into a free-time move or trim.
+    if(d.pageOnPress==page.first && std::abs(pos.x()-d.press.x())<2)dx=0;
     auto& notes=d.draft.notes;
     if(d.action==Action::Erase){
         // Mouse events may skip entire short notes. Intersect the actual
@@ -588,14 +640,13 @@ void Roll::mouseMoveEvent(QMouseEvent* e){
         d.last=pos;update();return;
     }
     d.last=pos;
-    dx+=int(std::lround(double(page.first-d.pageOnPress)/Step))*Step;
     auto it=std::find_if(notes.begin(),notes.end(),[this](const auto& n){return n.id==selected;});
     if(it==notes.end())return;
     auto& n=*it;
     switch(d.action){
     case Action::Move:case Action::Copy:{
         auto newPitch=scale().drag(d.anchor.pitch,pitchAt(pos)-pitchAt(d.press));
-        int left=-d.anchor.tick,right=std::min((page.end()-1)/Step*Step,MaxSongTicks-d.anchor.length)-d.anchor.tick;
+        int left=-d.anchor.tick,right=std::max(0,std::min(page.end()-1,MaxSongTicks-d.anchor.length)-d.anchor.tick);
         int low=LowestKey-d.anchor.pitch,high=HighestKey-d.anchor.pitch;
         for(auto member:d.linked){
             const auto& base=d.original.notes[member.from];
@@ -617,7 +668,7 @@ void Roll::mouseMoveEvent(QMouseEvent* e){
         break;
     }
     case Action::Trim:{
-        int minLength=Step;
+        int minLength=std::min({Step,unit,d.anchor.length});
 #ifdef AYAORI_HAS_NOTE_SLIDES
         if(!n.slides.empty())minLength=n.slides.back().offset+n.slides.back().length;
 #endif
@@ -628,7 +679,8 @@ void Roll::mouseMoveEvent(QMouseEvent* e){
         if(pitch!=n.pitch){n.pitch=pitch;if(!n.slideNote)w.preview(n.pitch,n.velocity);}
         if(std::abs(pos.x()-d.press.x())>4 || d.pageOnPress!=page.first){
             int end=unit*int(std::lround((page.first+(pos.x()-g.x())*double(spanTicks())/g.width())/unit));
-            n.length=std::clamp(end-n.tick,Step,std::max(Step,(page.end()+Step-1)/Step*Step-n.tick));
+            const int minimum=std::min({unit,Step,MaxSongTicks-n.tick});
+            n.length=std::clamp(end-n.tick,minimum,std::max(minimum,std::min(page.end(),MaxSongTicks)-n.tick));
         }else n.length=d.anchor.length;
         break;
     }
@@ -703,18 +755,19 @@ void Roll::mousePressEvent(QMouseEvent* e){
         else if(e->modifiers()&(Qt::ControlModifier|Qt::ShiftModifier)){action=Action::Copy;n.id=w.song.nextId;}
         else {
             auto r=noteRect(n);
-            action=r.right()-pos.x()<std::min(w.prefs.touch?15:7,r.width()/3)?Action::Trim:Action::Move;
+            action=r.right()-pos.x()<resizeGrip(w,r.width())?Action::Trim:Action::Move;
         }
     }else if(!velocities && !remove && (tool==Select ||
               (tool==Draw && e->modifiers().testFlag(Qt::ControlModifier)))){
         marquee=Marquee{pos,pos,e->modifiers().testFlag(Qt::ShiftModifier)};
         update();return;
     }else if(!velocities && !remove && (tool==Draw || (tool==Glide && canGlide()))){
-        const int tick=cellAt(pos.x())/step*step*Step;
+        const int tick=noteTickAt(pos.x(),e->modifiers().testFlag(Qt::AltModifier));
         const int remembered=tool==Glide?0:lengths[w.track][w.slot];
         // A drum hit starts at one grid cell. Keep a deliberate trim or
         // picked length, but an untouched default follows a grid change.
-        const int fallback=drumMap(w.song,w.track)?step*Step:4*Step;
+        const int unit=snapTicks(tick);
+        const int fallback=drumMap(w.song,w.track)?(unit==1?Step:unit):PPQ;
         n={w.song.nextId,tick,std::min(remembered?remembered:fallback,(page.end()+Step-1)/Step*Step-tick),scale().nearest(pitch),velocity};
         n.colorGroup=colorGroup;n.slideNote=tool==Glide;
         if(n.slideNote && scale().command(n.pitch)){w.status->setText("A slide cannot point to an articulation key.");return;}
@@ -785,7 +838,22 @@ void Roll::mouseReleaseEvent(QMouseEvent* e){
     const bool copy=d.action==Action::Copy;
     int newVelocity=0,newLength=0,required=0;
     for(const auto& n:d.draft.notes)if(n.id==selected){
-        if(copy && n.tick==d.anchor.tick && n.pitch==d.anchor.pitch){selected=d.copyOrigin;w.sync();updatePointer(e->position().toPoint(),e->modifiers());return;}
+        if(copy && n.tick==d.anchor.tick && n.pitch==d.anchor.pitch){
+            selected=d.copyOrigin;
+            if((d.press-e->position().toPoint()).manhattanLength()<QApplication::startDragDistance()){
+                // Ctrl/Shift-click toggles membership without cloning. A real
+                // modifier-drag retains the existing motif-copy gesture.
+                auto ids=selectionIds;
+                if(selected>=0)ids.insert(selected);
+                const int i=hit(d.press);
+                if(i>=0){
+                    const int id=w.clip().notes[i].id;
+                    if(!ids.erase(id))ids.insert(id);
+                    selectNotes(std::move(ids));
+                }
+            }
+            w.sync();updatePointer(e->position().toPoint(),e->modifiers());return;
+        }
         if(copy || d.action==Action::Draw || d.anchor.tick!=n.tick || n.length>d.anchor.length)
             required=n.tick+n.length;
         if(!n.slideNote){

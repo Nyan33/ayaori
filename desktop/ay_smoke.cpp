@@ -138,7 +138,24 @@ int freshProcess(QDir root,const QString& id,const QString& pin,const QString& e
            song.tracks[0].ay.binding->binarySha==pin.toStdString());
     auto owner=std::make_unique<Window>(true,settings,root.path());auto& w=*owner;
     w.show();pump();w.openFile(root.filePath("test.ayaori"));ready(w);verify(w.song==song);
-    verify(fingerprint(play(w,Rate))==expected);return 0;
+    verify(fingerprint(play(w,Rate))==expected);
+    // A real process restart must restore processor-only consent without
+    // silently granting a declined companion, even on a second instance.
+    Entry target;
+    target.device=Device::Ayplug;target.role=Role::Instrument;
+    target.location=approved["path"].toString();target.ayId=id;target.ayPin=pin;
+    w.ay->attach(target,1);pump();
+    verify(!QApplication::activeModalWidget());waitFor([&]{return w.ay->ready(1);});
+    auto* generic=w.findChild<QDialog*>("ayParameters");
+    verify(generic && generic->isVisible());
+    // Byte-identical files at another path require separate authorization.
+    auto current=native::inspect(target.location,id,pin);
+    QTemporaryDir other;verify(other.isValid());
+    target.location=other.filePath(QFileInfo(current.path).fileName());
+    stage(current,target.location,!current.editor.isEmpty());
+    w.ay->attach(target,2);modal("ayTrust")->reject();pump();
+    verify(!w.song.tracks[2].ay.binding);
+    return 0;
 }
 } // namespace
 int aySmoke(const QStringList& args)try{
@@ -270,16 +287,48 @@ int aySmoke(const QStringList& args)try{
     w.changeView(View::Piano);pump();auto& r=*w.roll;
     auto cell=[&](int tick,int pitch){return r.noteRect({0,tick,Step,pitch,0}).center();};
     r.changeTool(Roll::Draw);r.bases[0]=38;w.sync();pump();
+    if(package.id=="org.ayaori.probe"){
+        auto unchanged=std::make_unique<Song>(w.song);
+        auto pull=[&]{
+            std::array<float,512> samples{};
+            w.sound.pull(samples.data(),256);
+            return std::any_of(samples.begin(),samples.end(),[](float v){return v!=0.f;});
+        };
+        // Hit the actual key gutter without waiting for QtConcurrent/UI events.
+        auto point=QPoint(12,cell(0,40).y());
+        sendMouse(&r,point,QEvent::MouseButtonPress);verify(pull());
+        sendMouse(&r,point,QEvent::MouseButtonRelease);w.stop();verify(!pull());
+        verify(w.keyAction->isEnabled());w.keyAction->trigger();verify(r.armed());
+        QKeyEvent down(QEvent::KeyPress,Qt::Key_A,Qt::NoModifier);
+        QKeyEvent up(QEvent::KeyRelease,Qt::Key_A,Qt::NoModifier);
+        QApplication::sendEvent(&r,&down);verify(pull());
+        QApplication::sendEvent(&r,&up);verify(!pull());
+        QApplication::sendEvent(&r,&down);verify(pull());
+        QFocusEvent lost(QEvent::FocusOut);
+        QApplication::sendEvent(&r,&lost);verify(!pull());
+        w.stop();verify(!r.armed() && !pull() && w.song==*unchanged);
+        r.bases[0]=38;w.sync();pump();
+    }
     tap(&r,cell(0,40));verify(w.clip().notes.size()==1 && w.clip().notes[0].pitch==40);
     ready(w);
     waitFor([&]{return w.sound.previewing();});w.sound.stopPreview();
     w.edit([&]{w.song.scaleRoot=0;w.song.scaleMode=1;w.song.scaleSnap=true;});
     r.bases[0]=12;w.sync();pump();
-    tap(&r,cell(0,13));verify(w.clip().notes.size()==2 && w.clip().notes.back().pitch==13);
-    verify(r.scale().nudge(13,12)==13 && r.scale().nearest(13)==13);
-    for(int i=1;i<6;++i)tap(&r,cell(i*PPQ,12+((i+1)%6)));
-    verify(w.clip().notes.size()==7);
-    for(int i=0;i<6;++i)verify(w.clip().notes[i+1].pitch==12+((i+1)%6));
+    const auto& binding=*w.song.tracks[0].ay.binding;
+    if(package.id=="org.ayaori.probe" || package.id=="org.ayaori.noire-six")
+        verify(binding.command(12) && binding.command(17) && binding.glide);
+    if(binding.command(12) && binding.command(17)){
+        tap(&r,cell(0,13));verify(w.clip().notes.size()==2 && w.clip().notes.back().pitch==13);
+        verify(r.scale().nudge(13,12)==13 && r.scale().nearest(13)==13);
+        for(int i=1;i<6;++i)tap(&r,cell(i*PPQ,12+((i+1)%6)));
+        verify(w.clip().notes.size()==7);
+        for(int i=0;i<6;++i)verify(w.clip().notes[i+1].pitch==12+((i+1)%6));
+    }else{
+        // Non-keyswitch instruments quantize C#0 just like every other note.
+        verify(!binding.command(13) && r.scale().nearest(13)!=13);
+        const int snapped=r.scale().nearest(13);
+        tap(&r,cell(0,13));verify(w.clip().notes.size()==2 && w.clip().notes.back().pitch==snapped);
+    }
     verify(r.pitchName(12)=="C0" && r.pitchName(17)=="F0" && r.pitchName(40)=="E2");
     ready(w);verify(w.grab().save(out.filePath("commands.png")));
     // Keep the playable template empty: this is a separate two-note test.
@@ -288,10 +337,13 @@ int aySmoke(const QStringList& args)try{
         w.clip().notes.back().length=Step;
         w.song.cycle={PPQ,3*PPQ};w.song.scaleSnap=false;w.song.scaleMode=0;
     });
-    r.bases[0]=35;r.selected=w.clip().notes.front().id;r.changeTool(Roll::Glide);w.sync();pump();
-    verify(r.canGlide());
-    drag(&r,cell(PPQ,42),cell(2*PPQ-Step,42),Qt::AltModifier);
-    verify(w.clip().notes.front().slides.size()==1 && w.clip().notes.front().slides[0].pitch==42);
+    verify(r.canGlide()==w.song.tracks[0].ay.binding->glide);
+    if(r.canGlide()){
+        r.bases[0]=35;r.selected=w.clip().notes.front().id;r.changeTool(Roll::Glide);w.sync();pump();
+        verify(r.canGlide());
+        drag(&r,cell(PPQ,42),cell(2*PPQ-Step,42),Qt::AltModifier);
+        verify(w.clip().notes.front().slides.size()==1 && w.clip().notes.front().slides[0].pitch==42);
+    }else verify(w.clip().notes.front().slides.empty());
     r.changeTool(Roll::Draw);ready(w);
     verify(w.grab().save(out.filePath("slide.png")));
     w.changeView(View::Arrange);pump();
@@ -329,6 +381,27 @@ int aySmoke(const QStringList& args)try{
            child.exitStatus()==QProcess::NormalExit && !child.exitCode());
     w.load(*empty);w.openFile(path);ready(w);
     verify(*song==w.song && play(w,Rate)==dry);
+    // Old profiles have no package version. Do not copy their authority
+    // to the current binary blindly. Explicit relink preserves the preset.
+    {
+        const auto older=root.filePath("legacy.json");
+        auto record=QJsonDocument::fromJson(readFile(settings+".abi2.json")).array().first().toObject();
+        verify(record.take("version").toString()==installed.version);
+        record.remove("declinedCompanion");
+        const auto bytes=QJsonDocument(QJsonArray{record}).toJson(QJsonDocument::Compact);
+        QFile legacy(older+".abi2.json");verify(legacy.open(QIODevice::NewOnly|QIODevice::WriteOnly));
+        verify(legacy.write(bytes)==bytes.size());legacy.close();
+        auto old=std::make_unique<Window>(true,older,root.path());old->show();pump();
+        old->load(*song);pump();verify(old->ay->missing(0) && old->song==*song);
+        Entry target;
+        target.device=Device::Ayplug;target.role=Role::Instrument;
+        target.location=installed.path;target.ayId=installed.id;target.ayPin=installed.pin;
+        old->ay->attach(target,0,true);allow(installed,false,true);ready(*old);
+        verify(old->song==*song && play(*old,Rate)==dry);
+        auto updated=QJsonDocument::fromJson(readFile(legacy.fileName())).array().first().toObject();
+        verify(updated["version"]==installed.version && updated["editor"].toString().isEmpty());
+    }
+    w.activateWindow();pump();
     auto printer=w.ay->printer();
     for(const int rate:{44100,48000}){
         ExportSpec options;options.rate=rate;options.encoding=Encoding::Pcm16;options.end=2*PPQ;
@@ -362,7 +435,7 @@ int aySmoke(const QStringList& args)try{
     w.ay->forget(0);verify(w.ay->missing(0) && *song==w.song);
     w.ay->relink(0);allow(installed,editor,false);ready(w);
     verify(w.song==*song && play(w,Rate)==dry);
-    std::printf("AYPLUG workflow: %s, tempo %d, MIDI 13+40 -> slide 42, %.5f peak; checksum %s. New process, WAV, recovery, changed hash, revoke, relink OK.\n",
+    std::printf("AYPLUG workflow: %s, tempo %d, %.5f peak; checksum %s. New process, WAV, recovery, changed hash, revoke, relink OK.\n",
             qPrintable(installed.name),w.song.bpm,double(*peak),qPrintable(fingerprint(dry)));std::fflush(stdout);
     if(editor){
         auto* panel=QApplication::activeWindow();
@@ -378,7 +451,7 @@ int aySmoke(const QStringList& args)try{
         const auto knobName=qEnvironmentVariable("AYAORI_QA_EDITOR_CONTROL");
         const auto keysName=qEnvironmentVariable("AYAORI_QA_EDITOR_PREVIEW");
         if(!knobName.isEmpty()){
-            auto* control=panel->findChild<QSlider*>(knobName);
+            auto* control=panel->findChild<QAbstractSlider*>(knobName);
             verify(control && control->isVisible() && control->isEnabled());
             auto before=w.song.tracks[0].ay;
             key(*control,Qt::Key_Up);ready(w);
@@ -424,7 +497,7 @@ int aySmoke(const QStringList& args)try{
         pump();verify(panel->isVisible() && QApplication::activeWindow()==panel);
         QPointer<QWidget> first(panel);
         const auto identity=w.song.tracks[0].ay;
-        pick(w,installed,out);allow(installed,true,false);ready(w);
+        pick(w,installed,out);verify(!QApplication::activeModalWidget());ready(w);
         QPointer<QWidget> second=QApplication::activeWindow();
         verify(first && first->isVisible() && second && second->isVisible() &&
                first!=second && second!=&w && w.ay->ready(1));
@@ -435,13 +508,13 @@ int aySmoke(const QStringList& args)try{
             // an empty second track cannot prove which instance moved.
             w.edit([&]{w.song.tracks[1].clips[0].notes.push_back({w.song.nextId++,0,4*PPQ,52,98});});
             ready(w);verify(w.ay->ready(1));
-            auto* control=second->findChild<QSlider*>(knobName);verify(control && control->isVisible());
-            auto* firstKnob=first->findChild<QSlider*>(knobName);verify(firstKnob && firstKnob->isVisible());
+            auto* control=second->findChild<QAbstractSlider*>(knobName);verify(control && control->isVisible());
+            auto* firstKnob=first->findChild<QAbstractSlider*>(knobName);verify(firstKnob && firstKnob->isVisible());
             auto original=w.song.tracks[1].ay;
             QDialog* tools=nullptr;
             for(auto* candidate:w.findChildren<QDialog*>("ayAutomation"))
                 if(candidate->property("ayTrack").toInt()==1 && candidate->isVisible())tools=candidate;
-            verify(tools);
+            verify(tools && !tools->isWindow() && tools->window()==w.window());
             auto* arm=tools->findChild<QAbstractButton*>("captureArm");
             button(arm);pump();verify(arm->isChecked());
             verify(tools->grab().save(out.filePath("capture-companion.png")));
@@ -523,8 +596,54 @@ int aySmoke(const QStringList& args)try{
         for(int i=0;i<w.library->rowCount();++i)if(w.library->entry(i)->device==Device::Ayplug)return w.library->entry(i);
         throw std::runtime_error("Installed instrument not listed");
     }(),0);
-    allow(installed,false,false);ready(w);
+    verify(!QApplication::activeModalWidget());ready(w);
     verify(w.clip().notes.empty() && w.saveAs(out.filePath("Instrument-template.ayaori")));
+    {
+        // A release may reuse a processor and companion unchanged. A new
+        // declared version still needs a decision, even within one session.
+        const auto path=QDir(installed.path).filePath("manifest.json");
+        const auto bytes=readFile(path);
+        auto manifest=QJsonDocument::fromJson(bytes).object();
+        const auto update=installed.version=="8.8.8"?QString("8.8.9"):QString("8.8.8");
+        manifest["version"]=update;
+        auto write=[&](const QByteArray& data){
+            QFile file(path);verify(file.open(QIODevice::WriteOnly) && file.write(data)==data.size());
+        };
+        write(QJsonDocument(manifest).toJson(QJsonDocument::Compact));
+        Entry target;target.device=Device::Ayplug;target.role=Role::Instrument;
+        target.location=installed.path;target.ayId=installed.id;target.ayPin=installed.pin;
+        w.ay->attach(target,1);
+        auto* reauthorize=modal("ayTrust");
+        auto* detail=reauthorize->findChild<QPlainTextEdit*>("ayPins");
+        verify(detail && detail->toPlainText().contains(update));
+        reauthorize->reject();pump();verify(!w.song.tracks[1].ay.binding);write(bytes);
+    }
+    if(editor){
+        // The processor and canonical package directory are unchanged.
+        // An updated editor descriptor must still require fresh approval.
+        // This is a private test copy; never overwrite a loaded binary.
+        QDir folder(installed.path);
+        const auto meta=folder.filePath("editor.json");
+        auto descriptor=QJsonDocument::fromJson(readFile(meta)).object();
+        const QString file="NewEditor."+QFileInfo(installed.editor).suffix();
+        const QByteArray payload="permission test only";
+        QFile marker(folder.filePath(file));
+        verify(marker.open(QIODevice::NewOnly|QIODevice::WriteOnly) && marker.write(payload)==payload.size());marker.close();
+        descriptor["module"]=file;
+        const auto pin=QString::fromLatin1(QCryptographicHash::hash(payload,QCryptographicHash::Sha256).toHex());
+        descriptor["sha256"]=pin;
+        const auto data=QJsonDocument(descriptor).toJson(QJsonDocument::Compact);
+        QFile metadata(meta);
+        verify(metadata.open(QIODevice::WriteOnly) && metadata.write(data)==data.size());metadata.close();
+        Entry target;
+        target.device=Device::Ayplug;target.role=Role::Instrument;
+        target.location=installed.path;target.ayId=installed.id;target.ayPin=installed.pin;
+        w.ay->attach(target,1);
+        auto* reauthorize=modal("ayTrust");
+        auto* detail=reauthorize->findChild<QPlainTextEdit*>("ayPins");
+        verify(detail && detail->toPlainText().contains(pin));
+        reauthorize->reject();pump();verify(!w.song.tracks[1].ay.binding);
+    }
     return 0;
 }catch(const std::exception& e){std::fprintf(stderr,"%s\n",e.what());return 1;}
 

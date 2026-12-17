@@ -18,6 +18,14 @@
    **inside Studio, not in a sandbox**. The digest identifies a build; it
    does not verify its author. Remembering the exact installation for this
    computer is also opt-in. The project never carries execution permission.
+   Adding the same installation again reuses your decision for this
+   session, or across restarts if remembered. A declined editor stays off.
+   A changed version, binary, editor, artwork or installation path needs a fresh
+   decision. **Project → AYPLUG → Relink / review trust…** always lets
+   you change your choice. When upgrading from a version that did not
+   record package versions, use that command once for each previously
+   remembered instrument. For Neptunia, use **Replace** on the existing
+   slot. Re-approve the unchanged version to keep your saved settings.
 5. Double-click the track header to show the instrument again. Use its
    pattern or **F7** to draw notes. The instrument may reserve ordinary
    low MIDI keys for silent commands. In Ayaori C0 is MIDI 12. There is no
@@ -114,8 +122,15 @@ rather than silently dropping it. MIDI export does not require the binary.
   Widgets runtime. Processor telemetry and 3D assets are optional. A
   Qt-only companion has neither asset field; a GLB requires both its path
   and digest. Without a companion, use the generic parameter
-  window. Editor gestures commit at the end of an edit. Audition is a
-  short, single-note preview, not a live input driver.
+  window. Editor gestures commit at the end of an edit.
+- Tap a Piano Roll key for a short preview. **Ctrl+K** arms the selected
+  instrument for live playing: **A W S E D F T G Y H U J K** play a
+  chromatic octave, **Z / X** shift octaves and **Esc** disarms it.
+  Held notes and chords use the instrument's own polyphony. This does
+  not record notes, modify clips or include the preview in exports.
+  New profiles request 256 frames at 48 kHz. Existing profiles keep their
+  saved buffer; change it under **Audio**. The requested duration is not
+  a measurement of output latency.
 - Per-note pitch slides require `AY_GLIDE_V2`. Their duration is converted
   to sample frames using the song clock. These slides are not a full MPE
   controller implementation. The instrument determines its sounding range,
@@ -130,8 +145,9 @@ rather than silently dropping it. MIDI export does not require the binary.
   frames (128 MiB of sample payload per track). Silence consumes no stored
   sample blocks. Very long sustained material can hit this bound, even for
   a short selected range. Render shorter source arrangements in that case.
-  Forward rendering can take time after edits. Reading playback never
-  calls a plug-in from the audio callback.
+  Forward rendering can take time after edits. Scheduled notes read
+  the resulting print. Live audition uses a separate, prepared processor
+  on the audio thread instead of waiting for that render.
 - A clean Studio build has no downloaded instrument, editor or model.
   The `desktop_ayplug` CTest uses its own small test module, not a user
   plug-in. It checks a temporary installation, explicit approval, project

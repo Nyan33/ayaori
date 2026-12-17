@@ -167,7 +167,7 @@ const char* eachColorTarget(const Track& track,const Clip& clip,int prefix,int p
     for(size_t i=0;i<clip.notes.size();++i){
         const auto& n=clip.notes[i];
         if(n.colorGroup<0 || n.colorGroup>=NoteGroups)return "Choose a note group between 1 and 16.";
-        if(n.tick<0 || n.tick>=MaxSongTicks || n.length<Step || n.length>MaxSongTicks-n.tick ||
+        if(n.tick<0 || n.tick>=MaxSongTicks || n.length<1 || n.length>MaxSongTicks-n.tick ||
            n.pitch<LowestKey || n.pitch>HighestKey)return "A note falls outside the available range.";
         if(n.tick>=prefix && n.tick<period)order[count++]=uint16_t(i);
     }
@@ -427,6 +427,7 @@ bool Song::valid() const {
     }
     auto validNotes=[&](const Clip& clip,const Track& track,SlideCapabilities caps){
         if (!fresh(clip.id) || clip.notes.size() > MaxNotes) return false;
+        // Note timestamps are PPQ ticks. Placement and loop boundaries still use Step.
         // Sort note endpoints, not time cells. A rest of a thousand bars
         // costs nothing; note-offs precede attacks at a shared tick.
         std::vector<std::pair<int,int>> changes;
@@ -435,16 +436,16 @@ bool Song::valid() const {
             if (!fresh(n.id) || n.pitch < LowestKey || n.pitch > HighestKey ||
                 n.colorGroup < 0 || n.colorGroup >= NoteGroups ||
                 n.velocity < (n.slideNote && caps.volume ? 0 : 1) ||
-                n.velocity > 127 || n.tick < 0 || n.tick >= MaxSongTicks || n.tick % Step ||
-                n.length < Step || n.length % Step || n.length > MaxSongTicks - n.tick ||
+                n.velocity > 127 || n.tick < 0 || n.tick >= MaxSongTicks ||
+                n.length < 1 || n.length > MaxSongTicks - n.tick ||
                 n.slides.size() > MaxSlides) return false;
             if(track.ay.command(n.pitch) && !n.slides.empty())return false;
             if ((n.fine && !caps.fine) || n.fine < -1200 || n.fine > 1200 ||
                 (n.pan && !caps.pan) || n.pan < -100 || n.pan > 100) return false;
             int after = 0;
             for (const auto& g : n.slides) {
-                if (g.offset < after || g.offset > n.length || g.offset % Step ||
-                    g.length < Step || g.length > n.length-g.offset || g.length % Step ||
+                if (g.offset < after || g.offset > n.length ||
+                    g.length < 1 || g.length > n.length-g.offset ||
                     (g.pitch != -1 && (!caps.pitch || track.ay.command(g.pitch) || g.pitch < LowestKey || g.pitch > HighestKey)) ||
                     (g.fine && (!caps.fine || *g.fine < -1200 || *g.fine > 1200)) ||
                     (g.pan && (!caps.pan || *g.pan < -100 || *g.pan > 100)) ||

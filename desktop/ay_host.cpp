@@ -6,6 +6,7 @@
 #include "library.hpp"
 #include "../portable/dialog.hpp"
 #include <QCheckBox>
+#include <QCryptographicHash>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -25,6 +26,17 @@ namespace ui::native {
 namespace {
 QString key(const AyBinding& b){return QString::fromStdString(b.id+":"+b.binarySha);}
 QString key(const Package& p){return p.id+":"+p.pin;}
+// A processor-only decision can also be reused on the exact same install.
+// Keep declined components out of executable grants, including on disk.
+Package processorOnly(Package p){
+    p.editor.clear();p.editorPin.clear();p.asset.clear();p.assetPin.clear();
+    return p;
+}
+QString companionIdentity(const Package& p){
+    if(p.editor.isEmpty())return {};
+    const auto bytes=QJsonDocument(QJsonArray{p.editor,p.editorPin,p.asset,p.assetPin}).toJson(QJsonDocument::Compact);
+    return QString::fromLatin1(QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex());
+}
 QString text(const std::exception& e){return QString::fromUtf8(e.what());}
 bool sameInput(const Song& a,const Song& b,int t){
     const auto& x=a.tracks[t];const auto& y=b.tracks[t];
@@ -33,7 +45,6 @@ bool sameInput(const Song& a,const Song& b,int t){
            samePluginControls(a,b,t,DeviceKind::AyInstrument);
 }
 struct Reply {std::shared_ptr<const Result> result; QString error;};
-struct Preview {SamplePtr sample;QString error;};
 }
 Host::Host(Window& window):w(window){readGrants();}
 Host::~Host(){reset();}
@@ -57,10 +68,11 @@ void Host::readGrants(){
         const auto obj=item.toObject();Package p;
         p.id=obj["id"].toString();p.pin=obj["sha256"].toString();p.path=obj["path"].toString();
         p.name=obj["name"].toString();p.module=obj["module"].toString();
+        p.version=obj["version"].toString(); // Never infer older grants from today's manifest.
         p.editor=obj["editor"].toString();p.editorPin=obj["editorSha256"].toString();
         p.asset=obj["asset"].toString();p.assetPin=obj["assetSha256"].toString();
         if(p.id.isEmpty() || p.pin.size()!=64 || p.path.isEmpty() || grants.size()>=256)continue;
-        grants.insert(key(p),Grant{p,true,{}});
+        grants.insert(key(p),Grant{p,true,{},{},obj["declinedCompanion"].toString()});
     }
 }
 void Host::remember(){
@@ -71,8 +83,8 @@ void Host::remember(){
     for(const auto& grant:grants)if(grant.remember){
         const auto& p=grant.pkg;
         rows.push_back(QJsonObject{{"path",p.path},{"id",p.id},{"sha256",p.pin},{"module",p.module},
-                         {"name",p.name},{"editor",p.editor},{"editorSha256",p.editorPin},
-                         {"asset",p.asset},{"assetSha256",p.assetPin}});
+                         {"name",p.name},{"version",p.version},{"editor",p.editor},{"editorSha256",p.editorPin},
+                         {"asset",p.asset},{"assetSha256",p.assetPin},{"declinedCompanion",grant.declinedCompanion}});
     }
     const auto file=w.settingsPath+".abi2.json";
     if(rows.isEmpty() && !QFileInfo::exists(file))return;
@@ -110,6 +122,17 @@ void Host::relink(int t){
 }
 void Host::consent(int t,const Package& pkg,bool keep){
     const auto pending=++w.libraryTicket[t];
+    // inspect() already verified every component incl. the canonical directory.
+    // The lookup key alone (id + processor SHA) is not sufficient: two
+    // distributions may share the same processor but ship different editors.
+    const auto prior=grants.value(key(pkg));
+    const bool same=prior.pkg==pkg && prior.declinedCompanion.isEmpty();
+    const bool generic=!prior.declinedCompanion.isEmpty() && prior.pkg==processorOnly(pkg) &&
+                       prior.declinedCompanion==companionIdentity(pkg);
+    if(!keep && (same || generic)){
+        accept(t,prior.pkg,prior.remember,false,prior.declinedCompanion);
+        return;
+    }
     const auto snapshot=std::make_shared<const Song>(w.song);
     auto* d=new QDialog(&w);d->setObjectName("ayTrust");d->setAttribute(Qt::WA_DeleteOnClose);
     d->setWindowTitle(keep?"Relink AYPLUG instrument":"Load AYPLUG instrument");
@@ -120,9 +143,11 @@ void Host::consent(int t,const Package& pkg,bool keep){
         "the publisher. Compare these fingerprints with an independently obtained release.",d);
     warning->setWordWrap(true);layout->addWidget(warning);
     auto* detail=new QPlainTextEdit(d);detail->setReadOnly(true);detail->setObjectName("ayPins");
-    auto info=QDir::toNativeSeparators(pkg.path)+"\n\nProcessor  ·  "+pkg.module+"\nSHA-256  "+pkg.pin;
+    auto info=QDir::toNativeSeparators(pkg.path)+"\nVersion  ·  "+pkg.version+"\n\nProcessor  ·  "+pkg.module+"\nSHA-256  "+pkg.pin;
     if(!pkg.editor.isEmpty())info+="\n\nEditor  ·  "+pkg.editor+"\nSHA-256  "+pkg.editorPin;
     if(!pkg.asset.isEmpty())info+="\nAsset  ·  "+pkg.asset+"\nSHA-256  "+pkg.assetPin;
+    if(!prior.pkg.id.isEmpty() && prior.pkg.version.isEmpty())
+        info+="\n\nOlder approval without a version. Please review this installation once.";
     if(keep){
         const auto old=QString::fromStdString(w.song.tracks[t].ay.binding->binarySha);
         if(old!=pkg.pin)info+="\n\nDifferent build. Only compatible stored state can be migrated.\nPrevious SHA-256  "+old;
@@ -141,14 +166,13 @@ void Host::consent(int t,const Package& pkg,bool keep){
     connect(buttons,&QDialogButtonBox::accepted,d,&QDialog::accept);
     connect(d,&QDialog::accepted,this,[this,t,pending,snapshot,save,ui,pkg,keep]{
         if(w.libraryTicket[t]!=pending || *snapshot!=w.song){w.error("Project changed. Choose the instrument again.");return;}
-        auto grant=pkg;
-        if(!ui->isChecked()){grant.editor.clear();grant.editorPin.clear();grant.asset.clear();grant.assetPin.clear();}
-        accept(t,std::move(grant),save->isChecked(),keep);
+        accept(t,ui->isChecked()?pkg:processorOnly(pkg),save->isChecked(),keep,
+               ui->isChecked()?QString{}:companionIdentity(pkg));
     });
     d->resize(std::min(680,w.width()-36),std::min(pkg.editor.isEmpty()?326:436,w.height()-26));
     d->open();buttons->button(QDialogButtonBox::Cancel)->setFocus();
 }
-void Host::accept(int t,Package pkg,bool persist,bool keep)try{
+void Host::accept(int t,Package pkg,bool persist,bool keep,QString declined)try{
     if(w.song.tracks[t].externalFx.source.binding)
         throw std::runtime_error("Remove the VST3 print before attaching an AYPLUG instrument. Studio effects are supported.");
     const auto prior=grants.value(key(pkg));
@@ -195,14 +219,14 @@ void Host::accept(int t,Package pkg,bool persist,bool keep)try{
     w.activateTrack(t,pkg.name);
     auto& row=w.song.tracks[t];row.ay.binding=source;row.generator=-1;
     row.sample={};row.external={};w.song.rack.instruments[t]={};
-    grants.insert(key(pkg),Grant{pkg,persist,code});
+    grants.insert(key(pkg),Grant{pkg,persist,code,{},declined});
     if(*before==w.song)w.publish();
     else if(!w.commit(*before)){
         if(prior.pkg.id.isEmpty())grants.remove(key(pkg));else grants.insert(key(pkg),prior);
         throw std::runtime_error("AYPLUG instrument was not attached");
     }
     if(!preserve)lanes[t].panel.reset();
-    if(prior.remember || persist)remember();
+    if(prior.remember!=persist || (persist && (prior.pkg!=pkg || prior.declinedCompanion!=declined)))remember();
     w.sound.stopPreview();w.sound.stopAudition();
     if(w.track!=t)w.select(t,w.slot);
     w.mixer->inspect(t);
@@ -212,6 +236,7 @@ void Host::refresh(){
     for(int t=0;t<MaxTracks;++t){
         auto& lane=lanes[t];
         const auto& binding=w.song.tracks[t].ay.binding;
+        if(previewTrack==t && previewBinding.lock()!=binding)endPreview(t);
         if(!binding){
             if(previewTrack==t)endPreview(t);
             lane.clear();continue;
@@ -234,6 +259,7 @@ void Host::refresh(){
             findBank(t);
             if(lane.panel)lane.panel->sync(*binding);
             if(!mediaReady(t)){
+                if(previewTrack==t)endPreview(t);
                 if(lane.pending)lane.pending->store(true,std::memory_order_relaxed);
                 lane.pending.reset();lane.input.reset();lane.audio.reset();
                 if(!lane.mediaJob && lane.error.isEmpty())lane.error="Media bank missing. Relink the original file.";
@@ -242,6 +268,7 @@ void Host::refresh(){
             if(lane.input && sameInput(*lane.input,w.song,t))continue;
             schedule(t);
         }catch(const std::exception& e){
+            if(previewTrack==t)endPreview(t);
             lane.clear();lane.error=text(e);
             if(!grant->code)grant->error=lane.error;
         }
@@ -325,50 +352,34 @@ uint32_t Host::meters(int t,uint8_t* out,uint32_t cap) const noexcept{
     return lanes[t].audio->read(w.sound.position(),out,cap);
 }
 void Host::endPreview(int t,uint32_t id){
-    if(t<0 || previewTrack!=t || (id && previewId!=id))return;
-    ++previewTicket;previewTrack=-1;previewId=0;
+    if(t<0 || previewTrack!=t)return;
+    if(id){w.sound.ayKeys.release(id);return;}
+    previewTrack=-1;previewBinding.reset();
     if(w.sound.previewGeneration()==previewGeneration)w.sound.stopPreview();
 }
-bool Host::preview(int t,uint32_t id,int midi,float velocity,uint32_t parameter,int program){
+bool Host::preview(int t,uint64_t id,int midi,float velocity,uint32_t parameter,int program){
     if(t<0 || t>=MaxTracks || midi<0 || midi>127 || !std::isfinite(velocity) || velocity<0 || velocity>1)return false;
-    if(velocity==0){endPreview(t,id);return true;}
+    auto& sound=w.sound;
+    if(!velocity)return previewTrack!=t || sound.ayKeys.release(id);
     auto& lane=lanes[t];const auto b=w.song.tracks[t].ay.binding;
     if(!lane.code || !b){w.status->setText("Relink the missing AYPLUG instrument first.");return false;}
     const auto input=bank(t);
     if(!b->bankSha.empty() && !input){w.status->setText("Relink the missing media bank first.");return false;}
     if(b->command(midi)){lane.command=midi;return true;}
-    endPreview(previewTrack);w.sound.stopAudition();w.sound.stopPreview();
-    previewGeneration=w.sound.previewGeneration();
-    const auto request=++previewTicket;
-    previewTrack=t;previewId=id;
-    auto* job=new QFutureWatcher<Preview>(this);
-    connect(job,&QFutureWatcher<Preview>::finished,this,[this,request,t,b,job]{
-        auto reply=job->result();job->deleteLater();
-        if(request!=previewTicket || w.sound.previewGeneration()!=previewGeneration || w.song.tracks[t].ay.binding!=b)return;
-        if(!reply.sample || !w.sound.previewSample(reply.sample))
-            w.status->setText(reply.error.isEmpty()?"Audio preview unavailable":reply.error);
-        else previewGeneration=w.sound.previewGeneration();
-    });
-    job->setFuture(QtConcurrent::run([code=lane.code,b,cmd=lane.command,midi,velocity,parameter,program,
-                                     media=input?input->bytes:sdk::BankPtr{}]()->Preview{
-        try{
-            Events events;
-            if(cmd>=0)events.push_back({0,AY_ON,0,1,0,float(cmd),1,0});
-            events.push_back({0,AY_ON,0,2,0,float(midi),velocity,0});
-            events.push_back({Rate*2/5,AY_OFF,0,2,0,float(midi),0,0});
-            const auto result=synthesize(*code,*b,Rate,Rate*3/5,std::move(events),false,{},media,parameter,program);
-            auto sample=std::make_shared<Sample>();sample->channels=2;sample->rate=Rate;
-            sample->pcm.resize(2*result.stem->frames);
-            for(const auto& block:result.stem->chunks){
-                const size_t first=size_t(block.index)*2*AyStem::Block;
-                const size_t count=std::min(block.pcm.size(),sample->pcm.size()-first);
-                for(size_t i=0;i<count;++i)
-                    sample->pcm[first+i]=int16_t(std::clamp(block.pcm[i],-1.f,1.f)*32767.f);
-            }
-            return {std::move(sample),{}};
-        }catch(const std::exception& ex){return {{},text(ex)};}
-    }));
-    return true;
+    if(previewTrack!=t || sound.previewGeneration()!=previewGeneration || previewBinding.lock()!=b){
+        sound.stopAudition();sound.stopPreview();
+        previewGeneration=sound.previewGeneration();previewTrack=t;previewBinding=b;
+    }
+    try{
+        sound.ayKeys.prepare(t,lane.code,b,input?input->bytes:sdk::BankPtr{},parameter,program);
+        // Publish before opening a cold device: start() may pull its first
+        // buffer immediately, before control returns to this event handler.
+        if(!sound.ayKeys.note(id,midi,velocity,lane.command,!id || parameter))
+            w.status->setText("Live preview overflow. Notes stopped; try again.");
+        else if(sound.openOutput())return true;
+        else w.status->setText("Audio preview unavailable.");
+    }catch(const std::exception& e){w.status->setText(text(e));}
+    endPreview(t);return false;
 }
 void Host::open(int t){
     if(t<0 || t>=MaxTracks || !w.song.tracks[t].ay.binding)return;

@@ -515,7 +515,14 @@ void Button::paintEvent(QPaintEvent*) {
     }
     const int size=std::min({width()-6,height()-6,height()>=44?23:20});
     const auto color=!isEnabled()?low:active?(deck.lightness()>127?amber:amber.lighter(108)):hover||hardware?ink:dim;
-    glyph(p,symbol,QRectF((width()-size)*.5,(height()-size)*.5+isDown(),size,size),color,isChecked());
+    if(symbol==G::Glide && width()>=68){
+        // Keep the triangle on compact/touch layouts, but make the
+        // desktop tool discoverable even on a track with no glide.
+        const auto labelColor=isEnabled()?color:dim;
+        glyph(p,symbol,QRectF(6,(height()-size)*.5+isDown(),size,size),labelColor,isChecked());
+        p.setFont(type(11,true));p.setPen(labelColor);
+        p.drawText(QRect(25,isDown(),width()-30,height()),Qt::AlignCenter,"Slide");
+    }else glyph(p,symbol,QRectF((width()-size)*.5,(height()-size)*.5+isDown(),size,size),color,isChecked());
     // An independent latch has an inlaid witness mark. Mutually exclusive
     // editor/tool keys use just the lowered cap, even with colour turned off.
     if(hardware && isChecked() && isEnabled() &&

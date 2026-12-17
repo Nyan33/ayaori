@@ -409,7 +409,7 @@ void CatalogView::resetList(){
     }
     guide->setVisible(!samples && !n && !scanning && !restricted && !unavailable);
     empty->setText(scanning?"Scanning folders…":
-        restricted?"Use Mixer tools for this slot. VST3 inserts require a track’s external effect slot.":
+        restricted?(searchActive?"No matching effects":"No compatible AyPlug effects found.\nUse the gear to add a plug-in folder.") :
         unknown?"No matching plug-ins declare their type.\nCheck Unclassified VST3 below.":
         searchActive?"No matches":unavailable?"No unavailable plug-ins":
         samples?"No sample files found.\nUse the gear to add a folder.":

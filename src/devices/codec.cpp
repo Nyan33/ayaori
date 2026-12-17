@@ -261,6 +261,17 @@ void orderedRack(IO& io, Config& state,int schema,int tracks) {
             std::visit([&](auto& p){parameters(io,p,schema);},item.settings);
             io.token("]");
         }
+        // Old projects (and all dense chains) have no trailing layout.
+        // Never synthesize DSP slots or ids to represent a visual gap.
+        if constexpr(std::is_same_v<IO,Reader>){
+            io.space();
+            if(io.in.starts_with(",")){
+                io.token(",{\"slotMask\":");io.field(bus.slotMask);io.token("}");
+                require(bus.slotMask>0);
+            }
+        }else if(bus.slotMask){
+            io.token(",{\"slotMask\":");io.field(bus.slotMask);io.token("}");
+        }
         io.token("]");
         require(bus.valid());
     }

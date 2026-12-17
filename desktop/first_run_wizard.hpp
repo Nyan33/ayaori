@@ -8,13 +8,13 @@ namespace ui {
 struct Window;
 class StartupSplash;
 namespace setup {
-// The smoke driver substitutes only directory selection and transfer I/O.
+// Smoke tests replace process exit, directory selection and transfer I/O.
 // It uses the real Studio window, menus and wizard.
 struct Ports {
     std::function<QList<updates::Product>()> catalog;
     std::function<bool(QString,updates::Done)> check;
     std::function<bool(QStringList,QString,updates::Done,updates::Progress)> install;
-    std::function<void()> cancel;
+    std::function<void()> cancel,exitStartup;
     std::function<QString(QWidget*,QString)> chooseDirectory;
 };
 void activate(Window& studio,StartupSplash& splash,

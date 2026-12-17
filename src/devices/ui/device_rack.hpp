@@ -5,6 +5,8 @@
 #include <functional>
 #include <memory>
 
+class QMenu;
+
 namespace ayaori::devices {
 
 enum class Page { Instrument, Utility, Eq, Delay, Room, Dynamics, Limiter, Neptunia, Empty };
@@ -21,6 +23,10 @@ public:
     // Studio separates the chain from the editors. A browser-style host
     // can keep the rack's default integrated presentation instead.
     void setInsertOpener(std::function<void(int bus,int slotId)>);
+    // Supplement the built-in tools with effects from the Studio library.
+    using InstalledEffects=std::function<void(QMenu*,int bus,int anchor,bool replace,int position)>;
+    void setInstalledEffects(InstalledEffects);
+    void setTouchRows(bool);
     void setSlotMenu(std::function<bool(int bus,int slotId,bool power,QPoint at,std::function<void()>)>);
     void setSlotCapture(std::function<std::function<void()>(int,int,bool,int)>);
     void setChainMonitor(QWidget*); // takes ownership

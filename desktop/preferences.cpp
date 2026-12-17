@@ -159,7 +159,7 @@ void Window::applyPreferences(const Preferences& options) {
     if(changed && wasPlaying && !sound.start())
         error("The selected audio output is unavailable. Select another output in Preferences.");
     roll->ghost=prefs.ghosts;ghost->setChecked(prefs.ghosts);
-    roll->step=1<<prefs.snap;gridSnap->setCurrentIndex(prefs.snap);
+    gridSnap->setCurrentIndex(prefs.snap);
     roll->velocity=prefs.velocity;
     sync();
 }
@@ -213,7 +213,7 @@ void Window::settings(SettingsPage initial){
     auto editing=page(pages,"Editing");
     auto bpm=number(editing,"defaultBpm","New project tempo",60,200,prefs.initialBpm);
     bpm->setSuffix(" BPM");
-    auto snap=new Selector;snap->setObjectName("snap");snap->addItems({"1/16","1/8","1/4","1/2"});
+    auto snap=new Selector;snap->setObjectName("snap");snap->addItems(timeGrids);
     snap->setCurrentIndex(prefs.snap);editing->addRow("Snap",snap);
     auto labels=new Selector;labels->setObjectName("noteLabels");
     labels->setAccessibleName("Note names");

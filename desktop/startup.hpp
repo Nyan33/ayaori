@@ -8,6 +8,10 @@
 #include "preferences.hpp"
 
 namespace ui {
+// Logical coordinates shared by the final splash frame and the setup header.
+QRect setupMarkRect(QSize size);
+void drawStartupCard(QPainter& painter,QSize size,const QPixmap& card,qreal travel=1.);
+
 enum class StartupStage { Preferences, Workspace, Project };
 class StartupSplash final : public QWidget {
 public:

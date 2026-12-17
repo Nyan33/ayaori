@@ -86,7 +86,7 @@ int auditionAndPencil(Window& w){
             auto* fine=d->findChild<QSpinBox*>("noteFine");
             if(!velocity||!length||!pan||!fine){d->reject();return;}
             shown=d->objectName()=="noteProperties";
-            velocity->setValue(43);length->setValue(3);pan->setValue(-20);fine->setValue(12);
+            velocity->setValue(43);length->setValue(3*Step);pan->setValue(-20);fine->setValue(12);
             if(accept)d->accept();else d->reject();
         });
         sendMouse(roll,cell(0,60),QEvent::MouseButtonDblClick);
@@ -263,7 +263,7 @@ int phraseSmoke(const QString& dir){
     CHECK(w.song.tracks[0]==reference);
     w.undo();CHECK(w.song==linked);
     w.stop();
-    drag(a,{a->xAt(0),27},{a->xAt(8*PPQ),27});
+    drag(a,{a->xAt(0),27},{a->xAt(8*PPQ),27},Qt::ControlModifier);
     CHECK((w.song.cycle==Cycle{0,8*PPQ}));
     const auto id=w.placeAutomation({Param::Gain,2});
     CHECK(id && w.song.clipById(id)->lane==1);

@@ -75,6 +75,15 @@ static int fadeWorkflow(Window& w,const QString& dir,const QString& library){
     CHECK(w.song.rack==*routing && !w.song.autoCrossfade);
     w.undo();CHECK(lane.audioCount()==1 && lane.sample==first);
     w.undo(true);CHECK(lane.audioCount()==2);
+    // A group of audio clips moves in one edit. The note/automation tools
+    // must not steal Ctrl-click from the bodies or Ctrl-drag from fades.
+    const auto leftBody=at(3),rightBody=at(10);
+    tap(a,leftBody);drag(a,rightBody,rightBody,Qt::ControlModifier);
+    CHECK(a->clips.size()==2);
+    drag(a,leftBody,at(4));
+    CHECK(lane.sample.region->tick==2*PPQ && lane.audioAt(1).region->tick==7*PPQ);
+    w.undo();CHECK(lane.sample==first && lane.audioAt(1).region->tick==6*PPQ);
+    tap(a,at(15));CHECK(a->clips.empty());
     // Hit the corner, preview without committing, then cancel.
     const auto corner=a->fadeHandle(0,0,0,false);
     CHECK((corner-a->audioRect(0).topLeft()).manhattanLength()<=16);
@@ -516,6 +525,7 @@ int audioClipSmoke(const QString& dir){
     w.undo();CHECK(w.song.trackCount()==1 && w.mode==View::Arrange);
     w.undo(true);CHECK(w.song.trackCount()==2);
     w.select(1,0);w.changeView(View::Piano);workflow::pump();
+    CHECK(w.slide->isVisible() && w.slide->isEnabled());
     tap(w.roll,w.roll->noteRect({0,0,Step,60,96}).center());
     CHECK(w.clip().notes.size()==1 && w.clip().notes.front().pitch==60);
     {
@@ -523,6 +533,16 @@ int audioClipSmoke(const QString& dir){
         std::vector<float> output(Rate/2);
         renderTrack(playback,1,0,Rate/4,output.data());
         CHECK(std::any_of(output.begin(),output.end(),[](float v){return std::abs(v)>.001;}));
+        tap(w.slide,w.slide->rect().center());
+        tap(w.roll,w.roll->noteRect({0,Step,Step,65,96}).center());
+        CHECK(w.clip().notes.size()==2 && w.clip().notes.back().slideNote);
+        auto bent=compile(w.song);
+        CHECK(bent.tones.size()==1 && bent.tones.front().glide);
+        std::vector<float> altered(output.size());
+        renderTrack(bent,1,0,Rate/4,altered.data());
+        CHECK(output!=altered);
+        w.undo();tap(w.slide,w.slide->rect().center());
+        CHECK(w.clip().notes.size()==1 && w.roll->tool==Roll::Draw);
     }
     w.changeView(View::Arrange);workflow::pump();
     CHECK(makeSampler(true));

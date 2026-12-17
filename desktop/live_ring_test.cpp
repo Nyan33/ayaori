@@ -11,6 +11,10 @@ static auto unity=[](int t) noexcept { check(t==2);return LiveRing::Gains{1,1}; 
 
 int main() {
     LiveRing ring;
+    ring.observeRequest(128);check(ring.minimumDepth()==3);
+    ring.observeRequest(2048);check(ring.minimumDepth()==10);
+    ring.observeRequest(64);check(ring.minimumDepth()==10);
+    ring.resetPeriod();check(ring.minimumDepth()==2);
     Packet p;
     std::array<float,1024> dest;
     dest.fill(.25f);

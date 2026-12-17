@@ -10,7 +10,10 @@
 #include "catalog_view.hpp"
 #include "browser.hpp"
 #include "project_browser.hpp"
+#include <QAbstractItemView>
 #include <QApplication>
+#include <QPlainTextEdit>
+#include <QTextEdit>
 #include <QCloseEvent>
 #include <QFileDialog>
 #include <QKeyEvent>
@@ -59,7 +62,7 @@ Window::Window(bool test,QString settingsFile,QString folder):testing(test),sett
     stack->addWidget(split,1);
     arrange=new Arrangement(*this);arrange->setObjectName("arrangement");arrange->setMinimumHeight(155);
     arrange->setAcceptDrops(true);arrange->setMouseTracking(true);
-    arrange->setAccessibleName("Drop a WAV on an audio track to layer clips. Drag the triangles to fade or the circles to bend. Double-click audio to edit its waveform. Drag the ruler to loop. Double-click a pattern for piano roll or an automation clip for points.");
+    arrange->setAccessibleName("Drop a WAV on an audio track to layer clips. Drag the triangles to fade or the circles to bend. Double-click audio to edit its waveform. Click the ruler to seek. Ctrl-drag to loop. Ctrl-drag a box to select clips. Double-click a pattern for piano roll or an automation clip for points.");
     arrange->setFocusPolicy(Qt::StrongFocus);
     split->addWidget(arrange);
     rollBox=new QWidget;auto bottom=column(rollBox);buildTools(bottom);
@@ -76,11 +79,13 @@ Window::Window(bool test,QString settingsFile,QString folder):testing(test),sett
     split->setSizes({226,620});
     mixer=new Mixer(*this);mixer->setObjectName("mixer");
     stack->addWidget(mixer,1);
-    for(QWidget* canvas:std::array<QWidget*,4>{this,arrange,roll,mixer})canvas->installEventFilter(this);
+    // Mixer strips and slots can take focus or be created after startup.
+    // A parent filter alone never sees Tab consumed by those controls.
+    qApp->installEventFilter(this);
     status=new Notice(this);
     connect(&pulse,&QTimer::timeout,this,[this]{
         sound.collect();
-        if(roll->armed() && roll->keys.state!=sound.liveKeys.state())syncKeys();
+        if(roll->armed() && !roll->keys.nativeBinding && roll->keys.state!=sound.liveKeys.state())syncKeys();
         if(sound.playing()||play->isChecked())refresh();
         else {
             if(sound.getPeak()>0)meterTail=60;
@@ -95,6 +100,7 @@ Window::Window(bool test,QString settingsFile,QString folder):testing(test),sett
     newProject();
 }
 Window::~Window(){
+    qApp->removeEventFilter(this);
     // QWidget would hide the children after this object's sound member was
     // destroyed. Browser and mixer hide handlers must run while it is alive.
     pulse.stop();syncEffects(true);syncKinu(true);
@@ -204,7 +210,7 @@ void Window::buildMenus() {
     editMenu->addAction("Paste notes at playhead",QKeySequence::Paste,this,[this]{if(roll->isVisible())roll->paste();});
     duplicateAction=editMenu->addAction("Duplicate clip into other slot",QKeySequence("Ctrl+D"),this,[this]{duplicate();});
     editMenu->addAction("Delete selection",QKeySequence::Delete,this,[this]{
-        if(roll->isVisible())roll->removeSelected();
+        if(roll->isVisible() && !arrange->hasFocus())roll->removeSelected();
         else if(arrange->isVisible())arrange->removeSelected();
     });
     addMenu=menus->addMenu("&Add");
@@ -258,7 +264,7 @@ void Window::buildMenus() {
     vst->setObjectName("vstMenu");
     vst->addAction("Attach / relink instrument…",this,[this]{chooseVst();});
     auto* parameters=vst->addAction("Instrument parameters…",this,[this]{editVst();});
-    keyAction=vst->addAction("Play on typing keyboard",QKeySequence("Ctrl+K"),this,[this]{toggleKeys();});
+    keyAction=projectMenu->addAction("Play on typing keyboard",QKeySequence("Ctrl+K"),this,[this]{toggleKeys();});
     keyAction->setCheckable(true);
     keyAction->setAutoRepeat(false);
     keyAction->setObjectName("liveVstKeys");
@@ -357,6 +363,7 @@ void Window::buildMenus() {
             if(key==Qt::Key_Escape){
                 if(roll->hand){roll->cancelHand();return;}
                 if(arrange->hand){arrange->cancelHand();return;}
+                if(arrange->selectionGesture()){arrange->cancel();return;}
                 if(roll->gesture()){roll->cancel();return;}
                 if(roll->armed()){stopKeys();return;}
                 if(mixer->cancelGesture())return;
@@ -391,7 +398,7 @@ void Window::buildTransport(QBoxLayout* box){
     auto halt=button(player->keys,G::Stop,"Stop and return to start",[this]{stop();},40,true);
     play=button(player->keys,G::Play,"Play / pause\tSpace",[this]{togglePlay();},42,true);
     play->setCheckable(true);play->setObjectName("play");
-    loop=button(player->keys,G::Loop,"Loop selection • Drag the ruler to set the range",[this]{sound.loop(loop->isChecked());},40,true);
+    loop=button(player->keys,G::Loop,"Loop selection • Ctrl-drag the ruler to set the range",[this]{sound.loop(loop->isChecked());},40,true);
     loop->setObjectName("loop");
     loop->setCheckable(true);loop->setChecked(true);halt->setObjectName("stop");home->setObjectName("start");
     metronome=button(player->keys,G::Metronome,"Metronome · monitor only",
@@ -554,27 +561,42 @@ bool Window::eventFilter(QObject* object,QEvent* event){
     // A native surface can be shown again without a resize after Qt
     // restores inherited style fonts. Re-measure the two readouts then.
     if(object==this && event->type()==QEvent::Show)arrangeTransport();
-    // Handle canvas Tab before QWidget turns it into focus navigation.
-    // Never steal Tab from a control, popup, modal, or a child plug-in.
-    if(event->type()==QEvent::FocusIn){
+    const auto type=event->type();
+    if(type!=QEvent::KeyPress && type!=QEvent::FocusIn && type!=QEvent::MouseButtonPress)
+        return false;
+    auto* target=qobject_cast<QWidget*>(object);
+    if(!target || target->window()!=window() || (target!=this && !isAncestorOf(target)))
+        return false;
+    if(type==QEvent::FocusIn){
         const auto reason=static_cast<QFocusEvent*>(event)->reason();
         tabTraversal=reason==Qt::TabFocusReason || reason==Qt::BacktabFocusReason;
-    }else if(event->type()==QEvent::MouseButtonPress)tabTraversal=false;
-    else if(event->type()==QEvent::KeyPress && !tabTraversal && !QApplication::activeModalWidget()
-            && !QApplication::activePopupWidget()){
-        auto* key=static_cast<QKeyEvent*>(event);
-        auto* focus=QApplication::focusWidget();
-        if(key->key()==Qt::Key_Tab && key->modifiers()==Qt::NoModifier &&
-           (!focus || focus==object || (object==this && (focus==arrange || focus==roll || focus==mixer)))){
-            if(!key->isAutoRepeat()){
-                auto back=beforeMixer==View::Piano && !song.tracks[track].active?View::Arrange:beforeMixer;
-                changeView(mode==View::Mixer?back:View::Mixer);
-            }
-            key->accept();
-            return true;
-        }
+        return false;
     }
-    return QWidget::eventFilter(object,event);
+    if(type==QEvent::MouseButtonPress){
+        tabTraversal=false;
+        return false;
+    }
+    auto* key=static_cast<QKeyEvent*>(event);
+    if(key->key()!=Qt::Key_Tab || key->modifiers()!=Qt::NoModifier || tabTraversal ||
+       QApplication::activeModalWidget() || QApplication::activePopupWidget())return false;
+    if(auto* focus=QApplication::focusWidget();focus && focus!=target)return false;
+    if(target!=this && target!=arrange && target!=roll && target!=mixer){
+        if(mode!=View::Mixer || !mixer->isAncestorOf(target))return false;
+        // A mouse-selected strip, jack or insert is still part of the mixer
+        // canvas. Leave forms and keyboard focus traversal (Shift+Tab) alone.
+        for(auto* w=target;w && w!=mixer;w=w->parentWidget())
+            if(qobject_cast<QLineEdit*>(w) || qobject_cast<QAbstractSpinBox*>(w) ||
+               qobject_cast<QComboBox*>(w) || qobject_cast<QTextEdit*>(w) ||
+               qobject_cast<QPlainTextEdit*>(w) || qobject_cast<QAbstractItemView*>(w))return false;
+    }
+    if(!key->isAutoRepeat()){
+        const auto& channel=song.tracks[track];
+        const auto back=beforeMixer==View::Piano && (!channel.active || channel.isAudio())
+            ?View::Arrange:beforeMixer;
+        changeView(mode==View::Mixer?back:View::Mixer);
+    }
+    key->accept();
+    return true;
 }
 void Window::changeView(View v,int at) {
     if(v==View::Mixer && mode!=View::Mixer)beforeMixer=mode;
@@ -691,7 +713,7 @@ void Window::stop(){ay->stop();if(roll->armed())stopKeys();sound.stop();refresh(
 void Window::togglePlay() {
     if(sound.playing())sound.pause();
     else {
-        ay->endPreview(track);
+        if(!roll->keys.nativeBinding)ay->endPreview(track);
         if(ay->queuePlay())return;
         const auto region=song.loopRange();
         if(sound.looping()){
@@ -704,7 +726,11 @@ void Window::togglePlay() {
 void Window::preview(int pitch,int velocity) {
     if(song.tracks[track].isAudio())return;
     if(!prefs.audition || song.rack.instruments[track].midiPort)return;
-    if(song.tracks[track].ay.binding){ay->preview(track,0,pitch,velocity/127.f);return;}
+    if(song.tracks[track].ay.binding){
+        if(roll->armed())roll->previewKey(pitch,velocity);
+        else ay->preview(track,0,pitch,velocity/127.f);
+        return;
+    }
     if(song.tracks[track].external.binding) {
         if(roll->armed())roll->previewKey(pitch,velocity);
         else status->setText(keyAction->isEnabled()?"Enable the typing keyboard (Ctrl+K) to audition this VST3.":"Relink a local VST3 instrument before previewing.");
@@ -759,9 +785,11 @@ void Window::sync(){
     syncRollTools();
 #ifdef AYAORI_HAS_NOTE_SLIDES
     bool supported=roll->canGlide();
-    slide->setVisible(supported);
+    slide->setVisible(true);
+    slide->setEnabled(supported);
     const auto caps=slideCapabilities(song,track);
-    slide->setToolTip(!caps.volume && caps.pitch ?
+    slide->setToolTip(!supported ? "Slide note · Unavailable: this instrument has no per-note glide." :
+        !caps.volume && caps.pitch ?
         "Slide note · Pitch only on this instrument · S\nAlt-drag to attach to one held note." :
         "Slide note · Pitch, level, pan and fine pitch · S\nAlt-drag to attach to one held note.");
     if(!supported && roll->tool==Roll::Glide)roll->tool=Roll::Draw;
@@ -817,6 +845,15 @@ bool Window::commit(const Song& before) {
         if(changed)status->setText("Edit cancelled: clip or polyphony limit reached.");
         sync();return false;
     }
+    // Audio indices shift when regions are detached or reordered. Never
+    // let a subsequent Delete address the old index in a different lane.
+    std::erase_if(arrange->clips,[&](const auto& c){
+        if(!c.audio)return false;
+        const auto& from=before.tracks[c.track];
+        const auto& to=song.tracks[c.track];
+        return from.audioCount()!=to.audioCount() || c.index>=from.audioCount() ||
+               from.audioAt(c.index).data!=to.audioAt(c.index).data;
+    });
     publish();
     if(track>=0 && !before.tracks[track].active && song.tracks[track].active)
         arrange->reveal(track);
@@ -830,6 +867,7 @@ void Window::undo(bool redo){
     roll->cancel();roll->activeSlide=-1;arrange->cancel();
     const auto current=song.storage;
     if(redo?history.redo():history.undo()){
+        arrange->clips.clear();
         // An undo from before Save As must not restore the old directory
         // identity, or turn the open project back into an unsaved one.
         if(song.storage.id!=current.id)song.storage=current;
@@ -895,7 +933,7 @@ void Window::load(Song content,QString path){
     for(int t=0;t<int(song.tracks.size());++t)
         if(song.tracks[t].active){track=t;break;}
     sound.loop(song.cycle!=Cycle{});loop->setChecked(sound.looping());
-    arrange->selectedId=0;arrange->scroll->setValue(0);
+    arrange->selectedId=0;arrange->clips.clear();arrange->scroll->setValue(0);
     arrange->page.reset();arrange->lastPlaying=-1;arrange->scrollResidual=0;
     publish(false);
     changeView(View::Arrange);

@@ -76,6 +76,7 @@ struct DeviceRack::Private {
     std::function<void()> changed, preview;
     std::function<void(int,int,int)> hit;
     std::function<void(bool,int,int,bool)> hostCatalog;
+    InstalledEffects installed;
     std::function<void(int)> editKinu;
     bool midiPage{},panelOnly{};
     View view;
@@ -151,10 +152,11 @@ struct DeviceRack::Private {
         refresh();
         list->reveal(id);
     }
-    void add(Fx type,int anchor=0,bool replace=false) {
+    void add(Fx type,int anchor=0,bool replace=false,int position=-1) {
         if (!session || (anchor && !bus().find(anchor))) return;
         change([&]{
             const int id=replace?bus().replace(anchor,type)
+                :position>=0?bus().insertAtRow(position,type)
                 :bus().insert(anchor?bus().index(anchor):bus().count,type);
             if (id) selection()=id;
         });
@@ -170,7 +172,7 @@ struct DeviceRack::Private {
     void remove(int id) {
         change([&] {
             const int row=bus().index(id);
-            if (!bus().remove(id)) return;
+            if (!bus().remove(id,bool(list->activate))) return;
             if (selection()==id)
                 selection()=bus().count ? bus().entries[std::min(row,bus().count-1)].id : 0;
         });
@@ -202,11 +204,12 @@ struct DeviceRack::Private {
             "QMenu::separator{height:1px;background:#414850;margin:4px;}");
         return menu;
     }
-    void catalog(QPoint pt,int anchor=0,bool replace=false) {
+    void catalog(QPoint pt,int anchor=0,bool replace=false,int position=-1) {
         if (!session || (!replace && bus().full())) return;
         if(hostCatalog && !list->activate){hostCatalog(true,view.bus,anchor,replace);return;}
         auto* menu=popup(list->activate?"mixerTools":"fxCatalog");
         const int channel=view.bus;
+        if(installed)installed(menu,channel,anchor,replace,position);
         std::string_view previous;
         for(const auto& item:FxCatalog) {
             // Existing Neptunia instances remain editable, but it is a separate
@@ -223,8 +226,8 @@ struct DeviceRack::Private {
             auto* action=menu->addAction(qstr(item.name));
             action->setObjectName("add_"+qstr(item.key));
             action->setToolTip(qstr(item.detail));
-            QObject::connect(action,&QAction::triggered,owner,[this,channel,kind=item.type,anchor,replace]{
-                if (session && channel==view.bus) add(kind,anchor,replace);
+            QObject::connect(action,&QAction::triggered,owner,[this,channel,kind=item.type,anchor,replace,position]{
+                if (session && channel==view.bus) add(kind,anchor,replace,position);
             });
         }
         // Open within the host's right edge even if the screen is wider.
@@ -293,7 +296,8 @@ struct DeviceRack::Private {
         root->addWidget(list);
         nextInsert=button("",Button::Available,"nextInsert",[this] {
             if(session && !bus().full())
-                catalog(nextInsert->mapToGlobal(QPoint(0,nextInsert->height())));
+                catalog(nextInsert->mapToGlobal(QPoint(0,nextInsert->height())),0,false,
+                        list->activate?nextInsert->property("fxRow").toInt():-1);
         });
         // Return opens the picker for the focused free slot only. Occupied
         // slots handle Return in InsertList and show their own controls.
@@ -312,7 +316,7 @@ struct DeviceRack::Private {
     }
     void sizeList() {
         if (!session || !list || panelOnly) return;
-        const int h=owner->height()-(nextInsert->isHidden()?0:InsertList::Row);
+        const int h=owner->height()-((list->activate || nextInsert->isHidden())?0:InsertList::Row);
         if (list->activate && page!=Page::Instrument) {
             // Give the chain priority. Use any spare space for this bus's
             // live scope, never a second copy of the plug-in controls.
@@ -350,13 +354,13 @@ struct DeviceRack::Private {
         expand->light(bus().count!=0,list->activate ? page!=Page::Instrument : browsing);
         addButton->setVisible(view.bus<Master && !instrument().midiPort);
         addButton->setEnabled(!bus().full());
-        const bool append=view.bus>=Master && !bus().full();
-        nextInsert->setVisible(append);
+        const bool append=!list->activate && view.bus>=Master && !bus().full();
+        if(!list->activate)nextInsert->setVisible(append);
         if (append) {
             const auto number=QString("%1").arg(bus().count+1,2,10,QChar('0'));
             if (nextInsert->text()!=number) {
                 nextInsert->setText(number);
-                nextInsert->setAccessibleName((list->activate?"Mixer tools, add to slot ":"Add master effect in slot ")+number);
+                nextInsert->setAccessibleName("Add master effect in slot "+number);
                 nextInsert->setToolTip(nextInsert->accessibleName());
             }
         }
@@ -998,15 +1002,22 @@ void DeviceRack::setSlotMenu(std::function<bool(int,int,bool,QPoint,std::functio
 void DeviceRack::setSlotCapture(std::function<std::function<void()>(int,int,bool,int)> capture){
     d->slotCapture=std::move(capture);
 }
+void DeviceRack::setInstalledEffects(InstalledEffects populate){d->installed=std::move(populate);}
+void DeviceRack::setTouchRows(bool touch){d->list->touchRows(touch);}
 void DeviceRack::setInsertOpener(std::function<void(int,int)> open) {
     d->list->activate=[this,open=std::move(open)](int id){
         const int bus=d->view.bus;
         d->choose(id);
         if(open)open(bus,id);
     };
-    d->nextInsert->setProperty("mixerTools",true);
-    d->addButton->setText("Mixer tools…");
-    d->addButton->setAccessibleName("Mixer tools");
+    d->root->removeWidget(d->nextInsert);
+    d->list->showVacancies(d->nextInsert,[this](int pos,QPoint at){d->catalog(at,0,false,pos);});
+    d->list->moveToRow=[this](int id,int pos){
+        d->change([&]{if(d->bus().moveToRow(id,pos))d->selection()=id;});
+        d->list->reveal(id);
+    };
+    d->addButton->setText("+ Add FX");
+    d->addButton->setAccessibleName("Add effect");
     d->addButton->setFixedWidth(112);
     d->expand->setToolTip("Focus effect slots  ·  Up / Down to select, Enter to edit");
     if(d->session)d->rebuild();

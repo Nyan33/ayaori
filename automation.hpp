@@ -63,7 +63,16 @@ const Descriptor* describe(Target target);
 struct Key {
     int tick, value;
     bool hold; // Outgoing segment. A held key changes at the next key, not before.
+    int tension=0; // Outgoing bend: -100 late, 0 linear, +100 early.
     bool operator==(const Key&) const = default;
+    // Rational easing has exact endpoints, no overshoot and no powers
+    // in the render callback. Used by the graph and the musical clock too.
+    double progress(double u) const noexcept {
+        if(hold)return u<1.?0.:1.;
+        if(tension<0)return u/(1.-tension*.04*(1.-u));
+        if(tension>0)return u*(1.+tension*.04)/(1.+tension*.04*u);
+        return u;
+    }
 };
 struct Automation {
     int id;

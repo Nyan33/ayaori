@@ -149,7 +149,7 @@ void Arrangement::ensureTime(int tick){
     pan(tick/page.length*page.length);
 }
 void Arrangement::follow(int t){
-    if(w.followPlayhead->isChecked() && w.sound.playing() && !hand && !range && !curve && !block && !audioDrag &&
+    if(w.followPlayhead->isChecked() && w.sound.playing() && !selectionGesture() && !hand && !range && !curve && !block && !audioDrag &&
        !horizontal->isSliderDown()){
         const int next=page.followStart(t,lastPlaying);
         if(next!=page.first)pan(next);

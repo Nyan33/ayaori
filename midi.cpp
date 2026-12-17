@@ -75,17 +75,19 @@ void conductor(Lane& lane,const Song& song,int first,int end){
         for(int tick=lo;tick<hi;tick+=maxSpan)
             emitTempo(tick,std::min(maxSpan,hi-tick),60000000./bpm);
     };
-    if(auto tempo=song.envelope(Tempo)){
-        for(size_t i=1;i<tempo->keys.size();++i){
-            auto a=tempo->keys[i-1],b=tempo->keys[i];
-            int lo=std::max(a.tick,first),hi=std::min(b.tick,end);
+    if(song.find(Tempo)){
+        const auto clock=timelineRange(song,Rate,end);
+        for(size_t i=0;i<clock.boundaries.size();++i){
+            const auto& a=clock.boundaries[i];
+            const int lo=std::max(a.tick,first);
+            const int hi=i+1<clock.boundaries.size()?std::min(end,clock.boundaries[i+1].tick):end;
             if(hi<=lo)continue;
-            double slope=a.hold?0.:double(b.value-a.value)/(b.tick-a.tick);
-            if(!slope){held(lo,hi,a.value);continue;}
+            const double slope=a.slope;
+            if(!slope){held(lo,hi,int(a.bpm));continue;}
             // Integrate the ramp, bisecting where its midpoint would be
             // displaced by more than 25 microseconds.
             auto mean=[&](int from,int to){
-                double initial=a.value+(from-a.tick)*slope,difference=(to-from)*slope;
+                double initial=a.bpm+(from-a.tick)*slope,difference=(to-from)*slope;
                 return 60000000.*std::log1p(difference/initial)/difference;
             };
             auto subdivide=[&](auto& self,int from,int to)->void{
@@ -96,8 +98,6 @@ void conductor(Lane& lane,const Song& song,int first,int end){
             };
             subdivide(subdivide,lo,hi);
         }
-        // A selected silent range may start past the last automation key.
-        held(std::max(first,tempo->end),end,tempo->keys.back().value);
     }else held(first,end,song.bpm);
     metersUntil(end-1);
 }

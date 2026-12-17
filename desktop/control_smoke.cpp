@@ -9,6 +9,7 @@
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QDoubleSpinBox>
+#include <QListWidget>
 #include <QEventLoop>
 #include <QPushButton>
 #include <QScrollArea>
@@ -97,6 +98,37 @@ int controlSmoke(const QString& dir){
     CHECK(edited && w.song.find(master) && std::abs(w.song.find(master)->info.native(
           w.song.find(master)->keys.front().value)+37.625)<1.e-6);
     CHECK(w.grab().save(dir+"/Master.png"));
+    const auto numeric=std::make_unique<Song>(w.song);
+    for(const bool accept:{false,true}){
+        bool shaped=false;
+        QTimer::singleShot(0,&w,[&]{
+            auto* d=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if(!d)return;
+            auto* plot=d->findChild<QWidget*>("automationPlot");
+            auto* points=d->findChild<QListWidget*>("points");
+            auto* bend=d->findChild<QSpinBox*>("bend");
+            auto* buttons=d->findChild<QDialogButtonBox*>();
+            if(!plot || !points || !bend || !buttons){d->reject();return;}
+            const auto area=plot->rect().adjusted(13,13,-13,-13);
+            const auto at=[&](double u,double v){
+                return QPoint(area.left()+qRound(u*(area.width()-1)),area.bottom()-qRound(v*(area.height()-1)));
+            };
+            tap(plot,at(.5,.8));                         // new middle key
+            drag(plot,at(.5,.8),at(.75,.95));           // edit value and time
+            drag(plot,at(.375,(.311875+.95)/2),at(.375,(.311875+.95)/2)-QPoint(0,20));
+            shaped=points->count()==3 && bend->value()==60 && d->grab().save(dir+"/Curve.png");
+            buttons->button(accept?QDialogButtonBox::Ok:QDialogButtonBox::Cancel)->click();
+            if(d->isVisible())d->reject();
+        });
+        sendMouse(w.arrange,rect.center(),QEvent::MouseButtonDblClick);pump();
+        CHECK(shaped && w.song.find(master));
+        if(!accept)CHECK(w.song==*numeric);
+    }
+    const auto& knots=w.song.find(master)->keys;
+    CHECK(knots.size()==3 && knots[1].tick==PPQ*3/2 && knots.front().tension==60);
+    w.undo();CHECK(w.song==*numeric);
+    w.undo(true);CHECK(w.song.find(master)->keys.front().tension==60);
+    w.undo();CHECK(w.song==*numeric);
     w.undo();CHECK(w.song.find(master)->keys.front().value==ControlScale/2);
     w.undo();CHECK(w.song==*blank && !w.history.canUndo());w.undo(true);pump();
     w.seek(3*PPQ);
@@ -173,7 +205,29 @@ int controlSmoke(const QString& dir){
             for(int i=0;i<2*Rate;i+=173)w.sound.pull(output.data()+2*i,std::min(173,2*Rate-i));
             w.stop();return output;
         };
+        // Change the real second delay's wet/dry by dragging its endpoint
+        // and then the midpoint diamond in Arrangement. Equal endpoints
+        // would not prove that the curvature reached the audio engine.
+        w.changeView(View::Arrange);pump();
+        auto* arrangement=w.arrange;
+        const int shapeId=w.song.find(mix)->id;
+        arrangement->page.first=0;arrangement->page.length=8*PPQ;
+        arrangement->sync();arrangement->reveal(0,shapeId);pump();
+        auto endpoint=[&](bool end){
+            const auto& keys=w.song.find(mix)->keys;
+            return arrangement->automationPoint(shapeId,end?keys.back():keys.front());
+        };
+        drag(arrangement,endpoint(true),arrangement->automationPoint(shapeId,{3*PPQ,ControlScale,false}));pump();
+        CHECK(w.song.find(mix)->keys.back().value==ControlScale);
+        const auto straight=play();CHECK(straight.size()==4*Rate);
+        const QPoint diamond=(endpoint(false)+endpoint(true))/2;
+        drag(arrangement,diamond,diamond-QPoint(0,24));pump();
+        CHECK(w.song.find(mix)->keys[0].tension==72 && w.song.find(mix)->keys.size()==2);
+        CHECK(w.grab().save(dir+"/Bend.png"));
         const auto active=play();CHECK(active.size()==4*Rate);
+        CHECK(std::equal(active.begin(),active.begin()+Rate,straight.begin()));
+        CHECK(!std::equal(active.begin()+Rate,active.begin()+3*Rate,straight.begin()+Rate));
+        w.undo();CHECK(play()==straight);w.undo(true);CHECK(play()==active);
         w.edit([&]{w.song.automation.clear();});
         const auto neutral=play();CHECK(neutral.size()==active.size());
         CHECK(std::equal(active.begin(),active.begin()+Rate,neutral.begin()));
