@@ -46,4 +46,7 @@ static constexpr Pin releasePins[] = {
     {"adagio", "linux-x86_64", "1.0.0", 35218443,
      "694673fecad6b13ae2445a4f67f915392b1321344ad63de049a58eed713f554f",
      "4a3782c5e1c2bb01a5909c5079ffb1db9a58e0e36eacfa7d56629e27cb06bba7"},
+    {"blanc-forge", "linux-x86_64", "1.0.0", 136219,
+     "ed0942bb43e31f0ff53445ac1c139f285fb9835b76ab8aa2092d140eed848365",
+     "30397c6e9fb7a0dd8bbe51f04eb392fd17bde2db6ba7d3fd488556cc54905a7c"},
 };

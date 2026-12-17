@@ -56,6 +56,8 @@ const QList<Spec>& allowlist() {
          "IvoryCart", "org.ayaori.ivory-cart"},
         {"adagio", "Adagio", "An acoustic felt upright with velocity layers and half-pedal control.",
          "Adagio", "org.ayaori.adagio"},
+        {"blanc-forge", "Blanc Forge", "A sample-free drum kit with interactive 3D and live room microphones.",
+         "BlancForge", "org.ayaori.blanc-forge"},
         {"studio", "Ayaori Studio", "Stage a separate copy. Exit Studio before opening the new version.",
          "AyaoriStudio", {}}
     };

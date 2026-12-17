@@ -262,7 +262,7 @@ void testArchive() {
 }
 void testCatalog() {
     const auto items=Service::catalog();
-    CHECK(items.size()==8);
+    CHECK(items.size()==9);
     const auto adagio=bundled("linux-x86_64").value("adagio");
     CHECK(adagio.product.available && adagio.product.version=="1.0.0" &&
           adagio.product.bytes>0 && adagio.digest.size()==64 && adagio.shippedInventory.size()==64);
@@ -278,6 +278,22 @@ void testCatalog() {
     CHECK(readRelease(adagio.spec,"linux-x86_64","1.0.0",json(preview.metadata()))->product.available);
     const auto noWin=readRelease(adagio.spec,"windows-x86_64","1.0.0",json(preview.metadata()));
     CHECK(noWin && !noWin->product.available && noWin->digest.isEmpty());
+    const auto forge=bundled("linux-x86_64").value("blanc-forge");
+    CHECK(forge.product.available && forge.product.version=="1.0.0" &&
+          forge.product.bytes>0 && forge.digest.size()==64 && forge.shippedInventory.size()==64);
+    CHECK(forge.spec.bundle()=="BlancForge.ayplug" && forge.spec.pluginId=="org.ayaori.blanc-forge");
+    CHECK(forge.url()==QUrl("https://github.com/Nyan33/ayaori-blanc-forge/releases/download/v1.0.0/BlancForge-1.0.0-linux-x86_64.zip"));
+    for (const auto& target : {"windows-x86_64","linux-arm64","android-arm64"}) {
+        const auto unavailable=bundled(target).value("blanc-forge");
+        CHECK(!unavailable.product.available && unavailable.product.bytes==0 && unavailable.digest.isEmpty() &&
+              unavailable.shippedInventory.isEmpty() && unavailable.product.version=="1.0.0" &&
+              !unavailable.product.reason.isEmpty());
+    }
+    const auto laterPreview=Fixture("blanc-forge","1.1.0","windows-x86_64-preview");
+    const auto noPreview=readRelease(forge.spec,"windows-x86_64","1.0.0",json(laterPreview.metadata()));
+    CHECK(noPreview && !noPreview->product.available && noPreview->digest.isEmpty());
+    const auto publicForge=Fixture("blanc-forge","1.0.0","linux-x86_64");
+    CHECK(!readRelease(forge.spec,"linux-x86_64","1.4.0",json(publicForge.metadata())));
     CHECK(bundled("windows-x86_64").value("kinu").spec.filename("windows-x86_64","1.0.0")==
           "Kinu-1.0.0-Windows-x64.zip");
     CHECK(bundled("linux-x86_64").value("kinu").spec.filename("linux-x86_64","1.0.0")==
@@ -589,12 +605,37 @@ void verifyAdagioRelease(const QString& path) {
           catalog.entries[0].ayId=="org.ayaori.adagio");
     qInfo().noquote()<<"Adagio: verified ZIP, native editor and six presets, discovered without loading code";
 }
+
+void verifyBlancForgeRelease(const QString& path) {
+    const auto forge=bundled("linux-x86_64").value("blanc-forge");
+    QTemporaryDir root;
+    CHECK(root.isValid() && forge.product.available);
+    int reads=0;
+    auto result=apply({forge},root.path(),{},Stop{false},[&](const QUrl& uri,qint64 cap,const Stop&,const Received&) {
+        CHECK(uri==forge.url() && cap>=forge.product.bytes);
+        ++reads;return read(path);
+    },{});
+    if(!result.ok)qWarning()<<result.message;
+    CHECK(result.ok && result.installed==QStringList{"blanc-forge"} && reads==1);
+    const auto installed=root.filePath(forge.spec.bundle());
+    verifyBundle(forge,installed);
+    CHECK(QDir(installed+"/Presets").entryList({"*.aypreset"},QDir::Files).size()==9);
+    CHECK(QFileInfo::exists(installed+"/.ayaori-install.json"));
+    ui::Folders folders;folders.systemVst3=false;
+    CHECK(folders.add(ui::Source::Plugins,root.path())==ui::FolderResult::Added);
+    const auto catalog=ui::discover(folders,std::make_shared<std::atomic_bool>(false));
+    CHECK(catalog.entries.size()==1 && catalog.entries[0].available() &&
+          catalog.entries[0].ayId=="org.ayaori.blanc-forge");
+    qInfo().noquote()<<"Blanc Forge: verified ZIP, native editor and nine presets, discovered without loading code";
+}
 }
 int main(int argc,char** argv) {
     QCoreApplication app(argc,argv);
     try {
         if (app.arguments().size()==3 && app.arguments().at(1)=="--verify-adagio") {
             verifyAdagioRelease(app.arguments().at(2));
+        } else if (app.arguments().size()==3 && app.arguments().at(1)=="--verify-blanc-forge") {
+            verifyBlancForgeRelease(app.arguments().at(2));
         } else if (app.arguments().size()==3 && app.arguments().at(1)=="--verify-directory") {
             releases(app.arguments().at(2));
         } else if (platform()=="linux-x86_64" || platform()=="windows-x86_64") {

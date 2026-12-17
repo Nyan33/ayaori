@@ -30,13 +30,17 @@ RELEASES = (
     ("ivory-cart", "IvoryCart", "1.0.0", ""),
     ("neptunia", "Neptunia", "1.0.0", ".ayplug"),
     ("adagio", "Adagio", "1.0.0", ""),
+    ("blanc-forge", "BlancForge", "1.0.0", ""),
 )
 
 
 # All existing packages still require both verified x64 targets. Do not
-# silently tolerate a missing asset; only Adagio's first release is Linux-only.
+# silently tolerate a missing asset; Adagio and Blanc Forge launched on Linux.
 DEFAULT_TARGETS = ("windows-x86_64", "linux-x86_64")
-RELEASE_TARGETS = {("adagio", "1.0.0"): ("linux-x86_64",)}
+RELEASE_TARGETS = {
+    ("adagio", "1.0.0"): ("linux-x86_64",),
+    ("blanc-forge", "1.0.0"): ("linux-x86_64",),
+}
 
 
 class GitHubRedirect(urllib.request.HTTPRedirectHandler):
