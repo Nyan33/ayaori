@@ -45,9 +45,9 @@ and extracted file inventory fingerprint for each target below.
 | Neptunia | 1.0.0 | Yes | Yes |
 | Ivory Cart | 1.0.0 | Yes | Yes |
 | Adagio | 1.0.0 | Not offered | Yes |
-| Blanc Forge | 1.0.0 | Not offered | Yes |
+| Blanc Forge | 1.0.1 | Yes | Yes |
 
-These first releases of Adagio and Blanc Forge are verified on Linux x86-64 only. No Windows, ARM or Android install is offered.
+Adagio 1.0.0 is verified on Linux x86-64 only. Blanc Forge 1.0.1 is verified in Studio on both Windows and Linux x86-64. No ARM or Android install is offered for either.
 
 Kinu's official 1.0.0 Windows and Linux x64 releases use the built-in
 Studio editor. No CI artifact or source download is installed.
