@@ -94,7 +94,7 @@ void Window::buildTools(QBoxLayout* box){
     rubber=button(editKeys,G::Erase,"Erase notes\tE",[this]{roll->changeTool(Roll::Erase);});
     for(auto button:{selectTool,pencil,rubber})button->setCheckable(true);
 #ifdef AYAORI_HAS_NOTE_SLIDES
-    slide=button(editKeys,G::Glide,"Slide notes in the same colour group\tS",[this]{roll->changeTool(roll->tool==Roll::Glide?Roll::Draw:Roll::Glide);},70);
+    slide=button(editKeys,G::Glide,"Slide notes in the same colour group\tS",[this]{roll->changeTool(roll->tool==Roll::Glide?Roll::Draw:Roll::Glide);});
     slide->setAccessibleName("Slide note (S)");slide->setCheckable(true);slide->setObjectName("slide");
 #endif
     addGroupKey(editKeys);

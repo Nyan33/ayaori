@@ -536,7 +536,10 @@ int slidesSmoke(const QString& dir){
     w.load(song);w.resize(1440,900);w.show();w.activateWindow();QApplication::processEvents();
     key(w,Qt::Key_F7);
     w.select(0,0);CHECK(w.slide->isVisible() && !w.slide->isEnabled());
+    CHECK(w.slide->toolTip().contains("Unavailable"));
     w.select(2,0);CHECK(w.slide->isVisible() && w.slide->isEnabled());
+    CHECK(w.slide->size()==w.pencil->size() && w.slide->text().isEmpty());
+    CHECK(w.slide->accessibleName()=="Slide note (S)" && w.slide->toolTip().contains("Slide"));
     tap(w.slide,w.slide->rect().center());CHECK(w.roll->tool==Roll::Glide && w.slide->isChecked());
     tap(w.slide,w.slide->rect().center());CHECK(w.roll->tool==Roll::Draw && !w.slide->isChecked());
     tap(w.roll,w.roll->noteRect(notes[0]).center());
