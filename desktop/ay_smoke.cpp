@@ -10,6 +10,13 @@
 #include "window.hpp"
 #include "selector.hpp"
 #include <QMenu>
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <QScreen>
+#endif
 #include <QContextMenuEvent>
 #include "library.hpp"
 #include "smoke_input.hpp"
@@ -170,6 +177,60 @@ int freshProcess(QDir root,const QString& id,const QString& pin,const QString& e
     verify(!w.song.tracks[2].ay.binding);
     return 0;
 }
+// Forge 1.0.1 uses a Win32 top-level on Windows, not a QWidget. Match the
+// actual companion in this process, never an unrelated foreground window.
+struct PinnedEditorWindow {
+    QPointer<QWidget> qt;
+#ifdef Q_OS_WIN
+    HWND native=nullptr;
+#endif
+    bool visible() const {
+#ifdef Q_OS_WIN
+        if(native)return IsWindow(native) && IsWindowVisible(native);
+#endif
+        return qt && qt->isVisible();
+    }
+    void close() const {
+#ifdef Q_OS_WIN
+        if(native){verify(visible());SendMessageW(native,WM_CLOSE,0,0);return;}
+#endif
+        verify(qt);qt->close();
+    }
+    bool capture(const QString& path) const {
+#ifdef Q_OS_WIN
+        if(native){
+            verify(visible());UpdateWindow(native);
+            auto* screen=QGuiApplication::primaryScreen();verify(screen);
+            const auto frame=screen->grabWindow(reinterpret_cast<WId>(native)).toImage();
+            if(frame.width()<320 || frame.height()<240)return false;
+            int lo=255,hi=0;
+            for(int y=frame.height()/4;y<3*frame.height()/4;y+=11)
+                for(int x=frame.width()/4;x<3*frame.width()/4;x+=11){
+                    const int gray=qGray(frame.pixel(x,y));lo=std::min(lo,gray);hi=std::max(hi,gray);
+                }
+            return hi-lo>=10 && frame.save(path);
+        }
+#endif
+        return qt && qt->grab().save(path);
+    }
+};
+PinnedEditorWindow findPinnedEditor(Window& studio,const QString& id){
+    PinnedEditorWindow found;
+#ifdef Q_OS_WIN
+    if(id=="org.ayaori.blanc-forge"){
+        for(HWND h=nullptr;(h=FindWindowExW(nullptr,h,L"Ayaori.BlancForge.Panel.1",L"Blanc Forge"))!=nullptr;){
+            DWORD pid=0;GetWindowThreadProcessId(h,&pid);
+            if(pid==GetCurrentProcessId() && IsWindowVisible(h)){found.native=h;break;}
+        }
+        return found;
+    }
+#else
+    Q_UNUSED(id);
+#endif
+    auto* active=QApplication::activeWindow();
+    if(active && active!=&studio)found.qt=active;
+    return found;
+}
 int pinnedInstrument(QDir out,const QString& path,const QString& id,const QString& pin){
     verify(QDir().mkpath(out.path()));
     auto package=native::inspect(path,id,pin);
@@ -208,13 +269,13 @@ int pinnedInstrument(QDir out,const QString& path,const QString& id,const QStrin
         verify(w.song.tracks[0].ay.binding && noQuestion(w));
         const auto grants=QJsonDocument::fromJson(readFile(w.settingsPath+".abi2.json")).array();
         verify(grants.size()==1 && grants.first().toObject()["verifiedRelease"].toBool());
-        auto* panel=QApplication::activeWindow();
-        verify(panel && panel!=&w && panel->isVisible());
-        panel->close();pump();w.ay->open(0);pump();
-        verify(panel->isVisible() && noQuestion(w));
-        verify(panel->grab().save(out.filePath("Pinned-first-open.png")));
+        PinnedEditorWindow panel;
+        waitFor([&]{panel=findPinnedEditor(w,id);return panel.visible();});
+        panel.close();pump();verify(!panel.visible());w.ay->open(0);pump();
+        verify(panel.visible() && noQuestion(w));
+        verify(panel.capture(out.filePath("Pinned-first-open.png")));
         if(id=="org.ayaori.blanc-forge"){
-            panel->close();pump();w.changeView(View::Piano);pump();
+            panel.close();pump();verify(!panel.visible());w.changeView(View::Piano);pump();
             auto& roll=*w.roll;
             for(const auto pitch:{36,38,42,46}){
                 const auto row=roll.noteRect({0,0,Step,pitch,0});
@@ -259,7 +320,7 @@ int pinnedInstrument(QDir out,const QString& path,const QString& id,const QStrin
         auto reopened=prepare("studio.json");
         reopened->openFile(save);ready(*reopened);
         reopened->ay->open(0);pump();
-        verify(noQuestion(*reopened) && QApplication::activeWindow()!=reopened.get());
+        waitFor([&]{return findPinnedEditor(*reopened,id).visible();});verify(noQuestion(*reopened));
     }
     // Real package, original DSP/editor, unchanged canonical path. A single
     // extra file is enough to remove catalog provenance. A forged receipt
