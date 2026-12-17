@@ -70,6 +70,7 @@ approve plug-ins you trust.
 | [Ginny](https://github.com/Nyan33/ayaori-ginny) / [Nessie](https://github.com/Nyan33/ayaori-nessie) | Mega Drive FM/PSG and NES APU instruments |
 | [Neptunia](https://github.com/Nyan33/ayaori-neptunia) | Vocal pitch and formant processor |
 | [Blanc Forge](https://github.com/Nyan33/ayaori-blanc-forge) | Physically modeled drums and interactive 3D editor (Windows and Linux x86_64) |
+| [Vesper Veil](https://github.com/Nyan33/ayaori-vesper-veil) | Sampled chamber choir with silent syllable keyswitches (Windows and Linux x86_64) |
 | [Ayaori Plugin SDK](https://github.com/Nyan33/ayaori-plugin-sdk) | AyPlug SDK, examples and reference host |
 
 Check each plug-in's downloads for the matching platform and host version.

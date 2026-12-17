@@ -46,6 +46,7 @@ and extracted file inventory fingerprint for each target below.
 | Ivory Cart | 1.0.0 | Yes | Yes |
 | Adagio | 1.0.0 | Not offered | Yes |
 | Blanc Forge | 1.0.1 | Yes | Yes |
+| Vesper Veil | 1.0.0 | Yes | Yes |
 
 Adagio 1.0.0 is verified on Linux x86-64 only. Blanc Forge 1.0.1 is verified in Studio on both Windows and Linux x86-64. No ARM or Android install is offered for either.
 

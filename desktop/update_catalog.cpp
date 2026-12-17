@@ -58,6 +58,8 @@ const QList<Spec>& allowlist() {
          "Adagio", "org.ayaori.adagio"},
         {"blanc-forge", "Blanc Forge", "A sample-free drum kit with interactive 3D and live room microphones.",
          "BlancForge", "org.ayaori.blanc-forge"},
+        {"vesper-veil", "Vesper Veil", "A sampled chamber choir with silent syllable keyswitches.",
+         "VesperVeil", "org.ayaori.vesperveil"},
         {"studio", "Ayaori Studio", "Stage a separate copy. Exit Studio before opening the new version.",
          "AyaoriStudio", {}}
     };

@@ -262,7 +262,18 @@ void testArchive() {
 }
 void testCatalog() {
     const auto items=Service::catalog();
-    CHECK(items.size()==9);
+    CHECK(items.size()==10);
+    for (const QString target : {"windows-x86_64","linux-x86_64"}) {
+        const auto choir=bundled(target).value("vesper-veil");
+        CHECK(choir.product.available && choir.product.version=="1.0.0" &&
+              choir.product.bytes>0 && choir.digest.size()==64 && choir.shippedInventory.size()==64);
+        CHECK(choir.spec.bundle()=="VesperVeil.ayplug" && choir.spec.pluginId=="org.ayaori.vesperveil");
+        CHECK(choir.url()==QUrl("https://github.com/Nyan33/ayaori-vesper-veil/releases/download/v1.0.0/VesperVeil-1.0.0-"+target+".zip"));
+    }
+    for (const QString target : {"linux-arm64","android-arm64"}) {
+        const auto choir=bundled(target).value("vesper-veil");
+        CHECK(!choir.product.available && choir.digest.isEmpty() && choir.shippedInventory.isEmpty());
+    }
     const auto adagio=bundled("linux-x86_64").value("adagio");
     CHECK(adagio.product.available && adagio.product.version=="1.0.0" &&
           adagio.product.bytes>0 && adagio.digest.size()==64 && adagio.shippedInventory.size()==64);
@@ -648,6 +659,35 @@ void verifyBlancForgeRelease(const QString& path,const QString& target) {
         qInfo().noquote()<<"Blanc Forge"<<target<<": verified and installed ZIP, editor and nine presets (cross-target; no execution)";
     }
 }
+
+void verifyVesperVeilRelease(const QString& path,const QString& target) {
+    CHECK(target=="windows-x86_64" || target=="linux-x86_64");
+    const auto choir=bundled(target).value("vesper-veil");
+    QTemporaryDir root;
+    CHECK(root.isValid() && choir.product.available);
+    int reads=0;
+    auto result=apply({choir},root.path(),{},Stop{false},[&](const QUrl& uri,qint64 cap,const Stop&,const Received&) {
+        CHECK(uri==choir.url() && cap>=choir.product.bytes);
+        ++reads;return read(path);
+    },{});
+    if(!result.ok)qWarning()<<result.message;
+    CHECK(result.ok && result.installed==QStringList{"vesper-veil"} && reads==1);
+    const auto installed=root.filePath(choir.spec.bundle());
+    verifyBundle(choir,installed);
+    CHECK(QDir(installed+"/Presets").entryList({"*.aypreset"},QDir::Files).size()==16);
+    CHECK(QFileInfo::exists(installed+"/editor.json"));
+    CHECK(QFileInfo::exists(installed+"/.ayaori-install.json"));
+    if (target==platform()) {
+        ui::Folders folders;folders.systemVst3=false;
+        CHECK(folders.add(ui::Source::Plugins,root.path())==ui::FolderResult::Added);
+        const auto catalog=ui::discover(folders,std::make_shared<std::atomic_bool>(false));
+        CHECK(catalog.entries.size()==1 && catalog.entries[0].available() &&
+              catalog.entries[0].ayId=="org.ayaori.vesperveil");
+        qInfo().noquote()<<"Vesper Veil"<<target<<": installed, native discovery, editor and sixteen presets";
+    } else {
+        qInfo().noquote()<<"Vesper Veil"<<target<<": verified and installed ZIP, editor and sixteen presets (cross-target; no execution)";
+    }
+}
 }
 int main(int argc,char** argv) {
     QCoreApplication app(argc,argv);
@@ -657,6 +697,9 @@ int main(int argc,char** argv) {
         } else if ((app.arguments().size()==3 || app.arguments().size()==4) && app.arguments().at(1)=="--verify-blanc-forge") {
             const auto target=app.arguments().size()==4?app.arguments().at(3):platform();
             verifyBlancForgeRelease(app.arguments().at(2),target);
+        } else if ((app.arguments().size()==3 || app.arguments().size()==4) && app.arguments().at(1)=="--verify-vesper-veil") {
+            const auto target=app.arguments().size()==4?app.arguments().at(3):platform();
+            verifyVesperVeilRelease(app.arguments().at(2),target);
         } else if (app.arguments().size()==3 && app.arguments().at(1)=="--verify-directory") {
             releases(app.arguments().at(2));
         } else if (platform()=="linux-x86_64" || platform()=="windows-x86_64") {

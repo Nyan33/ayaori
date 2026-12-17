@@ -31,6 +31,7 @@ RELEASES = (
     ("neptunia", "Neptunia", "1.0.0", ".ayplug"),
     ("adagio", "Adagio", "1.0.0", ""),
     ("blanc-forge", "BlancForge", "1.0.1", ""),
+    ("vesper-veil", "VesperVeil", "1.0.0", ""),
 )
 
 
@@ -121,7 +122,7 @@ def pins(root: Path | None):
                 if manifest.file_size > 4096:
                     raise ValueError(f"Oversized manifest: {filename}")
                 meta = json.loads(archive.read(manifest))
-                expected_id = "org.ayaori." + ("noire-six" if key == "noire-roku" else key)
+                expected_id = "org.ayaori." + {"noire-roku": "noire-six", "vesper-veil": "vesperveil"}.get(key, key)
                 if (meta["id"], meta["abi"], meta["target"], meta["version"]) != (
                     expected_id, 2, platform, version
                 ):

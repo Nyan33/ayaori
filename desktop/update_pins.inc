@@ -52,4 +52,10 @@ static constexpr Pin releasePins[] = {
     {"blanc-forge", "linux-x86_64", "1.0.1", 136173,
      "9ac8dd33cd4f30b6c5a340052fb66487f294e5f2ddb052adaa269230b435c362",
      "d6ad2dd0c6712d6518b8bad1dfc670e6c189ccff7e697eee6d523542221a32b2"},
+    {"vesper-veil", "windows-x86_64", "1.0.0", 18795236,
+     "4ee5f3129da911fd7a07ca6d829869ceb2d8fc9b8e2ab047c55eb9cba0f8c795",
+     "9a986d8a03097bb1f84223a28c25bb3d314f27c0959f193e34499c5a6e4ea797"},
+    {"vesper-veil", "linux-x86_64", "1.0.0", 18721883,
+     "2affd14a370ee18a0c55c58f6cb9ab57197c98cbb115555842c3b07a7e6db33d",
+     "f15a752c1c429cba3aa4057c83cbf2681d260f98fdc07b40aec503c311c93cd8"},
 };
