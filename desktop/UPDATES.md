@@ -44,11 +44,11 @@ and extracted file inventory fingerprint for each target below.
 | Noire Roku (NoireSix.ayplug) | 1.0.0 | Yes | Yes |
 | Neptunia | 1.0.0 | Yes | Yes |
 | Ivory Cart | 1.0.0 | Yes | Yes |
-| Adagio | 1.0.0 | Not offered | Yes |
+| Adagio | 1.0.1 | Yes | Yes |
 | Blanc Forge | 1.0.1 | Yes | Yes |
 | Vesper Veil | 1.0.0 | Yes | Yes |
 
-Adagio 1.0.0 is verified on Linux x86-64 only. Blanc Forge 1.0.1 is verified in Studio on both Windows and Linux x86-64. No ARM or Android install is offered for either.
+Adagio 1.0.1 and Blanc Forge 1.0.1 have native Windows and Linux x86-64 packages. No ARM or Android install is offered for either.
 
 Kinu's official 1.0.0 Windows and Linux x64 releases use the built-in
 Studio editor. No CI artifact or source download is installed.
@@ -56,6 +56,10 @@ The Studio effect profile currently supports Neptunia 1.0.0 only.
 Companion editors still require a compatible Qt runtime/compiler and
 the user's separate approval. No other platform,
 external VST plug-in, arbitrary URL or repository is implicitly added.
+
+Offline catalog refresh fixtures use version-qualified metadata for historical
+releases (e.g. `ayaori-adagio-v1.0.0.json`); the current release keeps
+`ayaori-adagio.json`.
 
 ## Integrity, cancellation and recovery
 

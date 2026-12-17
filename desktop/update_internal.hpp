@@ -38,6 +38,7 @@ using Assets = QMap<QString,Asset>;
 const QList<Spec>& allowlist();
 QString platform();
 Assets bundled(const QString& target);
+QByteArray knownReleaseInventory(const QString& id,const QString& target,const QString& version);
 bool validVersion(const QString& version);
 std::optional<Asset> readRelease(const Spec&, const QString& target,
                                  const QString& installed, const QByteArray& response);

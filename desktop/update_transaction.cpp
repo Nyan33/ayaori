@@ -154,9 +154,8 @@ bool managed(const QString& dir,const Asset& asset,const QString& version,const 
     if (!QFileInfo::exists(path) && !linked(path)) {
         // Existing users may have installed the official package by hand.
         // Match every file against the compiled release, not just manifest.json.
-        const auto shipped=bundled(asset.target).value(s.id);
-        return shipped.product.version==version && !shipped.shippedInventory.isEmpty() &&
-               inventory(dir,stop)==shipped.shippedInventory;
+        const auto shipped=knownReleaseInventory(s.id,asset.target,version);
+        return !shipped.isEmpty() && inventory(dir,stop)==shipped;
     }
     auto rec=QJsonDocument::fromJson(smallFile(path)).object();
     if (rec["schema"].toInt()!=1 || rec["id"].toString()!=s.id || rec["version"].toString()!=version ||

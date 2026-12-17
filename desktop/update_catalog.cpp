@@ -19,6 +19,12 @@ struct Pin {
 };
 #include "update_pins.inc"
 
+const Pin* releasePin(const QString& id, const QString& target,const QString& version) {
+    for (const auto& pin : releasePins)
+        if (id==pin.id && target==pin.target && version==pin.version) return &pin;
+    return nullptr;
+}
+
 Asset assetFor(const Spec& spec, const QString& target,
                const QString& version={}, qint64 bytes=0, const QByteArray& digest={}) {
     Asset a{spec, {}, target, digest, {}};
@@ -86,6 +92,7 @@ Assets bundled(const QString& target) {
         bool windowsOnly=true;
         for (const auto& pin : releasePins) {
             if (spec.id!=pin.id) continue;
+            // The generator places current releases before migration-only pins.
             if (target==pin.target) {
                 asset=assetFor(spec,target,pin.version,pin.size,pin.sha256);
                 asset.shippedInventory=pin.inventory;
@@ -107,6 +114,10 @@ Assets bundled(const QString& target) {
         result.insert(spec.id,asset);
     }
     return result;
+}
+QByteArray knownReleaseInventory(const QString& id,const QString& target,const QString& version) {
+    if (const auto* pin=releasePin(id,target,version)) return pin->inventory;
+    return {};
 }
 bool validVersion(const QString& version) {
     static const QRegularExpression stable(R"(\A(0|[1-9][0-9]{0,5})(\.(0|[1-9][0-9]{0,5})){2}\z)");
@@ -160,9 +171,8 @@ std::optional<Asset> readRelease(const Spec& spec, const QString& target,
         out.product.available=true;
         out.product.reason.clear();
         // Prevent re-tagging a known version from silently replacing a pin.
-        const auto pinned=bundled(target).value(spec.id);
-        if (pinned.product.available && pinned.product.version==version)
-            require(pinned.digest==out.digest && pinned.product.bytes==bytes, invalid);
+        if (const auto* pin=releasePin(spec.id,target,version))
+            require(out.digest==pin->sha256 && bytes==pin->size,invalid);
     }
     return out;
 }

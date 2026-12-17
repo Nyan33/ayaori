@@ -274,20 +274,28 @@ void testCatalog() {
         const auto choir=bundled(target).value("vesper-veil");
         CHECK(!choir.product.available && choir.digest.isEmpty() && choir.shippedInventory.isEmpty());
     }
+    for (const QString target : {"windows-x86_64","linux-x86_64"}) {
+        const auto adagio=bundled(target).value("adagio");
+        CHECK(adagio.product.available && adagio.product.version=="1.0.1" &&
+              adagio.product.bytes>0 && adagio.digest.size()==64 && adagio.shippedInventory.size()==64);
+        CHECK(adagio.spec.bundle()=="Adagio.ayplug" && adagio.spec.pluginId=="org.ayaori.adagio");
+        CHECK(adagio.url()==QUrl("https://github.com/Nyan33/ayaori-adagio/releases/download/v1.0.1/Adagio-1.0.1-"+target+".zip"));
+    }
     const auto adagio=bundled("linux-x86_64").value("adagio");
-    CHECK(adagio.product.available && adagio.product.version=="1.0.0" &&
-          adagio.product.bytes>0 && adagio.digest.size()==64 && adagio.shippedInventory.size()==64);
-    CHECK(adagio.spec.bundle()=="Adagio.ayplug" && adagio.spec.pluginId=="org.ayaori.adagio");
-    CHECK(adagio.url()==QUrl("https://github.com/Nyan33/ayaori-adagio/releases/download/v1.0.0/Adagio-1.0.0-linux-x86_64.zip"));
-    for (const auto& target : {"windows-x86_64","linux-arm64","android-arm64"}) {
+    for (const auto& target : {"linux-arm64","android-arm64"}) {
         const auto unavailable=bundled(target).value("adagio");
         CHECK(!unavailable.product.available && unavailable.product.bytes==0 && unavailable.digest.isEmpty() &&
-              unavailable.shippedInventory.isEmpty() && unavailable.product.version=="1.0.0" &&
+              unavailable.shippedInventory.isEmpty() && unavailable.product.version=="1.0.1" &&
               !unavailable.product.reason.isEmpty());
     }
+    CHECK(knownReleaseInventory("adagio","linux-x86_64","1.0.0").size()==64);
+    CHECK(knownReleaseInventory("adagio","windows-x86_64","1.0.0").isEmpty());
+    CHECK(knownReleaseInventory("adagio","linux-x86_64","1.0.2").isEmpty());
+    const auto repackedAdagio=Fixture("adagio","1.0.0","linux-x86_64");
+    reject([&]{(void)readRelease(adagio.spec,"linux-x86_64","0.1.0",json(repackedAdagio.metadata()));});
     const auto preview=Fixture("adagio","1.1.0","linux-x86_64");
-    CHECK(readRelease(adagio.spec,"linux-x86_64","1.0.0",json(preview.metadata()))->product.available);
-    const auto noWin=readRelease(adagio.spec,"windows-x86_64","1.0.0",json(preview.metadata()));
+    CHECK(readRelease(adagio.spec,"linux-x86_64","1.0.1",json(preview.metadata()))->product.available);
+    const auto noWin=readRelease(adagio.spec,"windows-x86_64","1.0.1",json(preview.metadata()));
     CHECK(noWin && !noWin->product.available && noWin->digest.isEmpty());
     for (const QString target : {"windows-x86_64","linux-x86_64"}) {
         const auto forge=bundled(target).value("blanc-forge");
@@ -608,8 +616,10 @@ void releases(const QString& dir) {
     qInfo()<<"Release packages:"<<count;
 }
 
-void verifyAdagioRelease(const QString& path) {
-    const auto adagio=bundled("linux-x86_64").value("adagio");
+void verifyAdagioRelease(const QString& path,const QString& target) {
+    CHECK(target=="windows-x86_64" || target=="linux-x86_64");
+    const auto adagio=bundled(target).value("adagio");
+    CHECK(QFileInfo(path).fileName()==adagio.url().fileName());
     QTemporaryDir root;
     CHECK(root.isValid() && adagio.product.available);
     int reads=0;
@@ -623,12 +633,80 @@ void verifyAdagioRelease(const QString& path) {
     verifyBundle(adagio,installed);
     CHECK(QDir(installed+"/Presets").entryList({"*.aypreset"},QDir::Files).size()==6);
     CHECK(QFileInfo::exists(installed+"/.ayaori-install.json"));
-    ui::Folders folders;folders.systemVst3=false;
-    CHECK(folders.add(ui::Source::Plugins,root.path())==ui::FolderResult::Added);
-    const auto catalog=ui::discover(folders,std::make_shared<std::atomic_bool>(false));
-    CHECK(catalog.entries.size()==1 && catalog.entries[0].available() &&
-          catalog.entries[0].ayId=="org.ayaori.adagio");
-    qInfo().noquote()<<"Adagio: verified ZIP, native editor and six presets, discovered without loading code";
+    CHECK(QFileInfo::exists(installed+"/editor.json"));
+    if (target==platform()) {
+        ui::Folders folders;folders.systemVst3=false;
+        CHECK(folders.add(ui::Source::Plugins,root.path())==ui::FolderResult::Added);
+        const auto catalog=ui::discover(folders,std::make_shared<std::atomic_bool>(false));
+        CHECK(catalog.entries.size()==1 && catalog.entries[0].available() &&
+              catalog.entries[0].ayId=="org.ayaori.adagio");
+        qInfo().noquote()<<"Adagio"<<target<<": installed, native discovery, editor and six presets";
+    } else {
+        qInfo().noquote()<<"Adagio"<<target<<": verified and installed ZIP, editor and six presets (cross-target; no execution)";
+    }
+}
+
+void verifyAdagioUpgrade(const QString& oldPath,const QString& newPath) {
+    const QString target="linux-x86_64";
+    QTemporaryDir root;
+    CHECK(root.isValid());
+    const auto next=bundled(target).value("adagio");
+    auto old=next;
+    old.product.version="1.0.0";
+    const auto source=read(oldPath);
+    old.product.bytes=source.size();
+    old.digest=hash(source);
+    CHECK(QFileInfo(oldPath).fileName()==old.url().fileName());
+    CHECK(QFileInfo(newPath).fileName()==next.url().fileName());
+    const auto dir=root.filePath(old.spec.bundle());
+    CHECK(QDir().mkdir(dir));
+    extract(old,source,dir,Stop{false}); // Manual ZIP extraction: no updater receipt.
+    CHECK(!QFileInfo::exists(dir+"/.ayaori-install.json"));
+    Fixture metadata("adagio","1.0.1",target);
+    auto info=metadata.metadata();
+    auto asset=info["assets"].toArray().first().toObject();
+    asset["size"]=next.product.bytes;
+    asset["digest"]="sha256:"+QString::fromLatin1(next.digest);
+    info["assets"]=QJsonArray{asset};
+    auto check=[&] {
+        return checkReleases(root.path(),target,"1.0.4",Stop{false},
+            [&](const QUrl& endpoint,qint64,const Stop&,const Received&) {
+                return endpoint.path()=="/repos/"+next.spec.repo()+"/releases/latest" ?
+                       json(info) : QByteArray();
+            });
+    };
+    const auto genuine=check().updates.value("adagio");
+    CHECK(genuine.product.available && genuine.product.installedVersion=="1.0.0");
+    write(dir+"/my-custom-preset.aypreset","please keep");
+    CHECK(!check().updates.value("adagio").product.available);
+    CHECK(QFile::remove(dir+"/my-custom-preset.aypreset"));
+    const auto module=QJsonDocument::fromJson(read(dir+"/manifest.json")).object()["module"].toString();
+    CHECK(module=="Adagio.so");
+    QFile bin(dir+"/"+module);
+    CHECK(bin.open(QIODevice::ReadWrite) && bin.size()>1);
+    const auto offset=bin.size()-1;
+    CHECK(bin.seek(offset));
+    const auto byte=bin.read(1);
+    CHECK(byte.size()==1 && bin.seek(offset) &&
+          bin.putChar(static_cast<char>(byte.at(0)^1)) && bin.flush());
+    CHECK(!check().updates.value("adagio").product.available);
+    int untrustedFetches=0;
+    CHECK(!apply({genuine},root.path(),{},Stop{false},
+        [&](const QUrl&,qint64,const Stop&,const Received&) {
+            ++untrustedFetches;return QByteArray();
+        },{}).ok && untrustedFetches==0);
+    CHECK(bin.seek(offset) && bin.putChar(byte.at(0)) && bin.flush());
+    bin.close();
+    const auto result=apply({genuine},root.path(),{},Stop{false},
+        [&](const QUrl& uri,qint64 cap,const Stop&,const Received&) {
+            CHECK(uri==next.url() && cap>=next.product.bytes);
+            return read(newPath);
+        },{});
+    if(!result.ok)qWarning()<<result.message;
+    CHECK(result.ok && result.installed==QStringList{"adagio"});
+    verifyBundle(next,dir);
+    CHECK(QFileInfo::exists(dir+"/.ayaori-install.json"));
+    qInfo().noquote()<<"Adagio: recognized and upgraded manually installed official 1.0.0; refused modified bundle";
 }
 
 void verifyBlancForgeRelease(const QString& path,const QString& target) {
@@ -692,8 +770,11 @@ void verifyVesperVeilRelease(const QString& path,const QString& target) {
 int main(int argc,char** argv) {
     QCoreApplication app(argc,argv);
     try {
-        if (app.arguments().size()==3 && app.arguments().at(1)=="--verify-adagio") {
-            verifyAdagioRelease(app.arguments().at(2));
+        if ((app.arguments().size()==3 || app.arguments().size()==4) && app.arguments().at(1)=="--verify-adagio") {
+            const auto target=app.arguments().size()==4?app.arguments().at(3):platform();
+            verifyAdagioRelease(app.arguments().at(2),target);
+        } else if (app.arguments().size()==4 && app.arguments().at(1)=="--verify-adagio-upgrade") {
+            verifyAdagioUpgrade(app.arguments().at(2),app.arguments().at(3));
         } else if ((app.arguments().size()==3 || app.arguments().size()==4) && app.arguments().at(1)=="--verify-blanc-forge") {
             const auto target=app.arguments().size()==4?app.arguments().at(3):platform();
             verifyBlancForgeRelease(app.arguments().at(2),target);
