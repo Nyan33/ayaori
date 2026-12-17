@@ -1,7 +1,7 @@
 name: Windows Studio (x64)
 on:
   push:
-    branches: [main, 'integration/**']
+    branches: [main, develop, 'integration/**']
     tags: ['v*']
   pull_request:
     branches: [main]
