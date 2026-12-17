@@ -122,6 +122,11 @@ struct Song {
     std::array<Track, devices::Master> tracks;
     int minimumTicks=SongTicks; // 0 follows content; never truncate a placement or automation.
     Cycle cycle;
+    // Legacy files infer activation from the range. Store a departure from that default
+    // separately so old projects keep their exact encoding and selection geometry.
+    bool overrideLoopDefault=false;
+    bool loopEnabled() const { return (cycle!=Cycle{})!=overrideLoopDefault; }
+    void setLoopEnabled(bool on){ overrideLoopDefault=(cycle!=Cycle{})!=on; }
     int contentTicks() const;
     int endTick() const;
     Cycle loopRange() const { return cycle==Cycle{} ? Cycle{0,endTick()} : cycle; }

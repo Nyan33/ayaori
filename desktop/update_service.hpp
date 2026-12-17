@@ -11,6 +11,7 @@ struct Product {
     bool available=false, studio=false;
     QString reason;
     QString installedVersion, releaseUrl;
+    QString role;
     qint64 bytes=0;
 };
 struct Result {

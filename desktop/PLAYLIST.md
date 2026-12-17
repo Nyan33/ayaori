@@ -228,6 +228,7 @@ stay in place. Dropping onto an automation lane does nothing.
 - The corner chevron in each editor changes time zoom and row height
   independently. **Fit song** and **Fit source** change the view, not
   the loop, notes or duration. Middle-drag still pans in two dimensions.
+- Blanc Forge shows the names of its strikes directly on the Piano Roll keys. Hover a row for its pitch as well (e.g. Kick · C2). For a plain keyboard, clear **Show instrument note names** in the Piano Roll view menu. Melodic instruments keep their usual note names.
 - In the Piano Roll view menu, choose **Velocity**, **Pan** or **Fine pitch**.
   Only supported lanes are enabled. Velocity sets the initial note level;
   a slide's optional volume is a separate target, not a second velocity.

@@ -442,6 +442,26 @@ int playlistSmoke(Window& w,const QString& dir){
     drag(a,at(12),at(4),Qt::ControlModifier);
     CHECK((w.song.cycle==Cycle{4*PPQ,12*PPQ}) && w.tick()==4*PPQ && w.sound.looping());
     CHECK(w.loop->isChecked());
+    // Regression: a musician leaves a gray selection for editing/export, not
+    // a playback loop. Exercise the button, save/open and ruler, not settings.
+    const auto legacyPath=tmp.filePath("legacy-range.ayaori");
+    CHECK(w.saveAs(legacyPath));
+    int schema=0;CHECK(readSong(pathOf(legacyPath),&schema).loopEnabled() && schema<19);
+    tap(w.loop,w.loop->rect().center());pump();
+    CHECK(!w.sound.looping() && !w.loop->isChecked() && (w.song.cycle==Cycle{4*PPQ,12*PPQ}));
+    const auto offPath=tmp.filePath("silent-range.ayaori");CHECK(w.saveAs(offPath));
+    w.openFile(legacyPath);CHECK(w.sound.looping() && w.loop->isChecked());
+    w.openFile(offPath);pump();
+    CHECK(!w.sound.looping() && !w.loop->isChecked() && (w.song.cycle==Cycle{4*PPQ,12*PPQ}));
+    CHECK(readSong(pathOf(offPath),&schema)==w.song && schema==19);
+    tap(w.loop,w.loop->rect().center());pump();CHECK(w.sound.looping());
+    w.undo();CHECK(!w.sound.looping() && !w.loop->isChecked());
+    w.undo(true);CHECK(w.sound.looping() && w.loop->isChecked());
+    w.load(demo());pump();CHECK(w.song.cycle==Cycle{} && !w.sound.looping());
+    tap(w.loop,w.loop->rect().center());pump();
+    const auto whole=tmp.filePath("whole-loop.ayaori");CHECK(w.saveAs(whole));
+    w.openFile(whole);CHECK(w.song.cycle==Cycle{} && w.loop->isChecked() && w.sound.looping());
+    w.openFile(legacyPath);pump();
     drag(a,at(8,4),at(12,4));CHECK((w.song.cycle==Cycle{8*PPQ,16*PPQ}));
     w.undo();CHECK((w.song.cycle==Cycle{4*PPQ,12*PPQ}));
     drag(a,at(4,4),at(3,4));CHECK((w.song.cycle==Cycle{3*PPQ,12*PPQ}));

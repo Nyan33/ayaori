@@ -226,12 +226,19 @@ int smoke(const QString& dir){
         for(const auto& item:updates::Service::catalog()){
             auto* key=button(wizard,"setupPick-"+item.id);
             CHECK(key && key->isEnabled()==item.available);
+            CHECK(!item.role.isEmpty() && key->accessibleDescription().startsWith(item.role));
+            if(item.id=="blanc-forge")CHECK(item.role=="Instrument · Drum kit");
+            if(item.id=="kinu")CHECK(item.role=="Instrument · Wavetable synth");
+            if(item.id=="neptunia")CHECK(item.role=="Effect · Pitch correction");
             const auto release=key->property("releaseState").toString();
             CHECK(!release.isEmpty());
             if(!item.version.isEmpty())CHECK(release.contains(item.version));
             if(!item.available && item.reason.size()<=22)CHECK(release.contains(item.reason));
         }
         CHECK(snapshot(wizard,"Sakura-Plugins"));
+        auto* list=wizard->findChild<QScrollArea*>();CHECK(list);
+        list->ensureWidgetVisible(button(wizard,"setupPick-blanc-forge"));
+        CHECK(snapshot(wizard,"Plugin-Roles"));
         CHECK(click(wizard,"setupInfo-ivory-cart"));
         CHECK(snapshot(visible(run.studio,"setupProductDetails"),"About-Ivory"));
         CHECK(click(visible(run.studio,"setupProductDetails"),"setupCloseHelp"));

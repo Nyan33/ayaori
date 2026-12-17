@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "ay_host.hpp"
+#include "kinu_factory.hpp"
+#include <cmath>
 #include "project_files.hpp"
 #include "window.hpp"
 #include "../project.hpp"
@@ -253,7 +255,41 @@ int Host::prepare(int t,Source source,QWidget* dialogOwner,sdk::BankPtr generate
             title=(relink?"Relink ":"Open ")+bankTitle(id);
             filter=bankFilter(id);
         }
-        file=QFileDialog::getOpenFileName(dialogOwner?dialogOwner:&w,title,folder,filter,nullptr,
+        if(factory && id==KinuId){
+            // Preview a privately restored DSP instance, never the project binding.
+            // No new Undo step, preset assignment, or permanent change on Cancel.
+            const auto index=kinu::index(folder);
+            const auto projectFile=w.song.storage.folder?w.file:QString{};
+            std::optional<unsigned> owned;
+            auto stop=[&]{
+                if(live && owned && w.sound.previewGeneration()==*owned)w.sound.stopPreview();
+                owned.reset();
+            };
+            auto render=[code,oldBank,projectFile](const QString& name,const kinu::Stop& token)->SamplePtr{
+                auto p=openPreset(code,name,true,oldBank,projectFile);
+                constexpr int frames=Rate*3/4;
+                auto stem=synthesize(*code,*p.binding,Rate,frames,
+                    {{0,AY_ON,0,1,0,60,.8f,0},{Rate/3,AY_OFF,0,1,0,60,0,0}},false,token,
+                    p.bank?p.bank->bytes:sdk::BankPtr{}).stem;
+                auto sample=std::make_shared<Sample>();sample->rate=Rate;sample->channels=2;
+                sample->pcm.resize(frames*2);
+                for(const auto& block:stem->chunks){
+                    const int start=block.index*AyStem::Block;
+                    for(int i=0;i<2*std::min(AyStem::Block,frames-start);++i){
+                        const auto v=block.pcm[i];const int at=start+i/2;
+                        const float edge=std::min({1.f,(at+1)/48.f,(frames-at)/240.f});
+                        sample->pcm[2*start+i]=int16_t(std::lround((std::isfinite(v)?std::clamp(v,-1.f,1.f):0.f)*edge*32767));
+                    }
+                }
+                return sample;
+            };
+            file=kinu::browse(dialogOwner?dialogOwner:&w,index,prior->bankSha,std::move(render),
+                [&](SamplePtr sample){
+                    if(!live || ticket!=w.libraryTicket[t] || code!=lanes[t].code ||
+                       prior!=w.song.tracks[t].ay.binding || !w.sound.previewSample(std::move(sample)))return false;
+                    owned=w.sound.previewGeneration();return true;
+                },stop);
+        }else file=QFileDialog::getOpenFileName(dialogOwner?dialogOwner:&w,title,folder,filter,nullptr,
                              QFileDialog::DontResolveSymlinks |
                              (w.testing?QFileDialog::DontUseNativeDialog:QFileDialog::Options{}));
         if(file.isEmpty())return 0;

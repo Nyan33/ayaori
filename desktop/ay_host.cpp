@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "ay_host.hpp"
+#include "drum_labels.hpp"
 #include "project_files.hpp"
 #include "../plugin_motion.hpp"
 #include "window.hpp"
@@ -251,6 +252,9 @@ void Host::accept(int t,Package pkg,bool persist,bool keep,QString declined,bool
         if(prior.pkg.id.isEmpty())grants.remove(key(pkg));else grants.insert(key(pkg),prior);
         throw std::runtime_error("AYPLUG instrument was not attached");
     }
+    // activateTrack initially fitted an empty slot, before the AyPlug binding
+    // existed. Show Kick/Snare/Hats when creating a kit, not octave four.
+    if(!before->tracks[t].active && hasForgeMap(row.ay))w.roll->fitPitchRange(t,0,true);
     if(!preserve)lanes[t].panel.reset();
     if(prior.remember!=persist || (persist && (prior.pkg!=pkg || prior.declinedCompanion!=declined || prior.official!=official)))remember();
     w.sound.stopPreview();w.sound.stopAudition();

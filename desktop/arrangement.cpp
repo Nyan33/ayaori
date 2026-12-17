@@ -518,8 +518,9 @@ void Arrangement::paintEvent(QPaintEvent* event){
 
 void Arrangement::editCycle(Cycle cycle){
     if(cycle!=Cycle{} && !cycle.valid())return;
-    if(cycle!=w.song.cycle)w.edit([&]{w.song.cycle=cycle;});
-    w.loop->setChecked(true);w.sound.loop(true);
+    if(cycle!=w.song.cycle || !w.song.loopEnabled())
+        w.edit([&]{w.song.cycle=cycle;w.song.setLoopEnabled(true);});
+    w.sound.loop(w.song.loopEnabled());w.loop->setChecked(w.sound.looping());
     w.seek(cycle.first);
 }
 void Arrangement::chooseAutomation(int t,int first){

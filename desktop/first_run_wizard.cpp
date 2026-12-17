@@ -251,7 +251,14 @@ void Setup::bindProducts(){
             auto state=product.reason.isEmpty()||product.reason.size()>22?QString("Unavailable"):product.reason;
             toggle->annotation=product.version.isEmpty()?state:product.version+"  ·  "+state;
         }
-        toggle->setAccessibleDescription(product.available?product.description:toggle->annotation);
+        // In the first-run installer, show what the product *does* without
+        // requiring a tooltip or opening one details dialog per instrument.
+        if(!updater && !product.role.isEmpty()){
+            toggle->role=product.role;
+            toggle->setMinimumHeight(61);
+        }
+        const auto detail=product.available?product.description:toggle->annotation;
+        toggle->setAccessibleDescription(toggle->role.isEmpty()?detail:toggle->role+". "+detail);
         toggle->setProperty("releaseState",toggle->annotation);
         toggle->setToolTip(product.available?product.description:product.reason);
         line->addWidget(toggle,1);

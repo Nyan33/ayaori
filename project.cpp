@@ -105,7 +105,7 @@ std::string encode(const Song& s) {
             nativeFx=true;
     const AudioReferences media(s);
     const bool audioLanes=audioLanesNeeded(s);
-    const bool extendedWire=requiresV18(s);
+    const bool extendedWire=s.overrideLoopDefault || requiresV18(s);
     const bool extensions=extendedWire || noteGroups || automationBindings || nativeMedia || nativeFx ||
         !s.info.empty() || media.needed || audioLanes || s.storage.folder || assets::needed(s);
     const bool wide=extensions || routing || native || piano || routed || s.minimumTicks!=SongTicks || s.cycle.end>SongTicks ||
@@ -130,7 +130,7 @@ std::string encode(const Song& s) {
     extended|=s.rack.hasKinu();
     const bool hybrid=s.rack.hasExtendedKinu() || std::any_of(s.automation.begin(),s.automation.end(),
         [](const auto& clip){return isMacro(clip.target.param);});
-    const int version = extendedWire ? 18 : extensions ? 17 : routing ? 16 : native ? 15 : piano ? 14 : routed ? (s.rack.hasVoiceKey()?13:12) : wide ? 11 : playlist ? 10 : external ? 9 : hybrid ? 8 : s.rack.hasKinu() ? 7 : devicesPresent ? (extended ? 5 : 6) : (extended ? 3 : 2);
+    const int version = s.overrideLoopDefault ? 19 : extendedWire ? 18 : extensions ? 17 : routing ? 16 : native ? 15 : piano ? 14 : routed ? (s.rack.hasVoiceKey()?13:12) : wide ? 11 : playlist ? 10 : external ? 9 : hybrid ? 8 : s.rack.hasKinu() ? 7 : devicesPresent ? (extended ? 5 : 6) : (extended ? 3 : 2);
     const int count=wireTracks(version);
     const auto tracks=std::span(s.tracks).first(count);
     auto first=s.meter.points.front();
@@ -279,6 +279,7 @@ std::string encode(const Song& s) {
         }
         o << "],\"scale\":[" << s.scaleRoot << ',' << s.scaleMode << ',' << int(s.scaleSnap) << ']';
         if(wide)o << ",\"minimumTicks\":" << s.minimumTicks;
+        if(version>=19)o << ",\"loopEnabled\":" << int(s.loopEnabled());
         o << '}';
     }
     if(extensions){
@@ -369,7 +370,7 @@ static Song parseSong(std::string_view in, int* schema, const fs::path* path) {
         return {};
     };
     Song s;
-    token("{\"schema\":"); int version=number(); check(version>=1 && version<=18);
+    token("{\"schema\":"); int version=number(); check(version>=1 && version<=19);
     check(version>=8 || bytes<=LegacyMax);
     check(version>=10 || bytes<=HybridMax);
     const int count=wireTracks(version);
@@ -606,6 +607,7 @@ static Song parseSong(std::string_view in, int* schema, const fs::path* path) {
             token("],\"scale\":[");s.scaleRoot=number();token(",");s.scaleMode=number();
             token(",");int snap=number();check(snap<=1);s.scaleSnap=bool(snap);token("]");
             if(version>=11){token(",\"minimumTicks\":");s.minimumTicks=number();}
+            if(version>=19){token(",\"loopEnabled\":");const int on=number();check(on<=1);s.setLoopEnabled(on!=0);}
             token("}");
         }
     }
@@ -710,7 +712,8 @@ static Song parseSong(std::string_view in, int* schema, const fs::path* path) {
         for(const auto& i:s.rack.instruments)check(!i.font || !i.font->missing());
     }else if(path){storage::resolve(s,*path);check(s.valid());}
     if(version==14)check(widePiano(s));
-    check((version>=18)==requiresV18(s));
+    check((version==19)==s.overrideLoopDefault);
+    check((version>=18)==(s.overrideLoopDefault || requiresV18(s)));
     if (schema) *schema=version;
     return s;
 }

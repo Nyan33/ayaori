@@ -27,6 +27,8 @@
 #include <QJsonObject>
 #include <QLineEdit>
 #include <QListView>
+#include <QListWidget>
+#include <QComboBox>
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QSlider>
@@ -211,6 +213,46 @@ int pinnedInstrument(QDir out,const QString& path,const QString& id,const QStrin
         panel->close();pump();w.ay->open(0);pump();
         verify(panel->isVisible() && noQuestion(w));
         verify(panel->grab().save(out.filePath("Pinned-first-open.png")));
+        if(id=="org.ayaori.blanc-forge"){
+            panel->close();pump();w.changeView(View::Piano);pump();
+            auto& roll=*w.roll;
+            for(const auto pitch:{36,38,42,46}){
+                const auto row=roll.noteRect({0,0,Step,pitch,0});
+                verify(roll.gridRect().contains(row.center()));
+                const QPoint key(14,row.center().y());
+                verify(roll.pitchAt(key)==pitch && roll.hoverText(key).contains(" · "));
+                sendMouse(&roll,key,QEvent::MouseButtonPress);
+                std::array<float,512> audio{};w.sound.pull(audio.data(),256);
+                verify(std::any_of(audio.begin(),audio.end(),[](float s){return std::abs(s)>0.00001f;}));
+                sendMouse(&roll,key,QEvent::MouseButtonRelease);
+                w.stop();
+            }
+            verify(w.clip().notes.empty() && w.grab().save(out.filePath("Blanc-Forge-keys.png")));
+            const auto initial=w.prefs;const auto initialSize=w.size();
+            auto touch=initial;touch.touch=true;w.applyPreferences(touch);w.resize(820,512);pump();
+            bool menuFit=false;
+            w.activateWindow();pump();
+            verify(roll.viewKey->isVisible() && roll.viewKey->isEnabled() &&
+                   roll.childAt(roll.viewKey->geometry().center())==roll.viewKey);
+            QTimer::singleShot(0,roll.viewKey,[&]{
+                auto* menu=qobject_cast<QMenu*>(QApplication::activePopupWidget());
+                if(!menu){std::fprintf(stderr,"Blanc Forge: no popup after tapping the Piano Roll view key\n");return;}
+                auto* names=menu->findChild<QAction*>("drumNames");
+                auto* last=menu->findChild<QAction*>("laneToggle");
+                const auto usable=[&](QAction* a){return a && a->isVisible() && a->isEnabled() &&
+                    !menu->actionGeometry(a).isEmpty() && menu->rect().contains(menu->actionGeometry(a));};
+                std::fprintf(stderr,"Blanc Forge: View %dx%d, names=%d checked=%d, last=%d\n",menu->width(),menu->height(),
+                             int(usable(names)),int(names && names->isChecked()),int(usable(last)));
+                menuFit=menu->grab().save(out.filePath("Drum-view-menu-touch.png")) && menu==roll.viewKey->menu() &&
+                    menu->height()<=512 && usable(names) && usable(last) && names->isChecked();
+                if(menuFit){menu->setActiveAction(names);key(*menu,Qt::Key_Return);}
+                if(menu->isVisible())menu->close();
+            });
+            button(roll.viewKey);
+            verify(menuFit && !roll.viewKey->menu()->isVisible() && roll.property("hideDrumNoteNames").toBool());
+            w.applyPreferences(initial);w.resize(initialSize);pump();
+            std::puts("Blanc Forge: clean install, four named keys produce PCM; touch View fits at 820x512, labels toggle.");
+        }
         verify(w.saveAs(save));
     }
     {
@@ -248,7 +290,50 @@ int pinnedInstrument(QDir out,const QString& path,const QString& id,const QStrin
     return 0;
 }
 } // namespace
+// Reproduce switching from an open native companion to a non-companion
+// editor with official packages. Only user-supplied paths and catalog pins
+// may be loaded: project metadata cannot select executable code.
+int captureSelectionSmoke(QDir out,const QString& forgePath,const QString& forgePin,
+                          const QString& kinuPath,const QString& kinuPin){
+    verify(QDir().mkpath(out.path()));
+    const auto forge=native::inspect(forgePath,"org.ayaori.blanc-forge",forgePin);
+    const auto kinu=native::inspect(kinuPath,"org.ayaori.kinu",kinuPin);
+    for(const auto& p:{forge,kinu})verify(updates::verifiedPinnedPlugin(p.path,p.id,p.version));
+    QTemporaryDir root;verify(root.isValid());
+    auto owner=std::make_unique<Window>(true,root.filePath("studio.json"),root.path());
+    auto& w=*owner;w.resize(1440,900);w.show();pump();
+    Folders folders;folders.systemVst3=false;
+    verify(folders.add(Source::Plugins,QFileInfo(forge.path).absolutePath())==FolderResult::Added);
+    if(QFileInfo(kinu.path).absolutePath()!=QFileInfo(forge.path).absolutePath())
+        verify(folders.add(Source::Plugins,QFileInfo(kinu.path).absolutePath())==FolderResult::Added);
+    w.library->scan(folders);waitFor([&]{return !w.library->scanning();});
+    pick(w,forge,out);ready(w);
+    pick(w,kinu,out);ready(w);verify(w.ay->ready(1));
+    w.edit([&]{w.song.tracks[1].name="Short Stack";});
+    w.changeView(View::Mixer);w.activateWindow();pump();
+    auto channel=[&](int i){button(w.mixer->findChild<QAbstractButton*>("bus"+QString::number(i)));pump();};
+    auto* label=w.findChild<QLabel*>("ayCaptureSource");verify(label);
+    channel(0);verify(label->isVisible() && label->text().contains("Blanc Forge"));
+    button(w.toolbarAutomation);pump();
+    auto* forgeArm=w.findChild<QDialog*>("ayAutomation")->findChild<QAbstractButton*>("captureArm");
+    verify(forgeArm && forgeArm->isChecked());
+    w.activateWindow();channel(1);
+    verify(!label->isVisible() && !forgeArm->isChecked() && w.mixer->selectedBus()==1);
+    verify(w.grab().save(out.filePath("Short-Stack-no-drum-strip.png")));
+    button(w.toolbarAutomation);pump();
+    auto* dialog=w.findChild<QDialog*>("ayParameters");
+    verify(dialog && dialog->isVisible() && dialog->windowTitle().contains("Short Stack") &&
+           dialog->findChild<QAbstractButton*>("captureArm")->isChecked() && !label->isVisible());
+    verify(dialog->grab().save(out.filePath("Short-Stack-target.png")));
+    w.activateWindow();channel(devices::Master);verify(!label->isVisible());
+    channel(0);verify(label->isVisible() && label->text().contains("Blanc Forge"));
+    verify(w.grab().save(out.filePath("Blanc-Forge-target.png")));
+    std::puts("Blanc Forge -> Short Stack (Kinu) -> Master -> Blanc Forge: active editor, cancel and top button passed.");
+    return 0;
+}
 int aySmoke(const QStringList& args)try{
+    if(args.size()==8 && args[2]=="--capture-selection")
+        return captureSelectionSmoke(QDir(args[3]),args[4],args[5],args[6],args[7]);
     if(args.size()==7 && args[2]=="--pinned")return pinnedInstrument(QDir(args[3]),args[4],args[5],args[6]);
     if(args.size()==7 && args[2]=="--reopen")return freshProcess(QDir(args[3]),args[4],args[5],args[6]);
     verify((args.size()==6 || args.size()==7) && !args[2].isEmpty());
@@ -415,8 +500,12 @@ int aySmoke(const QStringList& args)try{
         for(int i=1;i<6;++i)tap(&r,cell(i*PPQ,12+((i+1)%6)));
         verify(w.clip().notes.size()==7);
         for(int i=0;i<6;++i)verify(w.clip().notes[i+1].pitch==12+((i+1)%6));
+    }else if(package.id=="org.ayaori.blanc-forge"){
+        // Unmapped and mapped percussion addresses must not be scale-snapped.
+        verify(r.scale().nearest(13)==13 && r.scale().nearest(42)==42);
+        tap(&r,cell(0,13));verify(w.clip().notes.size()==2 && w.clip().notes.back().pitch==13);
     }else{
-        // Non-keyswitch instruments quantize C#0 just like every other note.
+        // Non-keyswitch pitched instruments quantize C#0 just like every other note.
         verify(!binding.command(13) && r.scale().nearest(13)!=13);
         const int snapped=r.scale().nearest(13);
         tap(&r,cell(0,13));verify(w.clip().notes.size()==2 && w.clip().notes.back().pitch==snapped);
@@ -613,6 +702,17 @@ int aySmoke(const QStringList& args)try{
                 if(candidate->property("ayTrack").toInt()==0)
                     otherArm=candidate->findChild<QAbstractButton*>("captureArm");
             verify(otherArm && otherArm!=arm && !otherArm->isChecked());
+            auto* source=w.findChild<QLabel*>("ayCaptureSource");verify(source);
+            w.changeView(View::Mixer);
+            w.mixer->inspect(0);pump();
+            verify(source->isVisible() && source->text().startsWith("1 · ") &&
+                   otherArm->isVisible() && !arm->isVisible());
+            button(w.toolbarAutomation);pump();verify(otherArm->isChecked());
+            w.mixer->inspect(1);pump();
+            verify(source->isVisible() && source->text().startsWith("2 · ") &&
+                   !otherArm->isVisible() && !otherArm->isChecked() && arm->isVisible());
+            w.mixer->inspect(devices::Master);pump();verify(!source->isVisible() && !arm->isVisible());
+            w.changeView(View::Arrange);
             w.select(1,0);w.activateWindow();w.setFocus();pump();
             button(w.toolbarAutomation);pump();verify(arm->isChecked() && !otherArm->isChecked());
             verify(tools->grab().save(out.filePath("capture-companion.png")));
@@ -884,7 +984,7 @@ QString saveBankPreset(Window& w,const native::Package& local,QString name,bool 
 QStringList stageFactory(const native::Package& source,const native::Package& local){
     const QDir origin(source.path+"/Presets");
     const auto names=origin.entryList({"*.aypreset"},QDir::Files|QDir::NoSymLinks,QDir::Name);
-    verify(names.size()==8 && names.contains("Crosswind.aypreset"));
+    verify(names.size()>=8 && names.contains("Crosswind.aypreset"));
     verify(QDir().mkpath(local.path+"/Presets") && QDir().mkpath(local.path+"/media"));
     for(const auto& item:names){
         const auto src=origin.filePath(item);
@@ -906,7 +1006,9 @@ void factorySmoke(Window& w,const native::Package& local,const QStringList& name
     const auto dir=local.path+"/Presets/";
     auto* button=w.findChild<QPushButton*>("ayFactoryPreset");
     verify(button && button->isVisible());
-    auto selected=dir+"Crosswind.aypreset";
+    const bool full=names.contains("Pluck - Vapor Pearls.aypreset");
+    const auto title=full?QStringLiteral("Vapor Pearls"):QStringLiteral("Crosswind");
+    const auto selected=dir+(full?"Pluck - Vapor Pearls.aypreset":"Crosswind.aypreset");
     const auto raw=readFile(selected);
     const auto need=preset::required_media({reinterpret_cast<const uint8_t*>(raw.constData()),size_t(raw.size())},
                                            binding->id);
@@ -916,7 +1018,48 @@ void factorySmoke(Window& w,const native::Package& local,const QStringList& name
     auto untouched=[&]{
         verify(w.song==*initial && w.ay->ready(0) && !w.ay->bank(0) && binding->bankSha.empty());
     };
-    choose({},button,"AYPLUG preset (*.aypreset)");untouched();
+    auto browse=[&](bool accept,bool audition){
+        std::exception_ptr failure;bool visited=false;QObject guard;
+        QTimer::singleShot(0,&guard,[&]{
+            auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if(!dialog)return;
+            try{
+                verify(dialog->objectName()=="kinuFactoryBrowser");visited=true;
+                auto* search=dialog->findChild<QLineEdit*>("factorySearch");
+                auto* category=dialog->findChild<QComboBox*>("factoryCategory");
+                auto* list=dialog->findChild<QListWidget*>("factorySounds");
+                auto* next=dialog->findChild<QPushButton*>("factoryNext");
+                auto* prev=dialog->findChild<QPushButton*>("factoryPrevious");
+                auto* hear=dialog->findChild<QPushButton*>("factoryAudition");
+                auto* actions=dialog->findChild<QDialogButtonBox*>();
+                verify(search && category && list && next && prev && hear && actions);
+                verify(list->count()==names.size());
+                category->setCurrentText(full?"Pluck":"Classic");
+                verify(list->count()>1 && (!full || list->count()<names.size()));
+                const auto row=list->currentRow();next->click();verify(list->currentRow()==row+1);
+                prev->click();verify(list->currentRow()==row);
+                search->setText("no match 000");verify(list->count()==0 && !hear->isEnabled()
+                                                        && !actions->button(QDialogButtonBox::Ok)->isEnabled());
+                search->setText(title.toUpper());verify(list->count()==1 && list->currentItem()->text()==title);
+                if(audition){
+                    const auto prior=w.song.tracks[0].ay.binding;
+                    const bool undo=w.history.canUndo();const int pos=w.sound.position();
+                    hear->click();waitFor([&]{return w.sound.previewing();});
+                    std::vector<float> pcm(2*4096);
+                    w.sound.pull(pcm.data(),4096);
+                    verify(std::any_of(pcm.begin(),pcm.end(),[](float v){return std::isfinite(v) && std::abs(v)>.0001f;}));
+                    verify(w.song==*initial && w.song.tracks[0].ay.binding==prior && w.history.canUndo()==undo
+                           && !w.sound.playing() && w.sound.position()==pos);
+                    verify(dialog->grab().save(out.filePath("factory-browser.png")));
+                }
+                (accept?actions->button(QDialogButtonBox::Ok):actions->button(QDialogButtonBox::Cancel))->click();
+            }catch(...){failure=std::current_exception();dialog->reject();}
+        });
+        button->click();
+        if(failure)std::rethrow_exception(failure);
+        verify(visited && !w.sound.previewing());
+    };
+    browse(false,true);untouched();
     verify(QFile::rename(bank,spare));
     w.ay->loadPreset(0,selected,true);untouched();
     auto write=[](QString file,const auto& bytes){
@@ -947,7 +1090,10 @@ void factorySmoke(Window& w,const native::Package& local,const QStringList& name
     reject(preset::encode(native::NoRefId,binding->state,need));
     reject(preset::encode(native::KinuId,binding->state,{"nrb",need.sha256}));
     reject(preset::encode(native::KinuId,native::sdk::State{1,2,3},need));
-    choose(selected,button,"AYPLUG preset (*.aypreset)");ready(w);
+    browse(true,false);ready(w);
+    auto statusName=[&]{auto* label=w.findChild<QLabel*>("ayBankStatus");
+        verify(label && label->isVisible() && label->text()==title);};
+    statusName();
     verify(binding->bankSha==need.sha256 && w.ay->bank(0));
     const auto first=std::make_unique<Song>(w.song);
     w.undo();ready(w);untouched();w.undo(true);ready(w);verify(w.song==*first);
@@ -989,8 +1135,12 @@ void factorySmoke(Window& w,const native::Package& local,const QStringList& name
     const auto audio=play(w,Rate);
     verify(std::any_of(audio.begin(),audio.end(),[](float v){return std::abs(v)>.0001f;}));
     verify(w.saveAs(project) && !readFile(project).contains(root.path().toUtf8()));
-    verify(QFile::rename(bank,spare));w.openFile(project);ready(w);
+    // Keep an official package's inventory intact on process/project reload.
+    // The local eight-preset fixture also exercises a missing factory source.
+    if(!updates::verifiedPinnedPlugin(local.path,local.id,local.version))verify(QFile::rename(bank,spare));
+    w.openFile(project);ready(w);
     verify(binding->bankSha==need.sha256 && play(w,Rate)==audio);
+    w.ay->open(0);pump();statusName();
     std::printf("Studio Kinu: %d explicit AYP3 factory presets, missing, corrupt, untrusted path, wrong id/schema/bank/DSP, Undo and standalone project PCM %s\n",
                 int(names.size()),qPrintable(fingerprint(audio)));
 }
@@ -1014,8 +1164,11 @@ int bankSmoke(const QStringList& args)try{
     auto prefs=w.prefs;prefs.folders.add(Source::Plugins,root.filePath("Devices"));w.applyPreferences(prefs);
     waitFor([&]{return !w.library->scanning();});
     pick(w,local,out);
-    verify(!w.findChild<QDialog*>("ayTrust") && !w.song.tracks[0].ay.binding);
-    allow(w,local,false,true);ready(w);
+    verify(!w.findChild<QDialog*>("ayTrust"));
+    if(!updates::verifiedPinnedPlugin(local.path,local.id,local.version)){
+        verify(!w.song.tracks[0].ay.binding);allow(w,local,false,true);
+    }
+    ready(w);
     const auto& binding=w.song.tracks[0].ay.binding;
     verify(binding && binding->id==source.id.toStdString() && binding->bankSha.empty());
     if(!factories.isEmpty()){factorySmoke(w,local,factories,out,root);return 0;}

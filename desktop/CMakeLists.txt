@@ -237,7 +237,7 @@ add_test(NAME desktop_scale_workflow COMMAND AyaoriStudio --smoke-scale "${CMAKE
 set_tests_properties(desktop_scale_workflow PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
 
 target_sources(AyaoriStudio PRIVATE playlist_smoke.cpp timeline.cpp timeline_smoke.cpp clip_selection.cpp)
-target_sources(AyaoriStudio PRIVATE ay_host.cpp ay_host_effect.cpp ay_host_media.cpp ay_editor.cpp ay_smoke.cpp)
+target_sources(AyaoriStudio PRIVATE ay_host.cpp ay_host_effect.cpp ay_host_media.cpp ay_editor.cpp kinu_factory.cpp ay_smoke.cpp)
 add_executable(studio_playlist_test playlist_test.cpp)
 target_link_libraries(studio_playlist_test PRIVATE studio_sound)
 add_test(NAME desktop_playlist_audio COMMAND studio_playlist_test)

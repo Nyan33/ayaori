@@ -60,7 +60,12 @@ Studio. Closing it does not remove the instrument from its track.
 | Ginny and Nessie | Compatible ABI 2 editions can exchange patch and lane changes with their editors. Old ABI 1 editions still use the [chip host](../native/README.md). |
 | Noire 六 | The existing approved ABI 2 editor and model still work without a media bank. |
 
-**Load factory preset…** opens `Example.ayplug/Presets/` when present.
+**Load factory preset…** uses the installed package's `Presets/` folder. Kinu
+shows a searchable sound list: pick a category, step through with **Previous**
+and **Next**, and use **Audition** for a short note. Browsing and auditioning
+do not change the track. Only **Load** or a double-click applies a sound;
+**Cancel** keeps the original. The editor shows the matching factory patch name
+after reopening a project; an unrecognized bank is labeled **Custom patch**.
 No preset is inserted by scanning or listed as a separate instrument.
 **Save new preset…** writes a new `.aypreset` beside the package, not
 inside it. Choose a writable local data drive; a rejected destination
@@ -172,8 +177,8 @@ local test packages and synthetic inputs as CMake cache variables:
 - `AYAORI_TEST_KINU_PACKAGE` and `AYAORI_TEST_KINU_BANK`, or
   `AYAORI_TEST_NOREF_PACKAGE` and `AYAORI_TEST_NOREF_BANK`: a processor and
   a bank with a sounding MIDI 60.
-- `AYAORI_TEST_KINU_FACTORY_PACKAGE`: Kinu with the eight migrated factory
-  presets and exact digest-named media, including Crosswind.
+- `AYAORI_TEST_KINU_FACTORY_PACKAGE`: Kinu's real 108-sound factory package
+  or the eight-preset legacy fixture, with matching digest-named media.
 - `AYAORI_TEST_NOREF_EDITOR_PACKAGE` and `AYAORI_TEST_NOREF_DECK_A` /
   `AYAORI_TEST_NOREF_DECK_B`: reference NoRef editor and synthetic NRB1
   decks with at least two mapped slices (first notes 48 and 36).

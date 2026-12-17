@@ -209,7 +209,7 @@ void Window::toolbarAutomationAction(bool choose){
     if(!choose && present){
         if(selected && song.rack.bus[bus].find(selected)){editEffect(bus,selected,true);return;}
         if(strip && mixing && strip->externalFx.source.binding){editVstEffect(*this,bus,true);return;}
-        if(strip && strip->ay.binding){ay->open(bus,true);return;}
+        if(ay->captureTarget()==bus){ay->open(bus,true);return;}
         if(strip && strip->external.binding){editVst(bus,true);return;}
     }
     QMenu menu(this);

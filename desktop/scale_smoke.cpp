@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "window.hpp"
+#include "drum_labels.hpp"
+#include <QMenu>
 #include "smoke_input.hpp"
 #include <QDir>
 #include <QTemporaryDir>
@@ -103,7 +105,35 @@ int scaleSmoke(const QString& dir) {
     CHECK(!w.song.scaleSnap && !w.scaleSnap->isEnabled() && w.song.tracks==source.tracks);
     key(w,Qt::Key_Z,Qt::ControlModifier);
     CHECK(w.song==source && w.scaleSnap->isChecked());
-    std::puts("Scale: blank startup, and no pattern selector; guide, draw, nudge, slide, velocity, undo, reload and touch passed");
+    // The reported UX regression is in the host, so exercise its keyboard hit
+    // geometry even when the optional, separately released DSP is not installed.
+    auto kit=std::make_unique<Song>(Song::blank(w.prefs.initialBpm));
+    CHECK(kit->activate(3) && kit->activate(5));
+    AyBinding binding;binding.id="org.ayaori.blanc-forge";binding.binarySha=std::string(64,'a');binding.state={1};
+    kit->tracks[3].ay.binding=std::make_shared<AyBinding>(binding);
+    binding.id="org.ayaori.kinu";kit->tracks[5].ay.binding=std::make_shared<AyBinding>(binding);
+    kit->tracks[5].name="Blanc Forge"; // renaming a synth never changes its keyboard
+    kit->scaleMode=1;kit->scaleSnap=true;
+    w.load(*kit);w.select(3,0);w.changeView(View::Piano);workflow::pump();
+    auto labelAt=[&](int p){return roll->hoverText({14,roll->noteRect({0,0,Step,p,0}).center().y()});};
+    for(int p:{36,38,42,46})CHECK(labelAt(p).startsWith(forgeKeyName(p)+" · "));
+    CHECK(labelAt(36)=="Kick · C2" && labelAt(38)=="Snare · D2");
+    CHECK(labelAt(42).startsWith("Closed hi-hat") && labelAt(46).startsWith("Open hi-hat"));
+    CHECK(labelAt(39)==roll->pitchName(39) && roll->scale().nearest(42)==42);
+    auto* names=roll->viewKey->menu()->findChild<QAction*>("drumNames");CHECK(names);
+    roll->viewKey->menu()->aboutToShow();CHECK(names->isEnabled() && names->isChecked());
+    names->trigger();CHECK(labelAt(36)=="C2");
+    names->trigger();CHECK(labelAt(36)=="Kick · C2" && w.song==*kit);
+    const auto base=roll->bases[3];roll->bases[3]=66;
+    CHECK(labelAt(67).startsWith("Kick center") && labelAt(76).startsWith("Snare center"));
+    roll->bases[3]=base;
+    CHECK(take("forge-keys-touch"));pref.touch=false;w.applyPreferences(pref);w.resize(1440,900);
+    workflow::pump();CHECK(take("forge-keys"));
+    w.select(5,0);roll->bases[5]=30;
+    roll->viewKey->menu()->aboutToShow();CHECK(!names->isEnabled());
+    CHECK(labelAt(36)=="C2" && roll->scale().nearest(42)!=42);
+    CHECK(w.song==*kit);
+    std::puts("Scale and instrument labels: separate melodic and percussion tracks, blank MIDI holes, positional keys, view toggle, touch and desktop passed");
     return 0;
 }
 }

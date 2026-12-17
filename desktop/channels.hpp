@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "engine.hpp"
+#include "drum_labels.hpp"
 #include <QString>
 
 namespace ui {
@@ -24,8 +25,10 @@ inline int sampleRoot(const ayaori::Track& channel,int index){
 }
 inline bool drumMap(const ayaori::Song& song,int index){
     const auto& channel=song.tracks[index];
-    return channel.active && !channel.isAudio() && channel.source(index)==0 && !channel.external.binding && !channel.ay.binding &&
-        !channel.sample.data && !song.rack.instruments[index].enabled && !song.rack.instruments[index].midiPort;
+    if(!channel.active || channel.isAudio())return false;
+    if(channel.ay.binding)return hasForgeMap(channel.ay);
+    return channel.source(index)==0 && !channel.external.binding && !channel.sample.data &&
+        !song.rack.instruments[index].enabled && !song.rack.instruments[index].midiPort;
 }
 inline QString channelName(const ayaori::Song& song,int index) {
     if(index==ayaori::devices::Master)return QStringLiteral("Master");

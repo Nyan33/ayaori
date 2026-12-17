@@ -48,7 +48,7 @@ if(AYAORI_TEST_NOREF_EDITOR_PACKAGE)
     endforeach()
 endif()
 
-set(AYAORI_TEST_KINU_FACTORY_PACKAGE "" CACHE PATH "Kinu ABI2 with the eight AYP3 factory presets and media")
+set(AYAORI_TEST_KINU_FACTORY_PACKAGE "" CACHE PATH "Kinu ABI2 with the current or legacy AYP3 factory presets and media")
 if(AYAORI_TEST_KINU_FACTORY_PACKAGE)
     set(_pkg "${AYAORI_TEST_KINU_FACTORY_PACKAGE}")
     file(SHA256 "${_pkg}/Kinu${CMAKE_SHARED_MODULE_SUFFIX}" _dsp)

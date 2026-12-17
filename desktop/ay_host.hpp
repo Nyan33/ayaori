@@ -5,6 +5,9 @@
 #include "../export.hpp"
 #include <QMap>
 #include <QObject>
+#include <QPointer>
+
+class QStackedWidget;
 
 class QMenu;
 namespace ui {struct Window;struct Entry;}
@@ -27,6 +30,9 @@ struct Host final:QObject {
     explicit Host(Window&);
     ~Host() override;
     Window& w;
+    QPointer<QStackedWidget> captureStack;
+    int captureTarget() const;
+    void syncCaptureSource();
     void reset();
     void refresh();
     void menu(QMenu* project);
@@ -38,6 +44,9 @@ struct Host final:QObject {
     void open(int target,bool armAutomation=false);
     void savePreset(int target);
     void loadPreset(int target,QString file={},bool factory=false);
+    void browseFactory(int target,QWidget* editor){
+        prepare(target,Source::FactoryPreset,editor,{},{},{});
+    }
     void forget(int target);
     bool apply(int target,const sdk::State&);
     bool waiting() const;

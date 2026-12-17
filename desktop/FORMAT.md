@@ -19,9 +19,10 @@
 | 15 | One or more external ABI 2 instruments, alongside the full piano range and existing rack. |
 | 16 | Routing graph, submix chains and independent Master pan; the ayplug array may be empty. |
 | 17 | Wide song layout plus nonempty, ordered extensions. Nondefault note groups, standalone slides, bound automation, audio clips, project folders and retained sources use this layout. |
-| 18 | Same layout as 17, including an empty extensions object if necessary; used only for note/slide timing finer than a sixteenth, a bent automation segment or non-contiguous FX slots. |
+| 18 | Same layout as 17, including an empty extensions object if necessary; used for note/slide timing finer than a sixteenth, a bent automation segment or non-contiguous FX slots. |
+| 19 | Extends 18 with an explicit `playlist.loopEnabled` flag if playback activation cannot be inferred from the range. |
 
-Automation keys in schema 18, including retained clips under projectAssets,
+Automation keys in schemas 18 and 19, including retained clips under projectAssets,
 are `[tick,value,hold,tension]`. Earlier schemas omit tension, which defaults
 to zero. Tension is an integer from −100 (late) to +100 (early), zero on
 held segments and the last key. For normalized segment time u and k equal
@@ -260,6 +261,7 @@ interrupts the previous one; it does not retime the arrangement.
   with no notes, but never trims later content. When both the minimum and
   content are zero, the initial working span is 30,720 ticks. Empty tracks
   and a linked instrument alone do not count as occupied placements.
+- Schema 19 adds `playlist.loopEnabled` (0 or 1) only when activation differs from the legacy default. A gray selected range survives saving with Loop off; whole-song looping can stay on without a selection. Versions 1–18 keep their original interpretation and encoding.
 - `playlist.cycle` is either `[0,0]` (follow the full song) or a nonempty
   explicit loop. In v11 `[0,30720]` is explicit even if the song grows.
   A loop can lie partly or entirely after the song; it never changes the

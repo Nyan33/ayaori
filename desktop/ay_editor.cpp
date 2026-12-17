@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "selector.hpp"
 #include "ay_host.hpp"
+#include "kinu_factory.hpp"
 #include "aycheck_editor_state_v1.h"
 #include "window.hpp"
 #include "capture_bar.hpp"
@@ -51,6 +52,7 @@ struct Editor final:Panel,std::enable_shared_from_this<Editor> {
     Code code;
     std::unique_ptr<sdk::Instance> controls;
     Media catalog;
+    kinu::Index factorySounds;
     std::string expectedBank;
     const uint64_t instance=editorIdentity();
     uint64_t revision=1;
@@ -141,8 +143,14 @@ struct Editor final:Panel,std::enable_shared_from_this<Editor> {
         if(saveButton)saveButton->setEnabled(!missingBank());
         if(!bankButton || !bankLabel)return;
         bankButton->setText((missingBank()?"Relink ":"Open ")+bankTitle(code->module->metadata().id)+"…");
-        bankLabel->setText(catalog?catalog->label:missingBank()?"Missing · "+QString::fromStdString(expectedBank.substr(0,8)):
-                           code->module->metadata().id==KinuId?"Factory patch":"No bank loaded");
+        const bool isKinu=code->module->metadata().id==KinuId;
+        auto label=catalog?catalog->label:missingBank()?"Missing · "+QString::fromStdString(expectedBank.substr(0,8)):
+                           isKinu?"Factory patch":"No bank loaded";
+        if(isKinu && catalog){
+            const auto title=kinu::patchName(factorySounds,expectedBank);
+            label=title.isEmpty()?QStringLiteral("Custom patch"):title;
+        }
+        bankLabel->setText(label);
         bankLabel->setToolTip(QString::fromStdString(expectedBank));
     }
     void restoreFields(){
@@ -161,20 +169,17 @@ struct Editor final:Panel,std::enable_shared_from_this<Editor> {
             if(!api->show(handle)){
                 undock();throw std::runtime_error("Editor could not be opened");
             }
-            auto* selector=dock->parentWidget()->findChild<QComboBox*>("ayCaptureSource");
-            if(dock->indexOf(generic)<0){
-                dock->addWidget(generic);
-                selector->addItem(generic->windowTitle());
-            }
-            selector->setCurrentIndex(dock->indexOf(generic));
-            dock->parentWidget()->show();companionWatch->start();
+            if(dock->indexOf(generic)<0)dock->addWidget(generic);
+            owner.syncCaptureSource();companionWatch->start();
             return;
         }
+        // A track may have been renamed while its saved editor stayed open.
+        generic->setWindowTitle(code->pkg.name+" · "+owner.w.trackTitle(track));
         generic->showNormal();generic->raise();generic->activateWindow();
     }
     void armAutomation() override {if(capture)capture->armNext();}
     bool available() const{
-        return !closing && capture && capture->armed() && (!handle || api->visible(handle));
+        return !closing && capture && capture->armed() && (!handle || (owner.captureTarget()==track && api->visible(handle)));
     }
     std::optional<ControlInfo> info(uint32_t id,float value) const{
         const auto& binding=owner.w.song.tracks[track].ay.binding;
@@ -191,7 +196,7 @@ struct Editor final:Panel,std::enable_shared_from_this<Editor> {
         // identical package; a late completion cannot target the new one.
         auto ticket=capture->generation();
         QTimer::singleShot(0,capture,[this,id,source,ticket,touched,control=std::move(control)]{
-            if(closing || ticket!=capture->generation() || !capture->isVisible() || (handle && !api->visible(handle)) ||
+            if(closing || ticket!=capture->generation() || !capture->isVisible() || (handle && (owner.captureTarget()!=track || !api->visible(handle))) ||
                !source || source!=owner.w.song.tracks[track].ay.binding)return;
             const auto key=ControlKey::make(track,DeviceKind::AyInstrument,id);
             const auto target=controlTarget(key,control.steps>0);
@@ -220,27 +225,25 @@ struct Editor final:Panel,std::enable_shared_from_this<Editor> {
         const int index=dock->indexOf(generic);
         if(index<0)return;
         capture->cancel();companionWatch->stop();
-        auto* strip=dock->parentWidget();
-        auto* selector=strip->findChild<QComboBox*>("ayCaptureSource");
         dock->removeWidget(generic);generic->hide();
-        selector->removeItem(index);
-        dock->setCurrentIndex(selector->currentIndex());
-        if(!dock->count())strip->hide();
+        owner.syncCaptureSource();
     }
     void companionHeader(){
         auto& studio=owner.w;
-        dock=studio.findChild<QStackedWidget*>("ayCaptureStack");
+        dock=owner.captureStack;
         if(!dock){
             auto* strip=new QWidget(&studio);strip->hide();
             auto* row=new QHBoxLayout(strip);row->setContentsMargins(6,0,0,0);
-            auto* selector=new Selector(strip);
-            selector->setObjectName("ayCaptureSource");
-            selector->setAccessibleName("Editor to automate");
-            selector->setFixedWidth(235);
-            row->addWidget(selector);
+            auto* source=new QLabel(strip);
+            source->setObjectName("ayCaptureSource");
+            source->setAccessibleName("Selected instrument editor");
+            source->setTextFormat(Qt::PlainText);
+            source->setMinimumWidth(1);source->setMaximumWidth(235);
+            source->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+            row->addWidget(source,1);
             dock=new QStackedWidget(strip);dock->setObjectName("ayCaptureStack");
             row->addWidget(dock,1);
-            QObject::connect(selector,&QComboBox::currentIndexChanged,dock.data(),&QStackedWidget::setCurrentIndex);
+            owner.captureStack=dock;
             auto* column=static_cast<QVBoxLayout*>(studio.layout());
             column->insertWidget(column->indexOf(studio.body),strip);
         }
@@ -248,12 +251,14 @@ struct Editor final:Panel,std::enable_shared_from_this<Editor> {
         generic->setWindowFlags(Qt::Widget);
         generic->setObjectName("ayAutomation");
         generic->setProperty("ayTrack",track);
+        generic->setProperty("ayPluginName",code->pkg.name);
         generic->setWindowTitle(QString("%1 · %2 · %3").arg(track+1).arg(studio.trackTitle(track),code->pkg.name));
         auto* layout=new QVBoxLayout(generic.data());layout->setContentsMargins(0,0,0,0);
         setupCapture(layout);
         companionWatch=new QTimer(generic.data());companionWatch->setInterval(120);
         QObject::connect(companionWatch,&QTimer::timeout,generic.data(),[this]{
             if(!api->visible(handle))undock();
+            else owner.syncCaptureSource();
         });
     }
     bool commit(uint32_t param,float value,bool fromEditor=false){
@@ -279,6 +284,7 @@ struct Editor final:Panel,std::enable_shared_from_this<Editor> {
         current=std::move(previous);controls->load(current);return false;
     }
     void fallback(){
+        if(code->module->metadata().id==KinuId)factorySounds=kinu::index(factoryFolder(code->pkg.path));
         generic=new QDialog(&owner.w,Qt::Window|Qt::WindowTitleHint|Qt::WindowSystemMenuHint|
             Qt::WindowCloseButtonHint|Qt::WindowMaximizeButtonHint|Qt::WindowMinimizeButtonHint);
         generic->setObjectName("ayParameters");
@@ -352,7 +358,8 @@ struct Editor final:Panel,std::enable_shared_from_this<Editor> {
             factoryButton->setToolTip("Choose a factory preset from this instrument");
             buttons->addWidget(factoryButton);
             QObject::connect(factoryButton.data(),&QPushButton::clicked,generic.data(),
-                             [this]{owner.loadPreset(track,{},true);});
+                             [this]{auto lease=weak_from_this().lock();
+                                 if(lease && lifetime && !closing)owner.browseFactory(track,generic.data());});
         }
         auto* load=new QPushButton("Load preset…");buttons->addWidget(load);
         auto* save=new QPushButton("Save new preset…");buttons->addWidget(save);buttons->addStretch();
@@ -617,6 +624,35 @@ struct Editor final:Panel,std::enable_shared_from_this<Editor> {
         if(!handle)throw std::runtime_error("Editor creation failed");
     }
 };
+}
+int Host::captureTarget() const{
+    const bool mix=w.mode==View::Mixer && w.mixer;
+    const int bus=mix?w.mixer->selectedBus():w.track;
+    if(bus<0 || bus>=MaxTracks || !w.song.tracks[bus].active || !w.song.tracks[bus].ay.binding)return -1;
+    // Match the top knob: an FX insert or external effect, not the instrument,
+    // is the current destination in this mixer context.
+    if(mix && ((w.mixer->selectedInsert() && w.song.rack.bus[bus].find(w.mixer->selectedInsert())) ||
+               w.song.tracks[bus].externalFx.source.binding))return -1;
+    return bus;
+}
+void Host::syncCaptureSource(){
+    if(!captureStack)return;
+    const int bus=captureTarget();
+    auto* strip=captureStack->parentWidget();
+    for(int i=0;bus>=0 && i<captureStack->count();++i){
+        auto* page=captureStack->widget(i);
+        if(page->property("ayTrack").toInt()!=bus)continue;
+        captureStack->setCurrentIndex(i);
+        const auto channel=w.trackTitle(bus);
+        const auto name=page->property("ayPluginName").toString();
+        const auto caption=QString("%1 · %2").arg(bus+1).arg(channel==name?name:channel+" · "+name);
+        auto* label=strip->findChild<QLabel*>("ayCaptureSource",Qt::FindDirectChildrenOnly);
+        if(label->text()!=caption){label->setText(caption);label->setToolTip(caption);}
+        strip->show();return;
+    }
+    // A companion may remain open on another track. It cannot be the
+    // selected channel's source; hiding its controls also cancels its arm.
+    strip->hide();
 }
 std::shared_ptr<Panel> createPanel(Host& h,int track,Code code,const AyBinding& binding){
     return std::make_shared<Editor>(h,track,std::move(code),binding);

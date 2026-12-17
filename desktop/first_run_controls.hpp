@@ -22,7 +22,7 @@ public:
     QSize minimumSizeHint() const override;
     G symbol;
     bool primary=false, lamp=false;
-    QString annotation;
+    QString annotation, role;
     void asSwitch(bool checked);
 };
 class Finishes final : public QWidget {

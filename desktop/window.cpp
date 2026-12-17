@@ -398,7 +398,12 @@ void Window::buildTransport(QBoxLayout* box){
     auto halt=button(player->keys,G::Stop,"Stop and return to start",[this]{stop();},40,true);
     play=button(player->keys,G::Play,"Play / pause\tSpace",[this]{togglePlay();},42,true);
     play->setCheckable(true);play->setObjectName("play");
-    loop=button(player->keys,G::Loop,"Loop selection • Ctrl-drag the ruler to set the range",[this]{sound.loop(loop->isChecked());},40,true);
+    loop=button(player->keys,G::Loop,"Loop selection • Ctrl-drag the ruler to set the range",[this]{
+        const Song before=song;
+        song.setLoopEnabled(loop->isChecked());
+        if(before!=song)history.commit(before);
+        sound.loop(song.loopEnabled());loop->setChecked(sound.looping());sync();
+    },40,true);
     loop->setObjectName("loop");
     loop->setCheckable(true);loop->setChecked(true);halt->setObjectName("stop");home->setObjectName("start");
     metronome=button(player->keys,G::Metronome,"Metronome · monitor only",
@@ -765,6 +770,7 @@ void Window::refresh() {
     else if(!effectEditors.isEmpty())feedEffects(sound.meters());
 }
 void Window::sync(){
+    ay->syncCaptureSource();
     syncProjectBackup();
     syncKeys();
     browser->catalog->sync();
@@ -878,6 +884,7 @@ void Window::undo(bool redo){
         // An undo from before Save As must not restore the old directory
         // identity, or turn the open project back into an unsaved one.
         if(song.storage.id!=current.id)song.storage=current;
+        sound.loop(song.loopEnabled());loop->setChecked(sound.looping());
         publish();
     }
 }
@@ -939,7 +946,7 @@ void Window::load(Song content,QString path){
     // the bottom. Start at the first occupied channel, skipping holes.
     for(int t=0;t<int(song.tracks.size());++t)
         if(song.tracks[t].active){track=t;break;}
-    sound.loop(song.cycle!=Cycle{});loop->setChecked(sound.looping());
+    sound.loop(song.loopEnabled());loop->setChecked(sound.looping());
     arrange->selectedId=0;arrange->clips.clear();arrange->scroll->setValue(0);
     arrange->page.reset();arrange->lastPlaying=-1;arrange->scrollResidual=0;
     publish(false);

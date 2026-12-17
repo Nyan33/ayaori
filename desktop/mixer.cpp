@@ -858,6 +858,7 @@ struct Mixer::Surface final:QWidget{
         rack->selectBus(i);
         analyzer->select(i);masterScope->select(i);hold->setChecked(analyzer->hold);
         w.sound.monitor.focus.store(isVisible()?i:-1);sync();
+        w.ay->syncCaptureSource();
         revealSelection();
         patchCables();
         w.browser->catalog->sync();
@@ -991,6 +992,7 @@ void Mixer::inspect(int bus,int insert){
     surface->showSpectrum=false;
     surface->select(bus);
     if(insert)surface->rack->selectInsert(insert);
+    w.ay->syncCaptureSource();
     surface->fit();surface->sync();
 }
 void Mixer::sync(){surface->sync();}

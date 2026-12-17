@@ -16,7 +16,17 @@ static void interchange() {
         CHECK(old.cycle==Cycle{} && !old.scaleRoot && !old.scaleMode && !old.scaleSnap);
         CHECK(decode(encode(old))==old);
         old.cycle={PPQ,3*PPQ};
-        CHECK(decode(encode(old),&schema)==old && schema==10);
+        const auto legacy=encode(old);
+        CHECK(decode(legacy,&schema)==old && schema==10 && old.loopEnabled());
+        old.setLoopEnabled(false);
+        const auto off=encode(old);const auto loaded=decode(off,&schema);
+        CHECK(schema==19 && !loaded.loopEnabled() && loaded.cycle==old.cycle && loaded==old);
+        old.setLoopEnabled(true);CHECK(encode(old)==legacy);
+        auto bad=off;auto mark=bad.find("\"loopEnabled\":0");
+        CHECK(mark!=std::string::npos);
+        bad.replace(mark,15,"\"loopEnabled\":2");reject([&]{decode(bad);});
+        old.cycle={};old.setLoopEnabled(true);
+        CHECK(decode(encode(old),&schema)==old && schema==19 && old.loopEnabled());
     }
     auto modern=readSong("kinu-v7.ayaori");
     for(auto& inst:modern.rack.instruments)if(inst.kinu)inst.kinu->macro[0]=77;

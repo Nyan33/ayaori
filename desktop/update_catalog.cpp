@@ -32,6 +32,7 @@ Asset assetFor(const Spec& spec, const QString& target,
     p.id=spec.id;
     p.name=spec.name;
     p.description=spec.description;
+    p.role=spec.role;
     p.version=version;
     p.bytes=bytes;
     p.studio=spec.studio();
@@ -47,27 +48,27 @@ const QList<Spec>& allowlist() {
     // repository, URL, filesystem path or command from a project or preset.
     static const QList<Spec> rows = {
         {"ginny", "Ginny", "FM and chip bass, drums and leads inspired by the Mega Drive.",
-         "Ginny", "org.ayaori.ginny", true},
+         "Ginny", "org.ayaori.ginny", true, "Instrument · FM synth"},
         {"nessie", "Nessie", "NES-style pulse, triangle and noise for chip arrangements.",
-         "Nessie", "org.ayaori.nessie", true},
+         "Nessie", "org.ayaori.nessie", true, "Instrument · Chip synth"},
         {"noref", "NoRef", "Record vowels and edit sliced chromatic vocal banks.",
-         "NoRef", "org.ayaori.noref", true},
+         "NoRef", "org.ayaori.noref", true, "Instrument · Vocal sampler"},
         {"kinu", "Kinu", "A wavetable synthesizer with modulation and effects.",
-         "Kinu", "org.ayaori.kinu"},
+         "Kinu", "org.ayaori.kinu", false, "Instrument · Wavetable synth"},
         {"noire-roku", "Noire Roku", "A six-string electric guitar with playable articulations.",
-         "NoireSix", "org.ayaori.noire-six"},
+         "NoireSix", "org.ayaori.noire-six", false, "Instrument · Guitar"},
         {"neptunia", "Neptunia", "Pitch and formant correction for audio, with MIDI note control.",
-         "Neptunia", "org.ayaori.neptunia", true},
+         "Neptunia", "org.ayaori.neptunia", true, "Effect · Pitch correction"},
         {"ivory-cart", "Ivory Cart", "Play your SoundFont files. Bring a local .sf2 bank.",
-         "IvoryCart", "org.ayaori.ivory-cart"},
+         "IvoryCart", "org.ayaori.ivory-cart", false, "Instrument · SoundFont"},
         {"adagio", "Adagio", "An acoustic felt upright with velocity layers and half-pedal control.",
-         "Adagio", "org.ayaori.adagio"},
+         "Adagio", "org.ayaori.adagio", false, "Instrument · Piano"},
         {"blanc-forge", "Blanc Forge", "A sample-free drum kit with interactive 3D and live room microphones.",
-         "BlancForge", "org.ayaori.blanc-forge"},
+         "BlancForge", "org.ayaori.blanc-forge", false, "Instrument · Drum kit"},
         {"vesper-veil", "Vesper Veil", "A sampled chamber choir with silent syllable keyswitches.",
-         "VesperVeil", "org.ayaori.vesperveil"},
+         "VesperVeil", "org.ayaori.vesperveil", false, "Instrument · Choir"},
         {"studio", "Ayaori Studio", "Stage a separate copy. Exit Studio before opening the new version.",
-         "AyaoriStudio", {}}
+         "AyaoriStudio", {}, false, {}}
     };
     return rows;
 }

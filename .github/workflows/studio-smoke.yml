@@ -289,6 +289,8 @@ jobs:
           if (!(Select-String -Quiet -SimpleMatch 'Dexed native editor: CART produced no clip; real fallback button restored the parameter list.' "$proof/workflow.log")) {
             throw 'Native nonparameter fallback proof missing'
           }
+      - name: Browse and audition the pinned Windows Kinu factory sounds in the packaged Studio
+        run: python -I -B .github/scripts/kinu_factory_fixture.py
       - name: Test the packaged Studio with the pinned Noire Six v1.0.0 instrument and editor
         run: python -I -B .github/scripts/noire_fixture.py
       - name: Verify the clean Windows distribution

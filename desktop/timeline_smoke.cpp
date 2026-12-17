@@ -1100,6 +1100,8 @@ int liveThumbnail(Window& w,const QString& dir,int passes){
         QTimer::singleShot(0,r->viewKey,[&]{
             auto* menu=qobject_cast<QMenu*>(QApplication::activePopupWidget());
             if(!menu)return;
+            auto* names=menu->findChild<QAction*>("drumNames");
+            if(!names || names->isVisible()){menu->close();return;}
             auto* last=menu->findChild<QAction*>("laneToggle");
             const auto row=last?menu->actionGeometry(last):QRect{};
             menuSeen=menu==r->viewKey->menu() && menu->grab().save(dir+"/View-menu-touch.png")

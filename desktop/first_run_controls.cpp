@@ -301,6 +301,13 @@ void Key::paintEvent(QPaintEvent*){
         glyph(p,symbol,QRectF(x,bounds.center().y()-9,18,18),tint);
         bounds.setLeft(x+26);
     }
+    if(!role.isEmpty()){
+        p.setFont(face(13));p.setPen(tint);
+        // Both legends belong on the flat face, never on its shaded bottom lip.
+        const QRect sub(bounds.left(),bounds.center().y()+1,bounds.width(),19);
+        p.drawText(sub,Qt::AlignVCenter|Qt::AlignLeft,p.fontMetrics().elidedText(role,Qt::ElideRight,sub.width()));
+        bounds.adjust(0,0,0,-17);
+    }
     p.setFont(font());p.setPen(tint);
     if(!annotation.isEmpty()){
         const auto aux=mix(plain,palette().window().color(),.14);
@@ -315,6 +322,11 @@ void Key::paintEvent(QPaintEvent*){
         if(width<=room){
             p.drawText(bounds,Qt::AlignVCenter|Qt::AlignRight,label);
             bounds.setRight(bounds.right()-width-8);
+        }else if(!role.isEmpty()){
+            // Keep the second line for the role on a compact first-run row.
+            const int cap=std::max(0,std::min(width,bounds.width()/2));
+            p.drawText(bounds,Qt::AlignVCenter|Qt::AlignRight,p.fontMetrics().elidedText(label,Qt::ElideRight,cap));
+            bounds.adjust(0,0,-cap-6,0);
         }else{
             // Small screens: keep the name and the release state, not just
             // an apparently empty or broken version field.

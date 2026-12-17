@@ -20,6 +20,7 @@ inline void checkpoint(const Stop& stop) {
 struct Spec {
     QString id, name, description, stem, pluginId;
     bool qualified=false; // includes .ayplug before .zip
+    QString role; // Short first-run category, independent of platform and release state.
     bool studio() const { return id == "studio"; }
     QString repo() const { return "Nyan33/ayaori" + (studio() ? QString() : "-" + id); }
     QString bundle() const { return stem + ".ayplug"; }

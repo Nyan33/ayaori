@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "window.hpp"
+#include "drum_labels.hpp"
 #include <QActionGroup>
 #include <QMenu>
 #include <QPainter>
@@ -96,6 +97,8 @@ void Roll::installViewMenu(){
     auto* shorter=entry(panel,"rowsShorter","Shorter notes",[this,height]{height(rows+4);});
     entry(panel,"rowsReset","Reset note height",[this,height]{height(w.prefs.touch?16:25);});
     panel->addSeparator();
+    auto* names=entry(panel,"drumNames","Show instrument note names",[this]{setProperty("hideDrumNoteNames",drumNamesVisible(*this));update();});
+    names->setCheckable(true);
     auto* lanes=new QActionGroup(panel);
     auto choose=[this,panel,lanes](const char* id,const char* label,NoteLane item){
         auto* a=entry(panel,id,label,[this,item]{lane=item;velocityLane=true;update();});
@@ -111,7 +114,13 @@ void Roll::installViewMenu(){
         touchMode(panel,w.prefs.touch);
         in->setEnabled(page.length>16*Step);out->setEnabled(page.length<page.limit-passage().origin);
         taller->setEnabled(rows>8);shorter->setEnabled(rows<48);
+        const bool mapped=hasForgeMap(w.song.tracks[w.track].ay);
+        names->setEnabled(mapped);names->setVisible(mapped);
+        names->setChecked(mapped && drumNamesVisible(*this));
         const auto caps=slideCapabilities(w.song,w.track);
+        // A drum map has no per-note pan/fine lanes. Reuse those rows rather
+        // than growing the touch menu or squeezing its tap targets.
+        pan->setVisible(!mapped || caps.pan);fine->setVisible(!mapped || caps.fine);
         pan->setEnabled(caps.pan);fine->setEnabled(caps.fine);
         vel->setChecked(lane==NoteLane::Velocity);
         pan->setChecked(lane==NoteLane::Pan);fine->setChecked(lane==NoteLane::Fine);

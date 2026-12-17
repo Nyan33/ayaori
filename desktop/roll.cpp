@@ -22,6 +22,9 @@ QString durationText(int ticks){
     if(4*PPQ/divisor<=128)return QString("%1/%2").arg(ticks/divisor).arg(4*PPQ/divisor);
     return QString("%1 ticks").arg(ticks);
 }
+QString instrumentLabel(const Roll& r,int pitch){
+    return hasForgeMap(r.w.song.tracks[r.w.track].ay) && drumNamesVisible(r)?forgeKeyName(pitch):QString();
+}
 int resizeGrip(const Window& w,int width){
     return width<3?0:std::max(1,std::min(w.prefs.touch?15:7,width/3));
 }
@@ -68,7 +71,7 @@ void Roll::fitPitchRange(int track,int slot,bool reset){
     const auto& channel=w.song.tracks[track];
     int& base=bases[track];
     if(reset){
-        int centre=61;
+        int centre=hasForgeMap(channel.ay)?42:61;
         if(!channel.ay.binding && !channel.external.binding && !w.song.rack.instruments[track].enabled && !w.song.rack.instruments[track].midiPort){
             if(channel.sample.data)centre=channel.sample.rootKey;
             else if(channel.source(track)==0)centre=37;
@@ -90,7 +93,9 @@ QString Roll::hoverText(QPoint pos) const {
     if(pos.x()<g.left()){
         if(pos.y()<g.top())return w.prefs.audition?"Disable note preview":"Enable note preview";
         if(pos.y()>g.bottom())return (velocityLane?"Collapse ":"Expand ")+laneTitle()+" · View for other lanes";
-        return pitchName(pitchAt(pos));
+        const int pitch=pitchAt(pos);
+        const auto name=instrumentLabel(*this,pitch);
+        return name.isEmpty()?pitchName(pitch):name+" · "+pitchName(pitch);
     }
     if(pos.y()<g.top()){
         const auto placement=w.song.tracks[w.track].placements[w.slot];
@@ -108,7 +113,9 @@ QString Roll::hoverText(QPoint pos) const {
     const int index=hit(pos,pos.y()>g.bottom());
     if(index<0)return {};
     const auto& n=w.clip().notes[index];
-    const auto name=(n.slideNote?"Slide to ":"")+pitchName(n.pitch)+QString(" · Group %1").arg(n.colorGroup+1);
+    const auto voice=instrumentLabel(*this,n.pitch);
+    const auto address=pitchName(n.pitch);
+    const auto name=(n.slideNote?"Slide to ":"")+(voice.isEmpty()?address:voice+" · "+address)+QString(" · Group %1").arg(n.colorGroup+1);
     const auto level=n.slideNote?"Target level":"Velocity";
     if(pos.y()>g.bottom())return name+" · "+(lane==NoteLane::Velocity?QString(level):laneTitle())+" "+laneText(n)+
         (lane==NoteLane::Velocity?"":" · Shift-drag for single steps");
@@ -169,7 +176,9 @@ int Roll::sourceAt(QPoint p) const {
     return std::max(Step,page.tick(p.x()-g.x(),g.width()));
 }
 QRect Roll::gridRect() const{
-    const int left=w.prefs.touch?90:width()<840?60:82;
+    const int standardWidth=w.prefs.touch?90:width()<840?60:82;
+    const int left=hasForgeMap(w.song.tracks[w.track].ay) && drumNamesVisible(*this)?
+        std::max(standardWidth,width()<840?108:138):standardWidth;
     const int top=w.prefs.touch?48:31;
     const int normal=std::clamp(height()/5,42,128);
     const int expanded=std::min({height()*2/5,256,height()-top-94});
@@ -210,7 +219,10 @@ void Roll::paintEvent(QPaintEvent*){
         // The key bed remains a piano: an ebony key is dark even on ivory.
         p.fillRect(key,light?(black?QColor("#dce0e5"):QColor("#f8f9fa"))
                              :(black?QColor("#949aa4"):QColor("#b0b4bc")));
-        if(black)p.fillRect(0,key.y(),key.width()*3/5,key.height(),light?QColor("#333b47"):deck);
+        const auto voice=instrumentLabel(*this,pitch);
+        // Keep the black/white edge and live typing legend, but never draw
+        // a dark instrument label across a dark piano key.
+        if(black)p.fillRect(0,key.y(),voice.isEmpty()?key.width()*3/5:22,key.height(),light?QColor("#333b47"):deck);
         if(guide.mode){
             if(tonic)p.fillRect(key,amber);
             else if(!inKey)p.fillRect(key,QColor(11,14,18,102));
@@ -220,7 +232,13 @@ void Roll::paintEvent(QPaintEvent*){
         const bool lit=(guide.mode && tonic) || (armed() && keys.owners[pitch]);
         const QColor keyInk=lit?palette().highlightedText().color():groupInk;
         if(!black||i==0)line(p,0,key.bottom(),key.right(),key.bottom(),light?grid:bed);
-        if(drums && (pitch==36 || pitch==38 || pitch==42)){
+        if(!voice.isEmpty()){
+            const QRect label=key.adjusted(24,0,-4,0);
+            const int size=std::clamp(key.height()-1,7,11);
+            const auto clipped=QFontMetrics(type(size,true)).elidedText(voice,Qt::ElideRight,label.width());
+            p.save();p.setClipRect(label,Qt::IntersectClip);
+            text(p,label,clipped,keyInk,size,true,Qt::AlignLeft|Qt::AlignVCenter);p.restore();
+        }else if(drums && !hasForgeMap(w.song.tracks[w.track].ay) && (pitch==36 || pitch==38 || pitch==42)){
             const char* label=pitch==36?"Kick":pitch==38?"Snare":"Hat";
             const auto body=key.adjusted(0,0,-5,0);
             text(p,body,QString::fromLatin1(label),keyInk,std::min(11,y.height()+1),true,Qt::AlignRight|Qt::AlignVCenter);
@@ -278,7 +296,8 @@ void Roll::paintEvent(QPaintEvent*){
         // Clip huge off-page coordinates before passing them to the rasterizer.
         auto body=raw.intersected(g.adjusted(-8,0,8,0));
         if(body.width()>3 && body.height()>3)body.adjust(1,1,-1,-1);
-        paintGroupNote(p,body,n.colorGroup,pitchName(n.pitch),n.slideNote,highlighted(n) && activeSlide<0);
+        const auto voice=instrumentLabel(*this,n.pitch);
+        paintGroupNote(p,body,n.colorGroup,voice.isEmpty()?pitchName(n.pitch):voice,n.slideNote,highlighted(n) && activeSlide<0);
     }
     #ifdef AYAORI_HAS_NOTE_SLIDES
     paintSlides(p,display);
