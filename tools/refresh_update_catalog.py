@@ -29,7 +29,14 @@ RELEASES = (
     ("noire-roku", "NoireSix", "1.0.0", ""),
     ("ivory-cart", "IvoryCart", "1.0.0", ""),
     ("neptunia", "Neptunia", "1.0.0", ".ayplug"),
+    ("adagio", "Adagio", "1.0.0", ""),
 )
+
+
+# All existing packages still require both verified x64 targets. Do not
+# silently tolerate a missing asset; only Adagio's first release is Linux-only.
+DEFAULT_TARGETS = ("windows-x86_64", "linux-x86_64")
+RELEASE_TARGETS = {("adagio", "1.0.0"): ("linux-x86_64",)}
 
 
 class GitHubRedirect(urllib.request.HTTPRedirectHandler):
@@ -87,7 +94,7 @@ def pins(root: Path | None):
                 or release["tag_name"] != "v" + version or not release["published_at"]
                 or release["html_url"] != f"{owner}/tag/v{version}"):
             raise ValueError(f"Not the designated stable release: {repo}")
-        for platform in ("windows-x86_64", "linux-x86_64"):
+        for platform in RELEASE_TARGETS.get((key, version), DEFAULT_TARGETS):
             if key == "kinu":
                 os_suffix = "Windows-x64" if platform == "windows-x86_64" else "Linux-x64"
                 filename = f"Kinu-{version}-{os_suffix}.zip"

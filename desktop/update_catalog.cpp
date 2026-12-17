@@ -54,6 +54,8 @@ const QList<Spec>& allowlist() {
          "Neptunia", "org.ayaori.neptunia", true},
         {"ivory-cart", "Ivory Cart", "Play your SoundFont files. Bring a local .sf2 bank.",
          "IvoryCart", "org.ayaori.ivory-cart"},
+        {"adagio", "Adagio", "An acoustic felt upright with velocity layers and half-pedal control.",
+         "Adagio", "org.ayaori.adagio"},
         {"studio", "Ayaori Studio", "Stage a separate copy. Exit Studio before opening the new version.",
          "AyaoriStudio", {}}
     };

@@ -44,6 +44,9 @@ and extracted file inventory fingerprint for each target below.
 | Noire Roku (NoireSix.ayplug) | 1.0.0 | Yes | Yes |
 | Neptunia | 1.0.0 | Yes | Yes |
 | Ivory Cart | 1.0.0 | Yes | Yes |
+| Adagio | 1.0.0 | Not offered | Yes |
+
+Adagio's first release is verified on Linux x86-64 only. No Windows, ARM or Android install is offered.
 
 Kinu's official 1.0.0 Windows and Linux x64 releases use the built-in
 Studio editor. No CI artifact or source download is installed.

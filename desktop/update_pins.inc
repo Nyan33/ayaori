@@ -43,4 +43,7 @@ static constexpr Pin releasePins[] = {
     {"neptunia", "linux-x86_64", "1.0.0", 47940,
      "da6fb5eba023ea5478570d87ec933432277892679174ae7ed3eb2347bd990bc7",
      "a03cfcefbab07bd3a167f2cae94e22a57a8ca503dfeaa9d492b70be3a03b6ade"},
+    {"adagio", "linux-x86_64", "1.0.0", 35218443,
+     "694673fecad6b13ae2445a4f67f915392b1321344ad63de049a58eed713f554f",
+     "4a3782c5e1c2bb01a5909c5079ffb1db9a58e0e36eacfa7d56629e27cb06bba7"},
 };
