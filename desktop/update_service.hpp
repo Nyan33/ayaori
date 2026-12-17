@@ -21,6 +21,9 @@ struct Result {
     QString studioStaged;   // New, versioned directory. Never run or replace Studio here.
 };
 using Done = std::function<void(Result)>;
+// Only compiled-in release inventory is executable provenance. A local
+// installer receipt and a self-declared manifest are not.
+bool verifiedPinnedPlugin(const QString& path,const QString& pluginId,const QString& version);
 using Progress = std::function<void(QString,int)>; // Product ID and percentage, UI thread.
 
 class Service final : public QObject {

@@ -4,6 +4,7 @@
 #include "../plugin_motion.hpp"
 #include "window.hpp"
 #include "library.hpp"
+#include "update_service.hpp"
 #include "../portable/dialog.hpp"
 #include <QCheckBox>
 #include <QCryptographicHash>
@@ -54,7 +55,7 @@ void Host::Lane::clear(){
     bank.reset();mediaJob.reset();checkedBank.clear();
 }
 void Host::reset(){
-    stop();endPreview(previewTrack);
+    review.reset();stop();endPreview(previewTrack);
     for(auto& lane:lanes)lane.clear();
     banks.clear();
     // Reopening, even in this process, must revalidate the installed files.
@@ -72,7 +73,7 @@ void Host::readGrants(){
         p.editor=obj["editor"].toString();p.editorPin=obj["editorSha256"].toString();
         p.asset=obj["asset"].toString();p.assetPin=obj["assetSha256"].toString();
         if(p.id.isEmpty() || p.pin.size()!=64 || p.path.isEmpty() || grants.size()>=256)continue;
-        grants.insert(key(p),Grant{p,true,{},{},obj["declinedCompanion"].toString()});
+        grants.insert(key(p),Grant{p,true,{},{},obj["declinedCompanion"].toString(),obj["verifiedRelease"].toBool()});
     }
 }
 void Host::remember(){
@@ -84,7 +85,8 @@ void Host::remember(){
         const auto& p=grant.pkg;
         rows.push_back(QJsonObject{{"path",p.path},{"id",p.id},{"sha256",p.pin},{"module",p.module},
                          {"name",p.name},{"version",p.version},{"editor",p.editor},{"editorSha256",p.editorPin},
-                         {"asset",p.asset},{"assetSha256",p.assetPin},{"declinedCompanion",grant.declinedCompanion}});
+                         {"asset",p.asset},{"assetSha256",p.assetPin},{"declinedCompanion",grant.declinedCompanion},
+                         {"verifiedRelease",grant.official}});
     }
     const auto file=w.settingsPath+".abi2.json";
     if(rows.isEmpty() && !QFileInfo::exists(file))return;
@@ -99,8 +101,8 @@ void Host::attach(const Entry& e,int target,bool relink){
         const auto pkg=inspect(e.location,e.ayId,e.ayPin);
         const auto& prior=w.song.tracks[target].ay.binding;
         const bool keep=relink && prior && QString::fromStdString(prior->id)==pkg.id;
-        consent(target,pkg,keep);
-    }catch(const std::exception& ex){w.error(text(ex));}
+        chooseInstallation(target,pkg,keep);
+    }catch(const std::exception& ex){w.status->setText(text(ex));}
 }
 void Host::relink(int t){
     if(t<0 || t>=MaxTracks || !w.song.tracks[t].ay.binding)return;
@@ -117,25 +119,47 @@ void Host::relink(int t){
         auto info=sdk::inspect(portable::filePath(path));
         if(info.status!=sdk::Status::ok || info.meta.id!=id.toStdString())
             throw std::runtime_error("Select the original instrument ID. The project is unchanged.");
-        consent(t,inspect(path,id,QString::fromStdString(info.meta.sha256)),true);
+        chooseInstallation(t,inspect(path,id,QString::fromStdString(info.meta.sha256)),true);
     }catch(const std::exception& ex){w.error(text(ex));}
 }
-void Host::consent(int t,const Package& pkg,bool keep){
-    const auto pending=++w.libraryTicket[t];
-    // inspect() already verified every component incl. the canonical directory.
-    // The lookup key alone (id + processor SHA) is not sufficient: two
-    // distributions may share the same processor but ship different editors.
+Code Host::loadGrant(const Grant& grant) const{
+    const auto& p=grant.pkg;
+    if(grant.official && !updates::verifiedPinnedPlugin(p.path,p.id,p.version))
+        throw std::runtime_error("Official plug-in files have changed. Reinstall or relink the original.");
+    return std::make_shared<Program>(p);
+}
+void Host::chooseInstallation(int t,const Package& pkg,bool keep){
+    ++w.libraryTicket[t];
     const auto prior=grants.value(key(pkg));
     const bool same=prior.pkg==pkg && prior.declinedCompanion.isEmpty();
     const bool generic=!prior.declinedCompanion.isEmpty() && prior.pkg==processorOnly(pkg) &&
                        prior.declinedCompanion==companionIdentity(pkg);
-    if(!keep && (same || generic)){
-        accept(t,prior.pkg,prior.remember,false,prior.declinedCompanion);
+    if(same || generic){
+        accept(t,prior.pkg,prior.remember,keep,prior.declinedCompanion,prior.official);
         return;
     }
-    const auto snapshot=std::make_shared<const Song>(w.song);
+    if(updates::verifiedPinnedPlugin(pkg.path,pkg.id,pkg.version)){
+        accept(t,pkg,!w.settingsPath.isEmpty(),keep,{},true);
+        return;
+    }
+    const auto ticket=w.libraryTicket[t];
+    requireReview(pkg,true,[this,t,ticket,keep](Package chosen,bool save,QString declined){
+        if(w.libraryTicket[t]!=ticket){w.status->setText("Selection changed. Choose the instrument again.");return;}
+        accept(t,std::move(chosen),save,keep,std::move(declined));
+    });
+}
+void Host::requireReview(const Package& pkg,bool canUseEditor,std::function<void(Package,bool,QString)> callback){
+    review=Review{pkg,std::make_shared<const Song>(w.song),std::move(callback),canUseEditor};
+    w.status->setText("Plug-in not loaded. Reinstall the official release or open Project → AYPLUG → Review local plug-in.");
+}
+void Host::reviewLocalInstallation(){
+    if(!review)return;
+    const auto request=std::move(*review);review.reset();
+    if(*request.snapshot!=w.song){w.status->setText("Project changed. Choose the plug-in again before reviewing it.");return;}
+    const auto& pkg=request.pkg;
+    const auto prior=grants.value(key(pkg));
     auto* d=new QDialog(&w);d->setObjectName("ayTrust");d->setAttribute(Qt::WA_DeleteOnClose);
-    d->setWindowTitle(keep?"Relink AYPLUG instrument":"Load AYPLUG instrument");
+    d->setWindowTitle("Review local plug-in");
     auto* layout=new QVBoxLayout(d);
     auto* title=new QLabel(pkg.name+"   ·   "+pkg.id,d);title->setTextFormat(Qt::PlainText);
     auto font=title->font();font.setBold(true);title->setFont(font);layout->addWidget(title);
@@ -148,31 +172,33 @@ void Host::consent(int t,const Package& pkg,bool keep){
     if(!pkg.asset.isEmpty())info+="\nAsset  ·  "+pkg.asset+"\nSHA-256  "+pkg.assetPin;
     if(!prior.pkg.id.isEmpty() && prior.pkg.version.isEmpty())
         info+="\n\nOlder approval without a version. Please review this installation once.";
-    if(keep){
-        const auto old=QString::fromStdString(w.song.tracks[t].ay.binding->binarySha);
-        if(old!=pkg.pin)info+="\n\nDifferent build. Only compatible stored state can be migrated.\nPrevious SHA-256  "+old;
-    }
     detail->setPlainText(info);layout->addWidget(detail,1);
     auto* ui=new QCheckBox(pkg.asset.isEmpty()?"Also allow this editor":"Also allow this editor and its artwork",d);
-    ui->setObjectName("allowAyEditor");ui->setVisible(!pkg.editor.isEmpty());layout->addWidget(ui);
+    ui->setObjectName("allowAyEditor");ui->setVisible(request.canUseEditor && !pkg.editor.isEmpty());layout->addWidget(ui);
     auto* save=new QCheckBox("Remember this exact installation for future projects on this computer",d);
     save->setObjectName("rememberAyBuild");save->setEnabled(!w.settingsPath.isEmpty());layout->addWidget(save);
     auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel,d);
-    auto* ok=buttons->button(QDialogButtonBox::Ok);ok->setText(keep?"Trust and relink":"Trust and load");
+    auto* ok=buttons->button(QDialogButtonBox::Ok);ok->setText("Approve exact installation");
     ok->setObjectName("approveAyBuild");ok->setAutoDefault(false);
     buttons->button(QDialogButtonBox::Cancel)->setDefault(true);
     layout->addWidget(buttons);
     connect(buttons,&QDialogButtonBox::rejected,d,&QDialog::reject);
     connect(buttons,&QDialogButtonBox::accepted,d,&QDialog::accept);
-    connect(d,&QDialog::accepted,this,[this,t,pending,snapshot,save,ui,pkg,keep]{
-        if(w.libraryTicket[t]!=pending || *snapshot!=w.song){w.error("Project changed. Choose the instrument again.");return;}
-        accept(t,ui->isChecked()?pkg:processorOnly(pkg),save->isChecked(),keep,
-               ui->isChecked()?QString{}:companionIdentity(pkg));
+    connect(d,&QDialog::accepted,this,[this,request,save,ui]{
+        if(*request.snapshot!=w.song){w.status->setText("Project changed. Choose the plug-in again.");return;}
+        const auto& pkg=request.pkg;
+        try{
+            if(inspect(pkg.path,pkg.id,pkg.pin)!=pkg)
+                throw std::runtime_error("Plug-in changed; select it again.");
+            const bool companion=request.canUseEditor && ui->isChecked();
+            request.apply(companion?pkg:processorOnly(pkg),save->isChecked(),
+                          companion?QString{}:companionIdentity(pkg));
+        }catch(const std::exception& e){w.status->setText(text(e));}
     });
     d->resize(std::min(680,w.width()-36),std::min(pkg.editor.isEmpty()?326:436,w.height()-26));
-    d->open();buttons->button(QDialogButtonBox::Cancel)->setFocus();
+    d->show();d->raise();d->activateWindow();buttons->button(QDialogButtonBox::Cancel)->setFocus();
 }
-void Host::accept(int t,Package pkg,bool persist,bool keep,QString declined)try{
+void Host::accept(int t,Package pkg,bool persist,bool keep,QString declined,bool official)try{
     if(w.song.tracks[t].externalFx.source.binding)
         throw std::runtime_error("Remove the VST3 print before attaching an AYPLUG instrument. Studio effects are supported.");
     const auto prior=grants.value(key(pkg));
@@ -182,7 +208,7 @@ void Host::accept(int t,Package pkg,bool persist,bool keep,QString declined)try{
         // instance's editor when a second track uses the same package.
         prior.code->checkInstallation();
         code=prior.code;
-    }else code=std::make_shared<Program>(pkg);
+    }else code=loadGrant(Grant{pkg,persist,{},{},declined,official});
     sdk::Instance control(*code->module,Rate);
     const auto pin=keep?w.song.tracks[t].ay.binding->bankSha:std::string{};
     if(!pin.empty() && !code->acceptsMedia())
@@ -219,19 +245,19 @@ void Host::accept(int t,Package pkg,bool persist,bool keep,QString declined)try{
     w.activateTrack(t,pkg.name);
     auto& row=w.song.tracks[t];row.ay.binding=source;row.generator=-1;
     row.sample={};row.external={};w.song.rack.instruments[t]={};
-    grants.insert(key(pkg),Grant{pkg,persist,code,{},declined});
+    grants.insert(key(pkg),Grant{pkg,persist,code,{},declined,official});
     if(*before==w.song)w.publish();
     else if(!w.commit(*before)){
         if(prior.pkg.id.isEmpty())grants.remove(key(pkg));else grants.insert(key(pkg),prior);
         throw std::runtime_error("AYPLUG instrument was not attached");
     }
     if(!preserve)lanes[t].panel.reset();
-    if(prior.remember!=persist || (persist && (prior.pkg!=pkg || prior.declinedCompanion!=declined)))remember();
+    if(prior.remember!=persist || (persist && (prior.pkg!=pkg || prior.declinedCompanion!=declined || prior.official!=official)))remember();
     w.sound.stopPreview();w.sound.stopAudition();
     if(w.track!=t)w.select(t,w.slot);
     w.mixer->inspect(t);
     open(t);
-}catch(const std::exception& e){w.error(text(e));}
+}catch(const std::exception& e){w.status->setText(text(e));}
 void Host::refresh(){
     for(int t=0;t<MaxTracks;++t){
         auto& lane=lanes[t];
@@ -250,7 +276,7 @@ void Host::refresh(){
             // Avoid retrying a failed load on each note edit. A fresh
             // open or an explicit relink will revalidate the installation.
             if(!grant->error.isEmpty()){lane.clear();lane.error=grant->error;continue;}
-            if(!grant->code)grant->code=std::make_shared<Program>(grant->pkg);
+            if(!grant->code)grant->code=loadGrant(*grant);
             if(lane.code!=grant->code){
                 if(previewTrack==t)endPreview(t);
                 lane.clear();lane.code=grant->code;
@@ -384,12 +410,27 @@ bool Host::preview(int t,uint64_t id,int midi,float velocity,uint32_t parameter,
 void Host::open(int t,bool armAutomation){
     if(t<0 || t>=MaxTracks || !w.song.tracks[t].ay.binding)return;
     auto& lane=lanes[t];
-    if(!lane.code){if(armAutomation)w.status->setText("Relink the instrument before capturing automation.");else relink(t);return;}
+    if(!lane.code){
+        w.status->setText(lane.error.isEmpty()?"Instrument not loaded. Use Project → AYPLUG → Relink instrument.":lane.error);
+        return;
+    }
     try{
-        if(!lane.panel)lane.panel=createPanel(*this,t,lane.code,*w.song.tracks[t].ay.binding);
+        if(!lane.panel){
+            const auto& binding=*w.song.tracks[t].ay.binding;
+            const auto grant=grants.constFind(key(binding));
+            const auto& pkg=lane.code->pkg;
+            // Do not open a new companion from an altered catalog tree.
+            // Re-showing the already loaded panel performs no new load.
+            if(grant!=grants.cend() && grant->official && !pkg.editor.isEmpty() &&
+               !updates::verifiedPinnedPlugin(pkg.path,pkg.id,pkg.version)){
+                w.status->setText("Editor files have changed. Reinstall or relink the original.");
+                return;
+            }
+            lane.panel=createPanel(*this,t,lane.code,binding);
+        }
         lane.panel->present();
         if(armAutomation)lane.panel->armAutomation();
-    }catch(const std::exception& ex){w.error(text(ex));}
+    }catch(const std::exception& ex){w.status->setText(text(ex));}
 }
 bool Host::apply(int t,const sdk::State& bytes){
     if(!mediaReady(t))return false;
@@ -406,7 +447,11 @@ void Host::forget(int t){
 void Host::menu(QMenu* project){
     auto* menu=project->addMenu("AYPLUG");menu->setObjectName("ayMenu");
     auto* edit=menu->addAction("Open instrument…",this,[this]{open(w.track);});
-    auto* rebind=menu->addAction("Relink / review trust…",this,[this]{relink(w.track);});
+    auto* rebind=menu->addAction("Relink instrument…",this,[this]{relink(w.track);});
+    auto* local=menu->addAction("Review local plug-in…",this,[this]{reviewLocalInstallation();});
+    local->setObjectName("reviewAyInstall");
+    local->setToolTip("Review the last blocked installation. Opens only when selected.");
+    connect(menu,&QMenu::aboutToShow,this,[this,local]{local->setEnabled(review.has_value());});
     auto* media=menu->addAction("Open media bank…",this,[this]{chooseBank(w.track,false);});
     auto* original=menu->addAction("Relink original bank…",this,[this]{chooseBank(w.track,true);});
     media->setObjectName("ayOpenBank");original->setObjectName("ayRelinkBank");

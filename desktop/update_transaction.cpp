@@ -360,3 +360,22 @@ Result apply(const QList<Asset>& selection,const QString& root,const QString& st
     return out;
 }
 } // namespace ui::updates::detail
+
+namespace ui::updates {
+bool verifiedPinnedPlugin(const QString& path,const QString& id,const QString& version){
+    using namespace detail;
+    try {
+        const auto target=platform();
+        for(const auto& spec:allowlist()){
+            if(spec.studio() || spec.pluginId!=id)continue;
+            const auto expected=knownReleaseInventory(spec.id,target,version);
+            if(expected.isEmpty() || QFileInfo(path).fileName()!=spec.bundle() ||
+               safeRoot(QFileInfo(path).absolutePath())!=QFileInfo(path).absolutePath() ||
+               installedVersion(spec,target,path)!=version)return false;
+            const Stop stop{false};
+            return inventory(path,stop)==expected;
+        }
+    } catch(const Problem&) {}
+    return false;
+}
+} // namespace ui::updates

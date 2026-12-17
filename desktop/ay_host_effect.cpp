@@ -4,9 +4,7 @@
 #include "library.hpp"
 #include "channels.hpp"
 #include "../src/devices/ay_effect.hpp"
-#include <QMessageBox>
-#include <QCheckBox>
-#include <QDir>
+#include "update_service.hpp"
 
 namespace ui::native {
 namespace {
@@ -31,36 +29,26 @@ void Host::attachEffect(const Entry& e,int bus,int anchor,bool replace,int posit
         throw std::runtime_error("Select a receiving channel and a supported external effect.");
     auto pkg=inspect(e.location,e.ayId,e.ayPin);
     const auto old=grants.value(grantKey(pkg.pin));
-    auto previous=std::make_unique<Song>(w.song);
-    // A project reload clears the live module, not the user's saved grant.
-    // Still compare the full install, not just the DSP hash.
     if(old.pkg==pkg && pkg.editor.isEmpty()){
-        if(old.code)old.code->checkInstallation();
-        else{
-            auto code=std::make_shared<Program>(pkg);
-            state(*code->module,{},Rate);
-            grants.insert(grantKey(pkg.pin),Grant{pkg,old.remember,code});
-        }
+        addEffect(pkg,old.remember,old.official,bus,anchor,replace,position);
+    }else if(pkg.editor.isEmpty() && updates::verifiedPinnedPlugin(pkg.path,pkg.id,pkg.version)){
+        addEffect(pkg,!w.settingsPath.isEmpty(),true,bus,anchor,replace,position);
     }else{
-        QMessageBox consent(QMessageBox::Question,"External Neptunia",{},QMessageBox::Yes|QMessageBox::Cancel,&w);
-        consent.setObjectName("ayEffectTrust");
-        consent.setDefaultButton(QMessageBox::Cancel);
-        consent.setTextFormat(Qt::PlainText);
-        consent.setText("Allow this Neptunia processor to run inside Studio?");
-        consent.setInformativeText(QDir::toNativeSeparators(pkg.path)+"\nVersion: "+pkg.version+"\nSHA-256: "+pkg.pin+
-            (!old.pkg.id.isEmpty() && old.pkg.version.isEmpty()?
-                "\nOlder approval without a version. Please review this installation once.":""));
-        auto* rememberBox=new QCheckBox("Remember this exact installation", &consent);
-        rememberBox->setEnabled(!w.settingsPath.isEmpty());
-        consent.setCheckBox(rememberBox);
-        if(consent.exec()!=QMessageBox::Yes || *previous!=w.song)return;
-        // The released Neptunia has no native companion. Never silently
-        // approve executable UI when authorizing this processor.
-        pkg.editor.clear();pkg.editorPin.clear();pkg.asset.clear();pkg.assetPin.clear();
-        auto code=std::make_shared<Program>(pkg);
+        requireReview(pkg,false,[this,bus,anchor,replace,position](Package approved,bool save,QString){
+            addEffect(std::move(approved),save,false,bus,anchor,replace,position);
+        });
+    }
+} catch(const std::exception& failure){w.status->setText(QString::fromUtf8(failure.what()));}
+
+void Host::addEffect(Package pkg,bool persist,bool official,int bus,int anchor,bool replace,int position) try{
+    auto previous=std::make_unique<Song>(w.song);
+    const auto prior=grants.value(grantKey(pkg.pin));
+    if(prior.code && prior.pkg==pkg)prior.code->checkInstallation();
+    else{
+        auto code=loadGrant(Grant{pkg,persist,{},{},{},official});
         state(*code->module,{},Rate);
-        grants.insert(grantKey(pkg.pin),Grant{pkg,rememberBox->isChecked(),code});
-        if(rememberBox->isChecked())remember();
+        grants.insert(grantKey(pkg.pin),Grant{pkg,persist,code,{},{},official});
+        if(persist)remember();
     }
     auto& rack=w.song.rack.bus[bus];
     if(anchor&&!rack.find(anchor))return;
@@ -77,7 +65,7 @@ void Host::attachEffect(const Entry& e,int bus,int anchor,bool replace,int posit
     if(!id)throw std::runtime_error("Cannot insert another effect.");
     rack.get<devices::Neptunia>(id).binarySha=pkg.pin.toStdString();
     if(w.commit(*previous)){w.mixer->inspect(bus,id);w.editEffect(bus,id);}
-} catch(const std::exception& failure){w.error(QString::fromUtf8(failure.what()));}
+} catch(const std::exception& failure){w.status->setText(QString::fromUtf8(failure.what()));}
 
 bool Host::effectReady(const std::string& pin) const {
     return bool(grants.value(grantKey(QString::fromStdString(pin))).code);
@@ -94,7 +82,7 @@ devices::ExternalEffectFactory Host::effects(const Song& song,bool strict) const
                 // The exact locally authorized installation is the only
                 // eligible executable; projects do not carry any path.
                 try{
-                    found->code=std::make_shared<Program>(found->pkg);
+                    found->code=loadGrant(*found);
                 }catch(const std::exception& failure){
                     found->error=QString::fromUtf8(failure.what());
                 }

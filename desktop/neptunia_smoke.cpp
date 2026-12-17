@@ -2,6 +2,7 @@
 #include "window.hpp"
 #include "browser.hpp"
 #include "ay_host.hpp"
+#include "update_service.hpp"
 #include "library.hpp"
 #include <QMessageBox>
 #include <QCheckBox>
@@ -338,14 +339,18 @@ int voiceSmoke(const QString& dir,const QString& pkg,const QString& pin){
         auto* picker=qobject_cast<QDialog*>(QApplication::activeModalWidget());
         auto* apply=picker?picker->findChild<QPushButton*>("catalogApply"):nullptr;
         if(!apply || !apply->isEnabled())return false;
-        if(!w.song.rack.bus[0].count)QTimer::singleShot(0,&w,[approve]{
-            if(auto* box=qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
-               box && box->objectName()=="ayEffectTrust"){
-                if(approve)box->checkBox()->setChecked(true);
-                box->button(approve?QMessageBox::Yes:QMessageBox::Cancel)->click();
-            }
-        });
-        apply->click();pump();return true;
+        apply->click();pump();
+        if(QApplication::activeModalWidget() || w.findChild<QDialog*>("ayTrust"))return false;
+        if(!approve)return true;
+        if(w.song.rack.bus[0].count)return true; // Exact official release: no decision needed.
+        auto* review=w.findChild<QAction*>("reviewAyInstall");
+        if(!review)return false;
+        review->trigger();pump();
+        auto* panel=w.findChild<QDialog*>("ayTrust");
+        if(!panel || !panel->isVisible() || panel->isModal())return false;
+        panel->findChild<QCheckBox*>("rememberAyBuild")->setChecked(true);
+        panel->findChild<QPushButton*>("approveAyBuild")->click();
+        pump();return true;
     };
     if(pkg.isEmpty())w.edit([&]{w.song.rack.bus[0].insert(0,devices::Fx::Neptunia);});
     else{
@@ -360,9 +365,15 @@ int voiceSmoke(const QString& dir,const QString& pkg,const QString& pin){
         QElapsedTimer scanner;scanner.start();
         while(w.library->scanning() && scanner.elapsed()<5000)QApplication::processEvents(QEventLoop::AllEvents,20);
         CHECK(!w.library->scanning() && chooseEffect(false));
-        CHECK(effect(false));CHECK(w.song.rack.bus[0].count==0);
-        CHECK(effect(true));CHECK(w.song.rack.bus[0].count==1 &&
+        const bool official=updates::verifiedPinnedPlugin(pkg,"org.ayaori.neptunia","1.0.0");
+        CHECK(!QFileInfo::exists(w.settingsPath+".abi2.json"));
+        CHECK(effect(false));
+        CHECK(w.song.rack.bus[0].count==int(official));
+        CHECK(QFileInfo::exists(w.settingsPath+".abi2.json")==official);
+        if(!official)CHECK(effect(true));
+        CHECK(w.song.rack.bus[0].count==1 &&
             w.song.rack.bus[0].get<devices::Neptunia>(1).binarySha==pin.toStdString());
+        if(official)std::puts("Pinned Neptunia: first picker click opened editor without a trust question.");
     }
     w.mixer->inspect(0,1);w.editEffect(0,1);pump();
     auto* dialog=w.findChild<QDialog*>("neptuniaDialog");
@@ -416,13 +427,8 @@ int voiceSmoke(const QString& dir,const QString& pkg,const QString& pin){
             auto* menu=qobject_cast<QMenu*>(QApplication::activePopupWidget());
             auto* item=menu?menu->findChild<QAction*>("insert_org.ayaori.neptunia"):nullptr;
             if(!item || !item->isEnabled() || menu->findChild<QAction*>("add_neptunia"))return false;
-            // Do not hang on a repeated prompt: fail by refusing it.
-            QObject lifetime;
-            QTimer::singleShot(0,&lifetime,[]{
-                if(auto* box=qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
-                   box && box->objectName()=="ayEffectTrust")box->reject();
-            });
-            menu->close();item->trigger();pump();return true;
+            menu->close();item->trigger();pump();
+            return !QApplication::activeModalWidget() && !studio.findChild<QDialog*>("ayTrust");
         };
         CHECK(chooseSlot(w,6));
         CHECK(w.song.rack.bus[0].count==2 && w.song.rack.bus[0].row(1)==6);

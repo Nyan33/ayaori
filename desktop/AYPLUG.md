@@ -14,18 +14,17 @@
    actual path, ID and processor SHA-256 against a release you independently
    trust. An optional Qt editor and model have their own digests and an
    unchecked permission. Decline the editor to use Studio's generic controls.
-4. Choose **Trust and load** only for a trusted build. Native code runs
-   **inside Studio, not in a sandbox**. The digest identifies a build; it
-   does not verify its author. Remembering the exact installation for this
-   computer is also opt-in. The project never carries execution permission.
-   Adding the same installation again reuses your decision for this
-   session, or across restarts if remembered. A declined editor stays off.
-   A changed version, binary, editor, artwork or installation path needs a fresh
-   decision. **Project → AYPLUG → Relink / review trust…** always lets
-   you change your choice. When upgrading from a version that did not
-   record package versions, use that command once for each previously
-   remembered instrument. For Neptunia, use **Replace** on the existing
-   slot. Re-approve the unchanged version to keep your saved settings.
+4. The exact official release opens directly. Studio checks the full
+   platform-specific package against its compiled catalog, even if you
+   unpacked it yourself. A mismatched or unrecognized build stays
+   unloaded. For a build you installed deliberately from a publisher you
+   trust, select it, then use **Project → AYPLUG → Review local plug-in…**
+   to inspect and approve that exact installation. Native code runs
+   **inside Studio, not in a sandbox**. A hash printed by the package is
+   not proof of its publisher. The optional editor and permanent local
+   approval are separate choices in this manually opened panel.
+   A changed version, binary, editor, artwork or installation path is
+   not covered by a custom approval. Projects never carry approval.
 5. Double-click the track header to show the instrument again. Use its
    pattern or **F7** to draw notes. The instrument may reserve ordinary
    low MIDI keys for silent commands. In Ayaori C0 is MIDI 12. There is no
@@ -103,12 +102,13 @@ On another computer, or with an unapproved, moved or changed installation,
 the track may read **Missing**. It is silent, not replaced by a built-in
 synth. Editing or saving does not discard the notes or instrument state.
 Keep the original project until you have verified compatibility. Install
-the matching package and choose **Relink / review trust…**. If several
-copies exist choose the exact `.ayplug` directory. Review any change in
-binary hash, including moving between OS builds. Only a compatible instance
+the matching package and choose **Relink instrument…**. If several
+copies exist choose the exact `.ayplug` directory. If Studio cannot verify
+the original release, it gives a status message and leaves the project
+unchanged. A manually selected build can use **Review local plug-in…**. Only a compatible instance
 can accept the saved state. **Forget approval** removes permission for this
-build, including other instances using the same identity. Review the build
-again before reuse. An audio export requiring an unlinked instrument fails
+build, including other instances using the same identity. Explicitly
+relink an intact official installation or review a custom one before reuse. An audio export requiring an unlinked instrument fails
 rather than silently dropping it. MIDI export does not require the binary.
 
 ## Scope of this preview

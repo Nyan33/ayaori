@@ -190,8 +190,12 @@ int playlistDropSmoke(const QString& dir){
     };
     CHECK(wait([&]{return !w.library->scanning();}) && list->isVisible() && list->model()->rowCount()==1);
     auto trust=[&](bool approve){
-        auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
-        if(!dialog || dialog->objectName()!="ayTrust")return false;
+        if(QApplication::activeModalWidget())return false;
+        auto* review=w.findChild<QAction*>("reviewAyInstall");
+        if(!review)return false;
+        review->trigger();workflow::pump();
+        auto* dialog=w.findChild<QDialog*>("ayTrust");
+        if(!dialog || !dialog->isVisible() || dialog->isModal())return false;
         auto* info=dialog->findChild<QPlainTextEdit*>("ayPins");
         if(!info || !info->toPlainText().contains(probe.pin) ||
            !info->toPlainText().contains(QDir::toNativeSeparators(probe.path)))return false;

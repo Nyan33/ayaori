@@ -3,6 +3,8 @@
 // Never select the first library on a machine. Each test uses only an exact
 // build and a disposable copy in a dedicated per-run directory.
 #include "ay_host.hpp"
+#include "update_service.hpp"
+#include <QDirIterator>
 #include "aypreset.hpp"
 #include "../src/devices/factory_bank.hpp"
 #include "window.hpp"
@@ -84,8 +86,17 @@ void pick(Window& w,const native::Package& pkg,QDir output){
     verify(picker->grab().save(output.filePath("catalog.png")));
     button(apply);
 }
-void allow(const native::Package& pkg,bool grantEditor,bool remember){
-    auto d=modal("ayTrust");
+QDialog* review(Window& w){
+    pump();verify(!QApplication::activeModalWidget());
+    auto* action=w.findChild<QAction*>("reviewAyInstall");
+    verify(action && action->isEnabled());
+    action->trigger();pump();
+    auto* dialog=w.findChild<QDialog*>("ayTrust");
+    verify(dialog && dialog->isVisible() && !dialog->isModal() && !QApplication::activeModalWidget());
+    return dialog;
+}
+void allow(Window& w,const native::Package& pkg,bool grantEditor,bool remember){
+    auto d=review(w);
     auto* info=d->findChild<QPlainTextEdit*>("ayPins");
     auto* save=d->findChild<QCheckBox*>("rememberAyBuild");
     auto* ui=d->findChild<QCheckBox*>("allowAyEditor");
@@ -153,12 +164,92 @@ int freshProcess(QDir root,const QString& id,const QString& pin,const QString& e
     QTemporaryDir other;verify(other.isValid());
     target.location=other.filePath(QFileInfo(current.path).fileName());
     stage(current,target.location,!current.editor.isEmpty());
-    w.ay->attach(target,2);modal("ayTrust")->reject();pump();
+    w.ay->attach(target,2);review(w)->reject();pump();
     verify(!w.song.tracks[2].ay.binding);
+    return 0;
+}
+int pinnedInstrument(QDir out,const QString& path,const QString& id,const QString& pin){
+    verify(QDir().mkpath(out.path()));
+    auto package=native::inspect(path,id,pin);
+    verify(updates::verifiedPinnedPlugin(path,id,package.version));
+    QTemporaryDir tmp;verify(tmp.isValid());
+    const QDir root(tmp.path());
+    const QDir source(path);
+    package.path=root.filePath("devices/"+QFileInfo(path).fileName());
+    verify(QDir().mkpath(package.path));
+    QDirIterator files(path,QDir::NoDotAndDotDot|QDir::AllEntries|QDir::Hidden,QDirIterator::Subdirectories);
+    while(files.hasNext()){
+        const auto info=files.nextFileInfo();
+        verify(!info.isSymLink() && !info.isJunction());
+        const auto dest=QDir(package.path).filePath(source.relativeFilePath(info.filePath()));
+        if(info.isDir())verify(QDir().mkpath(dest));
+        else verify(QDir().mkpath(QFileInfo(dest).absolutePath()) && QFile::copy(info.filePath(),dest));
+    }
+    const auto prepare=[&](QString settings){
+        auto w=std::make_unique<Window>(true,root.filePath(settings),root.path());
+        w->resize(1440,900);w->show();w->activateWindow();pump();
+        Folders folders;folders.systemVst3=false;
+        verify(folders.add(Source::Plugins,root.filePath("devices"))==FolderResult::Added);
+        w->library->scan(folders);
+        waitFor([&]{return !w->library->scanning();});
+        return w;
+    };
+    const auto noQuestion=[](Window& w){
+        return !QApplication::activeModalWidget() && !w.findChild<QDialog*>("ayTrust");
+    };
+    const auto save=root.filePath("Pinned-studio.ayaori");
+    {
+        auto studio=prepare("studio.json");
+        auto& w=*studio;
+        verify(!QFileInfo::exists(w.settingsPath+".abi2.json"));
+        pick(w,package,out);ready(w);
+        verify(w.song.tracks[0].ay.binding && noQuestion(w));
+        const auto grants=QJsonDocument::fromJson(readFile(w.settingsPath+".abi2.json")).array();
+        verify(grants.size()==1 && grants.first().toObject()["verifiedRelease"].toBool());
+        auto* panel=QApplication::activeWindow();
+        verify(panel && panel!=&w && panel->isVisible());
+        panel->close();pump();w.ay->open(0);pump();
+        verify(panel->isVisible() && noQuestion(w));
+        verify(panel->grab().save(out.filePath("Pinned-first-open.png")));
+        verify(w.saveAs(save));
+    }
+    {
+        auto reopened=prepare("studio.json");
+        reopened->openFile(save);ready(*reopened);
+        reopened->ay->open(0);pump();
+        verify(noQuestion(*reopened) && QApplication::activeWindow()!=reopened.get());
+    }
+    // Real package, original DSP/editor, unchanged canonical path. A single
+    // extra file is enough to remove catalog provenance. A forged receipt
+    // must not change that, and normal opening must not start a picker.
+    QFile marker(QDir(package.path).filePath("unrecognized.txt"));
+    verify(marker.open(QIODevice::NewOnly|QIODevice::WriteOnly) && marker.write("local edit")==10);marker.close();
+    QFile fake(QDir(package.path).filePath(".ayaori-install.json"));
+    if(!QFileInfo::exists(fake.fileName())){
+        verify(fake.open(QIODevice::NewOnly|QIODevice::WriteOnly)
+            && fake.write(R"({"schema":1,"id":"official","archive":"not authorization"})")>0);
+        fake.close();
+    }
+    verify(!updates::verifiedPinnedPlugin(package.path,id,package.version));
+    {
+        auto clean=prepare("clean.json");
+        pick(*clean,package,out);pump();
+        verify(noQuestion(*clean) && !clean->song.tracks[0].ay.binding && !clean->history.canUndo());
+        verify(!QFileInfo::exists(clean->settingsPath+".abi2.json"));
+    }
+    {
+        // Old catalog grant must not survive the changed tree.
+        auto saved=prepare("studio.json");
+        saved->load(readSong(pathOf(save)));pump();
+        verify(saved->ay->missing(0));
+        saved->ay->open(0);pump();verify(noQuestion(*saved) && saved->ay->missing(0));
+    }
+    std::printf("Pinned %s: first picker, close/reopen, restart and stale/forged receipt blocked without prompts.\n",qPrintable(package.name));
     return 0;
 }
 } // namespace
 int aySmoke(const QStringList& args)try{
+    if(args.size()==7 && args[2]=="--pinned")return pinnedInstrument(QDir(args[3]),args[4],args[5],args[6]);
     if(args.size()==7 && args[2]=="--reopen")return freshProcess(QDir(args[3]),args[4],args[5],args[6]);
     verify((args.size()==6 || args.size()==7) && !args[2].isEmpty());
     const auto package=native::inspect(args[3],args[4],args[5]);
@@ -181,11 +272,11 @@ int aySmoke(const QStringList& args)try{
     auto prefs=w.prefs;prefs.folders.add(Source::Plugins,root.filePath("Devices"));w.applyPreferences(prefs);
     waitFor([&]{return !w.library->scanning();});verify(count()==1);
     pick(w,installed,out);
-    auto* trust=modal("ayTrust");
+    auto* trust=review(w);
     verify(trust->grab().save(out.filePath("trust.png")));
     button(trust->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Cancel));pump();
     verify(w.song==*empty && !w.history.canUndo() && !QFileInfo::exists(settings+".abi2.json"));
-    pick(w,installed,out);allow(installed,false,true);
+    pick(w,installed,out);allow(w,installed,false,true);
     ready(w);
     verify(w.song.tracks[0].ay.binding && w.song.tracks[0].active && !w.song.tracks[1].active);
     verify(w.ay->preview(0,77,40,0.8f));w.stop();
@@ -397,7 +488,7 @@ int aySmoke(const QStringList& args)try{
         Entry target;
         target.device=Device::Ayplug;target.role=Role::Instrument;
         target.location=installed.path;target.ayId=installed.id;target.ayPin=installed.pin;
-        old->ay->attach(target,0,true);allow(installed,false,true);ready(*old);
+        old->ay->attach(target,0,true);allow(*old,installed,false,true);ready(*old);
         verify(old->song==*song && play(*old,Rate)==dry);
         auto updated=QJsonDocument::fromJson(readFile(legacy.fileName())).array().first().toObject();
         verify(updated["version"]==installed.version && updated["editor"].toString().isEmpty());
@@ -434,7 +525,7 @@ int aySmoke(const QStringList& args)try{
     verify(bin.open(QIODevice::ReadWrite) && bin.write(first)==1);bin.close();
     w.load(*song);ready(w);verify(play(w,Rate)==dry);
     w.ay->forget(0);verify(w.ay->missing(0) && *song==w.song);
-    w.ay->relink(0);allow(installed,editor,false);ready(w);
+    w.ay->relink(0);allow(w,installed,editor,false);ready(w);
     verify(w.song==*song && play(w,Rate)==dry);
     std::printf("AYPLUG workflow: %s, tempo %d, %.5f peak; checksum %s. New process, WAV, recovery, changed hash, revoke, relink OK.\n",
             qPrintable(installed.name),w.song.bpm,double(*peak),qPrintable(fingerprint(dry)));std::fflush(stdout);
@@ -620,7 +711,7 @@ int aySmoke(const QStringList& args)try{
         Entry target;target.device=Device::Ayplug;target.role=Role::Instrument;
         target.location=installed.path;target.ayId=installed.id;target.ayPin=installed.pin;
         w.ay->attach(target,1);
-        auto* reauthorize=modal("ayTrust");
+        auto* reauthorize=review(w);
         auto* detail=reauthorize->findChild<QPlainTextEdit*>("ayPins");
         verify(detail && detail->toPlainText().contains(update));
         reauthorize->reject();pump();verify(!w.song.tracks[1].ay.binding);write(bytes);
@@ -646,7 +737,7 @@ int aySmoke(const QStringList& args)try{
         target.device=Device::Ayplug;target.role=Role::Instrument;
         target.location=installed.path;target.ayId=installed.id;target.ayPin=installed.pin;
         w.ay->attach(target,1);
-        auto* reauthorize=modal("ayTrust");
+        auto* reauthorize=review(w);
         auto* detail=reauthorize->findChild<QPlainTextEdit*>("ayPins");
         verify(detail && detail->toPlainText().contains(pin));
         reauthorize->reject();pump();verify(!w.song.tracks[1].ay.binding);
@@ -686,8 +777,8 @@ int hostedNoRefSmoke(const QStringList& args)try{
         return nullptr;
     };
     pick(w,local,out);
-    verify(!window() && modal("ayTrust") && !w.song.tracks[0].ay.binding);
-    allow(local,true,true);ready(w);
+    verify(!window() && !w.findChild<QDialog*>("ayTrust") && !w.song.tracks[0].ay.binding);
+    allow(w,local,true,true);ready(w);
     waitFor([&]{return !!window();});
     auto* editor=window();editor->resize(1180,772);editor->activateWindow();pump();
     verify(editor->isWindow() && editor->grab().save(out.filePath("noref-start.png")));
@@ -923,8 +1014,8 @@ int bankSmoke(const QStringList& args)try{
     auto prefs=w.prefs;prefs.folders.add(Source::Plugins,root.filePath("Devices"));w.applyPreferences(prefs);
     waitFor([&]{return !w.library->scanning();});
     pick(w,local,out);
-    verify(modal("ayTrust") && !w.song.tracks[0].ay.binding);
-    allow(local,false,true);ready(w);
+    verify(!w.findChild<QDialog*>("ayTrust") && !w.song.tracks[0].ay.binding);
+    allow(w,local,false,true);ready(w);
     const auto& binding=w.song.tracks[0].ay.binding;
     verify(binding && binding->id==source.id.toStdString() && binding->bankSha.empty());
     if(!factories.isEmpty()){factorySmoke(w,local,factories,out,root);return 0;}
@@ -1005,7 +1096,7 @@ int bankSmoke(const QStringList& args)try{
     locate()->close();pump();verify(w.saveAs(session) && QFile::remove(file));
     w.openFile(session);ready(w);verify(w.song==*song && play(w,Rate)==audio);
     w.ay->forget(0);verify(w.ay->missing(0));
-    w.ay->relink(0);allow(local,false,true);ready(w);verify(w.song==*song && play(w,Rate)==audio);
+    w.ay->relink(0);allow(w,local,false,true);ready(w);verify(w.song==*song && play(w,Rate)==audio);
     for(int rate:{44100,48000}){
         ExportSpec spec{Encoding::Pcm16,Bus::Mix,rate};
         auto print=w.ay->printer().run(w.song,spec,nullptr);
@@ -1037,8 +1128,8 @@ int ivorySmoke(const QStringList& args)try{
     auto* noTrust=w.findChild<QDialog*>("ayParameters");
     verify(!noTrust && w.song.trackCount()==0 && !QFileInfo::exists(w.settingsPath+".abi2.json"));
     pick(w,local,out);
-    verify(modal("ayTrust")!=nullptr && !w.song.tracks[0].ay.binding);
-    allow(local,true,true);ready(w);
+    verify(!w.findChild<QDialog*>("ayTrust") && !w.song.tracks[0].ay.binding);
+    allow(w,local,true,true);ready(w);
     auto& binding=w.song.tracks[0].ay.binding;
     verify(binding && binding->bankSha.empty());
     auto window=[&]() -> QWidget* {
@@ -1188,7 +1279,7 @@ int portableBankSmoke(const QStringList& args)try{
     const auto bytes=readFile(original);
     const auto sha=QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex();
     auto owner=start("author.json");auto& a=*owner;
-    pick(a,local,out);allow(local,false,true);ready(a);
+    pick(a,local,out);allow(a,local,false,true);ready(a);
     auto* panel=a.findChild<QDialog*>("ayParameters");
     verify(panel && panel->isVisible());
     const auto emptyBinding=a.song.tracks[0].ay.binding;
@@ -1273,7 +1364,7 @@ int portableBankSmoke(const QStringList& args)try{
     b.openFile(project);pump();verify(b.song==*song && b.ay->missing(0));
     verify(!QFileInfo::exists(b.settingsPath+".abi2.json"));
     if(auto* missing=b.findChild<QDialog*>("missingAssets")){missing->close();pump();}
-    b.ay->relink(0);allow(local,false,true);ready(b);
+    b.ay->relink(0);allow(b,local,false,true);ready(b);
     verify(b.song==*song && !b.missingBank(0));
     verify(pcm(b,44100)==low && pcm(b,48000)==high);
     verify(b.save() && readFile(file)==bytes);
