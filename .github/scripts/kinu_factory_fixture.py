@@ -4,9 +4,10 @@ import hashlib
 import io
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePath
 import re
 import subprocess
+import sys
 import tempfile
 import urllib.request
 import zipfile
@@ -85,6 +86,19 @@ def unpack_forge(data, root):
     return pkg
 
 
+def run_smoke(exe, args, *, cwd, env, timeout):
+    # The host compares package arguments with QFileInfo::canonicalFilePath
+    # (forward slashes even on Windows). Keep its strict trust checks intact.
+    argv = [str(exe), *(arg.as_posix() if isinstance(arg, PurePath) else arg for arg in args)]
+    # The GUI-subsystem executable needs explicit handles for diagnostics in Actions.
+    result = subprocess.run(argv, cwd=cwd, env=env, timeout=timeout,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if result.stdout:
+        sys.stdout.buffer.write(result.stdout)
+        sys.stdout.buffer.flush()
+    result.check_returncode()
+
+
 def main():
     exe = Path("AyaoriStudio/AyaoriStudio.exe").resolve(strict=True)
     proof = Path("proof-kinu/factory-browser").resolve()
@@ -97,13 +111,13 @@ def main():
         with urllib.request.urlopen(URL, timeout=45) as response:
             data = response.read(SIZE+1)
         pkg, digest = unpack(data, root)
-        subprocess.run([str(exe), "--smoke-bank", proof.as_posix(), pkg.as_posix(),
-                        ID, digest, "--factory"], cwd=root, env=env, check=True, timeout=120)
+        run_smoke(exe, ["--smoke-bank", proof, pkg, ID, digest, "--factory"],
+                  cwd=root, env=env, timeout=120)
         with urllib.request.urlopen(FORGE_URL, timeout=30) as response:
             forge = unpack_forge(response.read(FORGE_SIZE+1), root)
-        for args in (["--pinned", str(proof / "drum-map"), str(forge), "org.ayaori.blanc-forge", FORGE_DSP],
-                     ["--capture-selection", str(proof / "selection"), str(forge), FORGE_DSP, str(pkg), digest]):
-            subprocess.run([str(exe), "--smoke-ayplug", *args], cwd=root, env=env, check=True, timeout=60)
+        for args in (["--pinned", proof / "drum-map", forge, "org.ayaori.blanc-forge", FORGE_DSP],
+                     ["--capture-selection", proof / "selection", forge, FORGE_DSP, pkg, digest]):
+            run_smoke(exe, ["--smoke-ayplug", *args], cwd=root, env=env, timeout=60)
     for name in ("catalog.png", "factory-browser.png", "factory.png"):
         if (proof / name).stat().st_size < 64:
             raise ValueError("Missing factory UI capture: " + name)
